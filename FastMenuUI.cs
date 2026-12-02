@@ -2949,7 +2949,11 @@ namespace FastMenu
                 CustomDragState.HealthController = offlineHealth;
                 if (_customCharView != null) _customCharView.Rebind(invController, offlineHealth, profile);
                 if (_customTradersView != null) _customTradersView.Rebind(eftSession as EFT.Trading.ITradingSession, invController);
-                if (_customQuestsView != null && questController != null) _customQuestsView.Rebind(questController, eftSession as EFT.Trading.ITradingSession);
+                if (_customQuestsView != null && questController != null)
+                {
+                    CustomDragState.QuestController = questController;
+                    _customQuestsView.Rebind(questController, eftSession as EFT.Trading.ITradingSession);
+                }
                 if (_customRagfairView != null) _customRagfairView.Rebind(eftSession);
                 if (_customBuildsView != null) _customBuildsView.Rebind(eftSession?.WeaponBuildsStorage);
                 if (_customHideoutView != null) _customHideoutView.Rebind(eftSession);
@@ -3056,14 +3060,14 @@ namespace FastMenu
                             return oldView;
                         }
                         try { ReinitHost("ПЕРСОНАЖ", ref _customCharView).Init(capInv, capHealth, capProfile, transform, _tarkovFont); } catch { }
-                        try { ReinitHost("КВЕСТЫ", ref _customQuestsView).Init(capQuest, capEftSession as EFT.Trading.ITradingSession, _tarkovFont); } catch { }
-                        if (capEftSession is EFT.Trading.ITradingSession ts && _workspaceSections.ContainsKey("ТОРГОВЦЫ"))
+                        try { ReinitHost("КВЕСТЫ", ref _customQuestsView).Init(CustomDragState.QuestController ?? capQuest, (CustomDragState.EftSession ?? capEftSession) as EFT.Trading.ITradingSession, _tarkovFont); } catch { }
+                        if ((CustomDragState.EftSession ?? capEftSession) is EFT.Trading.ITradingSession ts && _workspaceSections.ContainsKey("ТОРГОВЦЫ"))
                         {
                             try { ReinitHost("ТОРГОВЦЫ", ref _customTradersView).Init(ts, capInv, transform, _tarkovFont); } catch { }
                         }
-                        try { ReinitHost("БАРАХОЛКА", ref _customRagfairView).Init(capEftSession, _tarkovFont); } catch { }
-                        try { ReinitHost("СБОРКИ", ref _customBuildsView).Init(capEftSession?.WeaponBuildsStorage, _tarkovFont); } catch { }
-                        try { ReinitHost("УБЕЖИЩЕ", ref _customHideoutView).Init(capEftSession, _tarkovFont); } catch { }
+                        try { ReinitHost("БАРАХОЛКА", ref _customRagfairView).Init(CustomDragState.EftSession ?? capEftSession, _tarkovFont); } catch { }
+                        try { ReinitHost("СБОРКИ", ref _customBuildsView).Init((CustomDragState.EftSession ?? capEftSession)?.WeaponBuildsStorage, _tarkovFont); } catch { }
+                        try { ReinitHost("УБЕЖИЩЕ", ref _customHideoutView).Init(CustomDragState.EftSession ?? capEftSession, _tarkovFont); } catch { }
                         try { ReinitHost("СООБЩЕНИЯ", ref _customMessagesView).Init(capSocial, capInv, _tarkovFont); } catch { }
                         try { ReinitHost("СОРТ. СТОЛ", ref _customSortingTableView).Init(capInv, transform, _tarkovFont); } catch { }
                     };

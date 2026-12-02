@@ -1337,6 +1337,32 @@ namespace FastMenu
                 sumTxt.raycastTarget = false;
                 _liveSummaryHpTxt = sumTxt;
 
+                TextMeshProUGUI? hpHudTxt = null;
+                Image? hpHudImg = null;
+                string GetHpHudLabel(bool on) => on ? Loc.T("ХП HUD: ВКЛ", "HP HUD: ON") : Loc.T("ХП HUD: ВЫКЛ", "HP HUD: OFF");
+                var hpHudBtn = FastMenuWidgets.CreateButton(parent, _font, GetHpHudLabel(InRaidMinimalHud.ShowAlwaysLimbHud), 8.5f,
+                    InRaidMinimalHud.ShowAlwaysLimbHud ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                    InRaidMinimalHud.ShowAlwaysLimbHud ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim, () =>
+                    {
+                        bool next = !InRaidMinimalHud.ShowAlwaysLimbHud;
+                        InRaidMinimalHud.ShowAlwaysLimbHud = next;
+                        if (hpHudTxt != null)
+                        {
+                            hpHudTxt.text = GetHpHudLabel(next);
+                            hpHudTxt.color = next ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim;
+                        }
+                        if (hpHudImg != null)
+                            hpHudImg.color = next ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                    });
+                hpHudTxt = hpHudBtn.GetComponentInChildren<TextMeshProUGUI>();
+                hpHudImg = hpHudBtn.GetComponent<Image>();
+                var hbrt = hpHudBtn.GetComponent<RectTransform>();
+                hbrt.anchorMin = new Vector2(0f, 1f);
+                hbrt.anchorMax = new Vector2(0f, 1f);
+                hbrt.pivot = new Vector2(0f, 1f);
+                hbrt.anchoredPosition = new Vector2(baseX + 4f, -212f);
+                hbrt.sizeDelta = new Vector2(104f, 16f);
+
                 CreateHpBar(parent, EBodyPart.Head, Loc.T("ГОЛОВА", "HEAD"), baseX + 114f, -212f);
                 CreateHpBar(parent, EBodyPart.RightArm, Loc.T("П.РУКА", "R.ARM"), baseX + 4f, -238f);
                 CreateHpBar(parent, EBodyPart.Chest, Loc.T("ГРУДЬ", "THORAX"), baseX + 114f, -238f);
@@ -1965,7 +1991,7 @@ namespace FastMenu
                 DontDestroyOnLoad(go);
                 var canvas = go.GetComponent<Canvas>();
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                canvas.sortingOrder = 50;
+                canvas.sortingOrder = 210;
 
                 var scaler = go.GetComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -2245,6 +2271,16 @@ namespace FastMenu
                 Destroy(_contentRt.GetChild(i).gameObject);
 
             bool invOpen = InRaidInventoryHUD.IsOpen;
+            if (entries.Count == 0 && invOpen)
+            {
+                var emptyTxt = FastMenuWidgets.CreateText(_contentRt, _font,
+                    Loc.T("Нет активных задач на этой локации", "No active tasks for this location"), 15f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
+                if (_outlinedMat != null) emptyTxt.fontSharedMaterial = _outlinedMat;
+                emptyTxt.enableWordWrapping = true;
+                emptyTxt.raycastTarget = false;
+                emptyTxt.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            }
             foreach (var (quest, line) in entries)
             {
                 var txt = FastMenuWidgets.CreateText(_contentRt, _font, line, 18f,
@@ -4008,6 +4044,17 @@ namespace FastMenu
 
     internal class InRaidMinimalHud : MonoBehaviour
     {
+        private const string PrefAlwaysLimbHud = "FastMenu_AlwaysLimbHud";
+        public static bool ShowAlwaysLimbHud
+        {
+            get => PlayerPrefs.GetInt(PrefAlwaysLimbHud, 1) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(PrefAlwaysLimbHud, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
+
         private static InRaidMinimalHud? _instance;
         private GameObject? _staminaGo;
         private RectTransform? _legsFill;
@@ -4396,9 +4443,10 @@ namespace FastMenu
             }
             if (_staminaGo != null && _staminaGo.activeSelf != showBars)
                 _staminaGo.SetActive(showBars);
-            if (_healthGo != null && _healthGo.activeSelf != showBars)
-                _healthGo.SetActive(showBars);
-            if (showBars && Time.unscaledTime >= _nextHealthTick)
+            bool showHealth = showBars && ShowAlwaysLimbHud;
+            if (_healthGo != null && _healthGo.activeSelf != showHealth)
+                _healthGo.SetActive(showHealth);
+            if (showHealth && Time.unscaledTime >= _nextHealthTick)
             {
                 _nextHealthTick = Time.unscaledTime + 0.12f;
                 TickLimbHealthHud(mp);

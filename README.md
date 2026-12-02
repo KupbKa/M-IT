@@ -38,6 +38,12 @@
 ### Settings
 ![Settings](screenshots/07_settings.png)
 
+### In-Raid Inventory
+![In-Raid Inventory](screenshots/08_inraid_inventory.png)
+
+### In-Raid Looting
+![In-Raid Looting](screenshots/09_inraid_looting.png)
+
 ## Installation
 
 1. Download the release archive.
