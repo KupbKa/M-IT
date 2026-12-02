@@ -4,12 +4,20 @@
 
 ![Character & Stash](screenshots/01_character_stash.png)
 
+- **Click Any Empty Slot to Buy:** Click an empty equipment slot on your character to instantly browse and buy compatible gear from traders or the Flea Market.
+- **Pre-Raid Missing Gear Warnings:** Smart warnings alert you if you're missing ammo, mags, meds, armor, or insurance — click any warning to restock or fix it immediately.
+- **One-Click Loadout Tools:**
+  - **Quick Equip:** Automatically equips the best available gear from your stash.
+  - **Last Raid Gear:** Re-equips your exact loadout from the previous raid.
+  - **Quest Gear:** Suggests and equips/assembles the required weapons and gear for active quests.
+  - **Dump to Stash:** Unloads everything from your rig, pockets, and backpack straight into your stash in one click.
+
 ## Key Features
 
 - **Unified Main Menu:** Instant switching between **Character & Stash**, **Quests**, **Traders**, **Flea Market**, **Weapon Builds**, **Hideout**, **Messages**, **Sorting Table**, and **Settings** — with zero loading screens between tabs.
 - **Fast Stash & Inventory Management:**
   - Drag-and-drop, multi-select (`Shift + LMB` / box select), quick move (`Ctrl + LMB`), quick equip (`Alt + LMB`), middle-click folding/examining/unpacking, and recursive search inside containers/bags.
-  - One-click **Sell Junk**, **Sort**, **Quick Equip**, **Last Raid Gear**, **Gear Presets**, **Quest Gear**, **Insurance**, and **Repair**.
+  - One-click **Sell Junk**, **Sort**, **Gear Presets**, **Insurance**, and **Repair**.
 - **Co-op Ready (Fika):** Built-in raid lobby browser, host/join controls, and squad status indicators.
 - **Bilingual (EN / RU):** Instant language switching in Settings using original game localization.
 
