@@ -828,6 +828,7 @@ namespace FastMenu
         private CustomSortingTableView? _customSortingTableView;
         private GameObject? _postRaidStatsHost;
         private Button? _exitNavBtn;
+        private Action? _reinitNonSettingsViews;
         private CustomQuickSlotsBar? _customQuickSlots;
         private Image? _questsNavBtnImg;
         private Image? _ragfairNavBtnImg;
@@ -3037,6 +3038,36 @@ namespace FastMenu
                     _postRaidStatsHost = CreateRect("CustomPostRaidStatsHost", _leftWorkspace.transform, Vector2.zero, Vector2.one, Color.clear);
                     RegisterSection("СТАТИСТИКА РЕЙДА", _postRaidStatsHost, null);
 
+                    var capInv = invController;
+                    var capHealth = offlineHealth;
+                    var capProfile = profile;
+                    var capQuest = questController;
+                    var capEftSession = eftSession;
+                    var capSocial = social;
+                    _reinitNonSettingsViews = () =>
+                    {
+                        T ReinitHost<T>(string secKey, ref T? oldView) where T : Component
+                        {
+                            var h = _workspaceSections[secKey];
+                            for (int i = h.transform.childCount - 1; i >= 0; i--)
+                                Destroy(h.transform.GetChild(i).gameObject);
+                            if (oldView != null) Destroy(oldView);
+                            oldView = h.AddComponent<T>();
+                            return oldView;
+                        }
+                        try { ReinitHost("ПЕРСОНАЖ", ref _customCharView).Init(capInv, capHealth, capProfile, transform, _tarkovFont); } catch { }
+                        try { ReinitHost("КВЕСТЫ", ref _customQuestsView).Init(capQuest, capEftSession as EFT.Trading.ITradingSession, _tarkovFont); } catch { }
+                        if (capEftSession is EFT.Trading.ITradingSession ts && _workspaceSections.ContainsKey("ТОРГОВЦЫ"))
+                        {
+                            try { ReinitHost("ТОРГОВЦЫ", ref _customTradersView).Init(ts, capInv, transform, _tarkovFont); } catch { }
+                        }
+                        try { ReinitHost("БАРАХОЛКА", ref _customRagfairView).Init(capEftSession, _tarkovFont); } catch { }
+                        try { ReinitHost("СБОРКИ", ref _customBuildsView).Init(capEftSession?.WeaponBuildsStorage, _tarkovFont); } catch { }
+                        try { ReinitHost("УБЕЖИЩЕ", ref _customHideoutView).Init(capEftSession, _tarkovFont); } catch { }
+                        try { ReinitHost("СООБЩЕНИЯ", ref _customMessagesView).Init(capSocial, capInv, _tarkovFont); } catch { }
+                        try { ReinitHost("СОРТ. СТОЛ", ref _customSortingTableView).Init(capInv, transform, _tarkovFont); } catch { }
+                    };
+
                     ToggleWorkspaceSection("ПЕРСОНАЖ");
                 }
 
@@ -3318,23 +3349,7 @@ namespace FastMenu
                 }
             }
 
-            static void ResetCachedView<T>(ref T? view) where T : Component
-            {
-                if (view != null)
-                {
-                    Destroy(view.gameObject);
-                    view = null;
-                }
-            }
-            ResetCachedView(ref _customCharView);
-            ResetCachedView(ref _customQuestsView);
-            ResetCachedView(ref _customTradersView);
-            ResetCachedView(ref _customRagfairView);
-            ResetCachedView(ref _customBuildsView);
-            ResetCachedView(ref _customHideoutView);
-            ResetCachedView(ref _customMessagesView);
-            ResetCachedView(ref _customSortingTableView);
-            if (_postRaidStatsHost != null) { Destroy(_postRaidStatsHost); _postRaidStatsHost = null; }
+            _reinitNonSettingsViews?.Invoke();
             CustomDragState.OnRefreshRequested?.Invoke();
         }
 
