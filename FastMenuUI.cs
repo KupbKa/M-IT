@@ -1622,13 +1622,8 @@ namespace FastMenu
             ui.RefreshFont();
             if (ui._mainRoot != null) ui._mainRoot.SetActive(false);
 
-            ShowLoadingScreen(GetCustomBootSprite() ?? ui._bootSplashSprite, Loc.T("Инициализация M&IT... (2x O — оригинал)", "Initializing M&IT... (2x O — vanilla)"), 0.15f);
-
-            float waitEnd = Time.unscaledTime + 0.80f;
-            while (Time.unscaledTime < waitEnd && !FastMenuPlugin.VanillaDoubleTapO)
-            {
-                await System.Threading.Tasks.Task.Delay(30);
-            }
+            ShowLoadingScreen(GetCustomBootSprite() ?? ui._bootSplashSprite, Loc.T("Инициализация M&IT...", "Initializing M&IT..."), 0.15f);
+            await System.Threading.Tasks.Task.Yield();
 
             bool useMod = !FastMenuPlugin.VanillaDoubleTapO;
             if (useMod)
@@ -2476,6 +2471,11 @@ namespace FastMenu
                     CommonUI.Instance.HideoutScreenOverlay.gameObject.SetActive(false);
                 }
 
+                if (Input.GetKeyDown(KeyCode.F10) && !CustomSettingsView.IsListeningForKey && !FastMenuSelfTest.IsRunning)
+                {
+                    FastMenuSelfTest.TriggerMenuTest(this);
+                }
+
                 if (Input.GetKeyDown(KeyCode.Escape) && !CustomSettingsView.IsListeningForKey)
                 {
                     if (UnityEngine.Object.FindObjectOfType<ItemPreview3DRotator>() == null)
@@ -3224,12 +3224,10 @@ namespace FastMenu
                 _sellJunkToRagfair ? BtnPlay : BtnNormal,
                 _sellJunkToRagfair ? FastMenuWidgets.TextGreen : TextDim,
                 ToggleSellJunkToRagfair);
-            var chkHover = _sellJunkRagfairChkBtn.gameObject.AddComponent<HideoutReqHover>();
-            chkHover.CanvasRoot = transform;
-            chkHover.Font = _tarkovFont;
-            chkHover.Text = Loc.T(
-                "Продается на барахолке: отмеченный мусор (F) выставляется по мин. цене -1 ₽ с очередью при занятых слотах.",
-                "Sell on Flea Market: items marked as junk (F) are listed at min price -1 ₽ with queuing when slots are full.");
+            _sellJunkRagfairHover = _sellJunkRagfairChkBtn.gameObject.AddComponent<HideoutReqHover>();
+            _sellJunkRagfairHover.CanvasRoot = transform;
+            _sellJunkRagfairHover.Font = _tarkovFont;
+            UpdateSellJunkRagfairHoverText();
             var sortNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("СОРТ. СТОЛ"), 88f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("СОРТ. СТОЛ"));
             _navButtons["СОРТ. СТОЛ"] = sortNavBtn;
             _sortingTableNavBtnImg = sortNavBtn.GetComponent<Image>();
@@ -3328,6 +3326,7 @@ namespace FastMenu
                 var txt = _sellJunkRagfairChkBtn.GetComponentInChildren<TextMeshProUGUI>();
                 if (txt != null) txt.text = _sellJunkToRagfair ? Loc.T("☑ Барах.", "☑ Flea") : Loc.T("☐ Барах.", "☐ Flea");
             }
+            UpdateSellJunkRagfairHoverText();
             if (_mapBtnText != null && _menuOp != null)
             {
                 var rs = AccessTools.Field(typeof(MainMenuShowOperation), "raidSettings_0")?.GetValue(_menuOp) as RaidSettings;
@@ -3359,6 +3358,15 @@ namespace FastMenu
 
         private bool _sellJunkToRagfair;
         private Button? _sellJunkRagfairChkBtn;
+        private HideoutReqHover? _sellJunkRagfairHover;
+
+        private void UpdateSellJunkRagfairHoverText()
+        {
+            if (_sellJunkRagfairHover == null) return;
+            _sellJunkRagfairHover.Text = Loc.T(
+                "Продается на барахолке: отмеченный мусор (F) выставляется по мин. цене -1 ₽ с очередью при занятых слотах.",
+                "Sell on Flea Market: items marked as junk (F) are listed at min price -1 ₽ with queuing when slots are full.");
+        }
 
         private void ToggleSellJunkToRagfair()
         {
@@ -4758,6 +4766,7 @@ namespace FastMenu
             var searchBox = CreatePanel("StashSearchInput", header.transform,
                 new Vector2(0f, 0.05f), new Vector2(0.24f, 0.95f),
                 new Color(0.07f, 0.075f, 0.085f, 1f), BorderOlive);
+            searchBox.SetActive(false);
 
             var input = searchBox.AddComponent<TMP_InputField>();
             var textArea = CreateRect("TextArea", searchBox.transform, Vector2.zero, Vector2.one, Color.clear);
@@ -4767,16 +4776,22 @@ namespace FastMenu
             areaRt.offsetMax = new Vector2(-6f, -2f);
 
             var ph = CreateText(textArea.transform, Loc.T("Поиск...", "Search..."), 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
+            ph.raycastTarget = false;
             var txt = CreateText(textArea.transform, "", 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextBeige);
+            txt.raycastTarget = false;
 
+            input.targetGraphic = searchBox.GetComponent<Image>();
             input.textViewport = areaRt;
             input.placeholder = ph;
             input.textComponent = txt;
             input.lineType = TMP_InputField.LineType.SingleLine;
+            input.richText = false;
             input.customCaretColor = true;
             input.caretColor = Color.white;
             input.caretWidth = 2;
             input.caretBlinkRate = 0.85f;
+            input.selectionColor = new Color(0.28f, 0.55f, 0.90f, 0.50f);
+            searchBox.SetActive(true);
             input.onValueChanged.AddListener(val =>
             {
                 _customStash?.SetSearchQuery(val);

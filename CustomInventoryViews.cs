@@ -2472,7 +2472,7 @@ namespace FastMenu
         {
             public int X, Y, W, H, Stack, MagCount;
             public ItemRotation Rot;
-            public bool Examined, HasChildren, SellMode, QuestNeed, Folded;
+            public bool Examined, HasChildren, SellMode, QuestNeed, Folded, Insured;
             public string SellTraderId = "";
             public EItemPinLockState PinLock;
         }
@@ -2724,7 +2724,8 @@ namespace FastMenu
                 QuestNeed = FastMenuWidgets.IsItemNeededForQuest(item),
                 SellTraderId = CustomDragState.ActiveSellTrader?.Id ?? (CustomDragState.BestSellPriceProvider != null ? "__ALL__" : ""),
                 PinLock = item.PinLockState,
-                Folded = folded
+                Folded = folded,
+                Insured = CustomDragState.TradingSession?.InsuranceCompany?.Insured(item.Id) == true
             };
         }
 
@@ -2821,6 +2822,12 @@ namespace FastMenu
                             if (dragComp != null) dragComp.Rotation = loc.r;
                             _tileMetaById[item.Id] = meta;
                         }
+                        if (!needsRebuild && prev.Insured != meta.Insured)
+                        {
+                            var bgImg = rt.GetComponent<Image>();
+                            if (bgImg != null) bgImg.color = FastMenuWidgets.GetItemBorderColor(item);
+                            _tileMetaById[item.Id] = meta;
+                        }
                         if (!needsRebuild && CustomDragState.DraggedItem == null)
                         {
                             var cg = rt.GetComponent<CanvasGroup>();
@@ -2865,11 +2872,13 @@ namespace FastMenu
             else
             {
                 int curCol = 0, curRow = 0, rowMaxH = 1;
-                var filtered = items.Where(kv => MatchesSearch(kv.Key, _searchQuery)).ToList();
+                var allGridItems = new List<Item>(items.Count);
+                CollectAllGridItemsRecursive(_stash, allGridItems);
+                var filtered = allGridItems.Where(it => MatchesSearch(it, _searchQuery)).ToList();
 
-                foreach (var kv in filtered)
+                foreach (var it in filtered)
                 {
-                    var sz = kv.Key.CalculateCellSize();
+                    var sz = it.CalculateCellSize();
                     int w = Math.Max(1, Math.Min(Cols, sz.X));
                     int h = Math.Max(1, sz.Y);
 
@@ -2880,7 +2889,7 @@ namespace FastMenu
                         rowMaxH = 1;
                     }
 
-                    SpawnItemTile(kv.Key, curCol, curRow, ItemRotation.Horizontal);
+                    SpawnItemTile(it, curCol, curRow, ItemRotation.Horizontal);
                     curCol += w;
                     if (h > rowMaxH) rowMaxH = h;
                 }
@@ -2889,8 +2898,28 @@ namespace FastMenu
             }
         }
 
+        private static void CollectAllGridItemsRecursive(CompoundItem? container, List<Item> result)
+        {
+            if (container?.Grids == null) return;
+            foreach (var grid in container.Grids)
+            {
+                if (grid?.ItemCollection == null) continue;
+                foreach (var item in grid.ItemCollection.Keys)
+                {
+                    if (item == null) continue;
+                    result.Add(item);
+                    if (item is CompoundItem ci)
+                        CollectAllGridItemsRecursive(ci, result);
+                }
+            }
+        }
+
         private static bool MatchesSearch(Item item, string q)
         {
+            string locFull = Loc.ItemName(item);
+            if (!string.IsNullOrEmpty(locFull) && locFull.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            string locShort = Loc.ItemShortName(item);
+            if (!string.IsNullOrEmpty(locShort) && locShort.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             var full = item.LocalizedName();
             if (!string.IsNullOrEmpty(full) && full.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             var sh = item.LocalizedShortName();

@@ -30,7 +30,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AwakePostfix(SplashScreenPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
 
             try
             {
@@ -70,7 +70,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SwitchGlowsPrefix(EnvironmentUI __instance)
         {
-            if (!FastMenuPlugin.IsModActive || FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || FastMenuUI.IsInFirstPersonHideout) return true;
             ClearEnvironment(__instance);
             return false;
         }
@@ -79,7 +79,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ScheduleEnvironmentLoadingPrefix(ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive || FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || FastMenuUI.IsInFirstPersonHideout) return true;
             __result = Task.CompletedTask;
             return false;
         }
@@ -88,7 +88,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetEnvironmentAsyncPrefix(EnvironmentUI __instance, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive || FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || FastMenuUI.IsInFirstPersonHideout) return true;
             ClearEnvironment(__instance);
             __result = Task.CompletedTask;
             return false;
@@ -98,7 +98,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool RefreshEnvironmentAsyncPrefix(EnvironmentUI __instance, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive || FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || FastMenuUI.IsInFirstPersonHideout) return true;
             ClearEnvironment(__instance);
             __result = Task.CompletedTask;
             return false;
@@ -106,7 +106,7 @@ namespace FastMenu
 
         private static void ClearEnvironment(EnvironmentUI env)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             try
             {
                 (AccessTools.Field(typeof(EnvironmentUI), "_topGlowRegularImage")?.GetValue(env) as Image)?.gameObject.SetActive(false);
@@ -138,7 +138,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool LoadLoginScenesPrefix(TarkovApplication __instance, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             if (!_bootChoiceDone)
             {
                 __result = WaitForChoiceThenLoadLoginScenes(__instance);
@@ -170,7 +170,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void PrepareGamePrefix()
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
             FastMenuUI.UpdateLoadingProgress("Загрузка конфигурации...", 0.45f);
         }
@@ -179,7 +179,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void PrepareDataPrefix()
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
             FastMenuUI.UpdateLoadingProgress("Загрузка профиля...", 0.65f);
         }
@@ -188,7 +188,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void LoadHandbookPrefix()
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             FastMenuUI.UpdateLoadingProgress("Загрузка справочника...", 0.78f);
         }
 
@@ -196,7 +196,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void LoadLocationsPrefix()
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             FastMenuUI.UpdateLoadingProgress("Загрузка локаций...", 0.88f);
         }
 
@@ -204,7 +204,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void MainMenuLoadPrefix()
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
             FastMenuUI.UpdateLoadingProgress("Подготовка M&IT...", 0.94f);
         }
@@ -233,7 +233,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetLoaderStatusPrefix()
         {
-            return !FastMenuPlugin.IsModActive;
+            return !FastMenuPlugin.IsMenuActive;
         }
     }
 
@@ -244,7 +244,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowPrefix(ProgressSpinner __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             __instance.gameObject.SetActive(false);
             return false;
         }
@@ -258,7 +258,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowMenuScreenPrefix(MainMenuShowOperation __instance, ref Task<bool> __result)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
 
             try
             {
@@ -284,7 +284,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool TryOpenMainMenuPrefix(MainMenuShowOperation __instance, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
 
             FastMenuUI.ShowMainShell(__instance);
             __result = Task.CompletedTask;
@@ -295,7 +295,7 @@ namespace FastMenu
         [HarmonyFinalizer]
         private static Exception? UnsubscribeFinalizer(Exception? __exception)
         {
-            if (__exception != null && FastMenuPlugin.IsModActive)
+            if (__exception != null && FastMenuPlugin.IsMenuActive)
             {
                 FastMenuPlugin.Log.LogWarning($"[FastMenu] Suppressed MainMenuShowOperation.Unsubscribe exception: {__exception.Message}");
                 return null;
@@ -319,7 +319,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void HideoutAwakePrefix()
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout)
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
                 FastMenuUI.UpdateLoadingProgress("Загрузка комнат убежища...", 0.65f);
         }
 
@@ -327,7 +327,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void InitHideoutAreasPostfix()
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout)
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
                 FastMenuUI.UpdateLoadingProgress("Подготовка персонажа...", 0.88f);
         }
 
@@ -336,7 +336,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void HideoutRearShowPrefix(ref bool firstPerson)
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout)
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
             {
                 firstPerson = true;
                 FastMenuUI.UpdateLoadingProgress("Вход в убежище...", 0.95f);
@@ -348,7 +348,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void HideoutRearShowPostfix(EFT.Hideout.HideoutScreenRear __instance, EFT.HideoutPlayerOwner playerOwner, Task __result)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             _ = EnforceFirstPersonHideoutAsync(__instance, playerOwner, __result);
         }
 
@@ -409,7 +409,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void SetPointOfViewPrefix(EFT.Hideout.HideoutScreenRear __instance, ref bool firstPerson)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             var qte = AccessTools.Field(typeof(EFT.Hideout.HideoutScreenRear), "_hideoutAreaQTEScreen")?.GetValue(__instance) as Component;
             if (qte != null && qte.gameObject.activeInHierarchy) return;
             var owner = AccessTools.Field(typeof(EFT.Hideout.HideoutScreenRear), "_playerOwner")?.GetValue(__instance) as EFT.HideoutPlayerOwner;
@@ -421,7 +421,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void SetAreaIconsVisiblePrefix(EFT.Hideout.HideoutScreenRear __instance, ref bool visible)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             visible = false;
             var iconsTr = AccessTools.Field(typeof(EFT.Hideout.HideoutScreenRear), "_areaIconsContainer")?.GetValue(__instance) as Transform;
             if (iconsTr != null && iconsTr.gameObject.activeSelf) iconsTr.gameObject.SetActive(false);
@@ -443,21 +443,21 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SelectAreaPrefix()
         {
-            return !(FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout);
+            return !(FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout);
         }
 
         [HarmonyPatch(typeof(EFT.HideoutPlayerOwner), nameof(EFT.HideoutPlayerOwner.ShowAreaItemsTransferScreen))]
         [HarmonyPrefix]
         private static bool ShowAreaItemsTransferScreenPrefix()
         {
-            return !(FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout);
+            return !(FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout);
         }
 
         [HarmonyPatch(typeof(EFT.HideoutPlayerOwner), "TranslateInventoryScreenInput")]
         [HarmonyPrefix]
         private static bool TranslateInventoryScreenInputPrefix(ref bool __result)
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout)
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
             {
                 __result = false;
                 return false;
@@ -469,7 +469,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool HideoutAreaInteractionPrefix(EFT.Hideout.HideoutArea area, bool inSight)
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout && inSight && !IsAllowedHideoutArea(area))
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout && inSight && !IsAllowedHideoutArea(area))
             {
                 FirstPersonHideoutHUD.SetTargetArea(null);
                 return false;
@@ -481,7 +481,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void HideoutAreaInteractionPrefix(EFT.Hideout.HideoutArea area, ref bool inSight)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             if (inSight && area?.Data?.Template?.Type == EAreaType.Gym)
             {
                 var hc = CustomDragState.HealthController as EFT.HealthSystem.OfflineHealthController;
@@ -516,7 +516,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void GetAvailableHideoutActionsPostfix(EFT.HideoutPlayerOwner owner, EFT.IInteractive interactive, EFT.UI.AvailableInteractionState __result)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout || __result == null) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout || __result == null) return;
             if (IsGymInteractive(owner, interactive) && HasSevereMusclePain(owner))
             {
                 __result.Actions?.Clear();
@@ -527,7 +527,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void HideoutAreaInteractionPostfix(EFT.Hideout.HideoutArea area, bool inSight)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             if (!inSight && area?.Data?.Template?.Type == EAreaType.Gym)
             {
                 var hc = CustomDragState.HealthController as EFT.HealthSystem.OfflineHealthController;
@@ -541,7 +541,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SelectSpecialAreaActionPrefix(EFT.HideoutPlayerOwner __instance, EFT.Hideout.HideoutArea area)
         {
-            if (FastMenuPlugin.IsModActive && FastMenuUI.IsInFirstPersonHideout)
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
             {
                 if (!IsAllowedHideoutArea(area)) return false;
                 if (area?.Data?.Template?.Type == EAreaType.Gym)
@@ -588,7 +588,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void HideoutQteClosePostfix()
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             var rear = UnityEngine.Object.FindObjectOfType<EFT.Hideout.HideoutScreenRear>();
             if (rear != null)
             {
@@ -619,7 +619,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void EnterShootingRangePostfix(EFT.HideoutPlayerOwner __instance)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return;
             if (__instance?.Player != null)
                 __instance.Player.PointOfView = EFT.EPointOfView.FirstPerson;
             if (PreloaderUI.Instantiated && PreloaderUI.Instance?.MenuTaskBar != null)
@@ -633,7 +633,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool QteShowPrefix(EFT.Hideout.AreaData areaData)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return true;
             if (areaData?.Template?.Type == EAreaType.Gym)
             {
                 var hc = CustomDragState.HealthController as EFT.HealthSystem.OfflineHealthController;
@@ -650,7 +650,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool QteSpecialActionPrefix(EFT.Hideout.AreaData areaData)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return true;
             if (areaData?.Template?.Type == EAreaType.Gym)
             {
                 var hc = CustomDragState.HealthController as EFT.HealthSystem.OfflineHealthController;
@@ -664,7 +664,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool PlayerOwnerTranslateCommandPrefix(EFT.HideoutPlayerOwner __instance, EFT.InputSystem.ECommand command, ref EFT.InputSystem.InputNode.ETranslateResult __result)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return true;
             if (command == EFT.InputSystem.ECommand.BeginInteracting &&
                 IsGymInteractive(__instance) && HasSevereMusclePain(__instance))
             {
@@ -679,7 +679,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool RearTranslateCommandPrefix(EFT.Hideout.HideoutScreenRear __instance, EFT.InputSystem.ECommand command, ref EFT.InputSystem.InputNode.ETranslateResult __result)
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuUI.IsInFirstPersonHideout) return true;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return true;
             if (command == EFT.InputSystem.ECommand.Escape)
             {
                 var owner = AccessTools.Field(typeof(EFT.Hideout.HideoutScreenRear), "_playerOwner")?.GetValue(__instance) as EFT.HideoutPlayerOwner;
@@ -906,7 +906,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void LocalGameMatchingPrefix(bool inTransition)
         {
-            if (!FastMenuPlugin.IsModActive || !inTransition) return;
+            if (!FastMenuPlugin.IsMenuActive || !inTransition) return;
             FastMenuUI.ShowTransitLoadingScreen();
         }
 
@@ -915,7 +915,7 @@ namespace FastMenu
         [HarmonyPriority(Priority.First)]
         private static void TarkovAppLocalGameCreatePrefix()
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuPlugin.WorkWithProfileDuringLoading.Value) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuPlugin.WorkWithProfileDuringLoading.Value) return;
             FastMenuUI.LockSectionsForFinalRaidSync();
             try { CustomDragState.EftSession?.FlushOperationQueue(); } catch { }
         }
@@ -924,7 +924,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowSessionResultPrefix(TarkovApplication __instance, string profileId, Profile savageProfile, JsonType.LocationSettings.Location location, ExitStatus exitStatus, TimeSpan exitTime, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
 
             try
             {
@@ -1028,7 +1028,7 @@ namespace FastMenu
         private static void ShowPostfix(EFT.UI.Matchmaker.MatchmakerTimeHasCome __instance, EFT.UI.Matchmaker.MatchmakerTimeHasCome.TimeHasComeScreenController controller)
         {
             ActiveMatchmakerScreen = __instance;
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             try
             {
                 var cg = __instance.GetComponent<CanvasGroup>() ?? __instance.gameObject.AddComponent<CanvasGroup>();
@@ -1058,7 +1058,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ChangeStatusPostfix(string status, float? progress)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsMenuActive) return;
             FastMenuUI.UpdateRaidLoadingProgress(status, progress);
         }
 
@@ -1077,7 +1077,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void Prefix(EFT.InventoryLogic.ItemController __instance, ref bool value)
         {
-            if (value && FastMenuPlugin.IsModActive && FastMenuPlugin.WorkWithProfileDuringLoading.Value &&
+            if (value && FastMenuPlugin.IsMenuActive && FastMenuPlugin.WorkWithProfileDuringLoading.Value &&
                 ReferenceEquals(__instance, CustomDragState.InvController))
             {
                 value = false;
@@ -1091,7 +1091,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void Prefix()
         {
-            if (!FastMenuPlugin.IsModActive || !FastMenuPlugin.WorkWithProfileDuringLoading.Value) return;
+            if (!FastMenuPlugin.IsMenuActive || !FastMenuPlugin.WorkWithProfileDuringLoading.Value) return;
             FastMenuUI.LockSectionsForFinalRaidSync();
             try { CustomDragState.EftSession?.FlushOperationQueue(); } catch { }
         }
@@ -1108,8 +1108,11 @@ namespace FastMenu
             if (!CustomDragState.IsActuallyInRaid) return;
             FastMenuUI.HideAllForRaid();
             InRaidExfilPrompt.ResetState();
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
+                InRaidExfilPrompt.EnsureInitializedForRaid();
+                InRaidGrenadeSelectorHUD.EnsureInitializedForRaid();
+                InRaidMagSelectorHUD.EnsureInitializedForRaid();
                 InRaidTasksOverlay.Show();
                 InRaidQuickSlotsOverlay.Show();
             }
@@ -1119,7 +1122,7 @@ namespace FastMenu
                     PreloaderUI.Instance.MenuTaskBar.gameObject.SetActive(false);
                 try { PreloaderUI.Instance.SetBlackImageAlpha(0f); } catch { }
             }
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 DisableVanillaRaidScreens();
                 CustomSettingsView.ApplySavedSettingsOnStartup();
@@ -1151,7 +1154,7 @@ namespace FastMenu
                     if (gpo != null && !(gpo is EFT.HideoutPlayerOwner))
                     {
                         gpo.enabled = true;
-                        if (FastMenuPlugin.IsModActive && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen)
+                        if (FastMenuPlugin.IsRaidUiActive && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen)
                         {
                             var sm = EFT.UI.Screens.EftScreenManager.Instance;
                             if (sm != null && !sm.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.BattleUI))
@@ -1193,6 +1196,7 @@ namespace FastMenu
             {
                 InRaidExfilPrompt.EnsureInitializedForRaid();
                 InRaidGrenadeSelectorHUD.EnsureInitializedForRaid();
+                InRaidMagSelectorHUD.EnsureInitializedForRaid();
                 var mp = Comfort.Common.Singleton<GameWorld>.Instantiated ? Comfort.Common.Singleton<GameWorld>.Instance?.MainPlayer : null;
                 if (mp != null) InRaidMinimalHud.EnsureAndTick(mp);
                 if (!screen.gameObject.activeSelf)
@@ -1246,6 +1250,60 @@ namespace FastMenu
             catch { }
         }
 
+        public static void EnableCustomRaidUiLive()
+        {
+            if (!CustomDragState.IsActuallyInRaid || !FastMenuPlugin.IsRaidUiActive) return;
+            try
+            {
+                InRaidExfilPrompt.EnsureInitializedForRaid();
+                InRaidGrenadeSelectorHUD.EnsureInitializedForRaid();
+                InRaidMagSelectorHUD.EnsureInitializedForRaid();
+                InRaidTasksOverlay.Show();
+                InRaidQuickSlotsOverlay.Show();
+                DisableVanillaRaidScreens();
+                var mp = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated
+                    ? Comfort.Common.Singleton<EFT.GameWorld>.Instance?.MainPlayer
+                    : null;
+                if (mp != null) InRaidMinimalHud.EnsureAndTick(mp);
+            }
+            catch { }
+        }
+
+        public static void DisableCustomRaidUiLive()
+        {
+            try
+            {
+                InRaidInventoryHUD.CleanupAllRaidOverlays();
+                if (CommonUI.Instantiated && CommonUI.Instance?.EftBattleUIScreen != null)
+                {
+                    var screen = CommonUI.Instance.EftBattleUIScreen;
+                    if (!screen.gameObject.activeSelf) screen.gameObject.SetActive(true);
+                    var ap = screen.ActionPanel;
+                    if (ap != null)
+                    {
+                        ap.transform.localScale = Vector3.one;
+                        var cg = ap.GetComponent<CanvasGroup>();
+                        if (cg != null) cg.alpha = 1f;
+                    }
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.CharacterHealthPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.BattleStancePanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.InventoryScreenQuickAccessPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.AmmoCountPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.LocationTimeUIPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.Gestures.GesturesQuickPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                    foreach (var p in screen.GetComponentsInChildren<EFT.UI.ExtractionTimersPanel>(true))
+                        if (p != null) p.transform.localScale = Vector3.one;
+                }
+            }
+            catch { }
+        }
+
         public static void ResetRaidInputState()
         {
             InRaidInventoryScreenPatch.ResetPendingController();
@@ -1261,7 +1319,7 @@ namespace FastMenu
         {
             yield return new WaitForSecondsRealtime(0.25f);
             FastMenuUI.HideAllForRaid();
-            if (FastMenuPlugin.IsModActive) DisableVanillaRaidScreens();
+            if (FastMenuPlugin.IsRaidUiActive) DisableVanillaRaidScreens();
             FastMenuColorGradeHelper.EnsureLoaded();
             if (Camera.main != null) FastMenuColorGradeHelper.AttachToCamera(Camera.main);
             FastMenuColorGradeHelper.SaveAndApplyAll();
@@ -1270,7 +1328,16 @@ namespace FastMenu
             if (CustomDragState.IsActuallyInRaid)
             {
                 FastMenuUI.HideAllForRaid();
-                if (FastMenuPlugin.IsModActive) DisableVanillaRaidScreens();
+                if (FastMenuPlugin.IsRaidUiActive) DisableVanillaRaidScreens();
+                AudioListener.pause = false;
+                if (AudioListener.volume <= 0.01f) AudioListener.volume = 1f;
+                try
+                {
+                    if (Comfort.Common.Singleton<BetterAudio>.Instantiated)
+                        Comfort.Common.Singleton<BetterAudio>.Instance?.FadeInVolumeBeforeRaid(0.15f);
+                    Comfort.Common.Singleton<EFT.Settings.SettingsManager>.Instance?.Sound?.Settings?.ForceApplyVolumeSettings();
+                }
+                catch { }
                 if (Camera.main != null) FastMenuColorGradeHelper.AttachToCamera(Camera.main);
                 FastMenuColorGradeHelper.SaveAndApplyAll();
                 UnlockRaidInput();
@@ -1293,14 +1360,14 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AwakePostfix(EFT.UI.MenuTaskBar __instance)
         {
-            if (FastMenuPlugin.IsModActive) HideTaskBar(__instance);
+            if (FastMenuPlugin.IsMenuActive) HideTaskBar(__instance);
         }
 
         [HarmonyPatch(nameof(EFT.UI.MenuTaskBar.OnScreenChanged))]
         [HarmonyPrefix]
         private static bool OnScreenChangedPrefix(EFT.UI.MenuTaskBar __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             HideTaskBar(__instance);
             return false;
         }
@@ -1309,7 +1376,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool PreparingRaidPrefix(EFT.UI.MenuTaskBar __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             HideTaskBar(__instance);
             return false;
         }
@@ -1318,7 +1385,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetMenuChatBarVisibilityPrefix(EFT.UI.MenuTaskBar __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             HideTaskBar(__instance);
             return false;
         }
@@ -1327,7 +1394,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetTaskBarInteractablePrefix(EFT.UI.MenuTaskBar __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             HideTaskBar(__instance);
             return false;
         }
@@ -1336,7 +1403,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetCustomButtonsAvailabilityPrefix(EFT.UI.MenuTaskBar __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             HideTaskBar(__instance);
             return false;
         }
@@ -1362,7 +1429,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static void ShowControllerPrefix(EFT.UI.InventoryScreen.InventoryScreenController controller)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             _pendingScreenController = controller;
             InRaidInventoryHUD.SetScreenController(controller);
         }
@@ -1387,7 +1454,7 @@ namespace FastMenu
             EFT.Quests.QuestController questController,
             EFT.InventoryLogic.CompoundItem lootItem)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             var mainPlayer = Comfort.Common.Singleton<EFT.GameWorld>.Instance?.MainPlayer;
             if (mainPlayer == null)
                 return true;
@@ -1427,7 +1494,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowInRaidPrefix(EFT.UI.MenuScreen __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsRaidUiActive) return true;
             try { if (__instance != null) __instance.gameObject.SetActive(false); } catch { }
             if (Time.frameCount > InRaidPauseOverlay.LastClosedFrame + 1)
                 InRaidPauseOverlay.Toggle();
@@ -1438,7 +1505,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowMainMenuControllerPrefix(EFT.UI.MenuScreen __instance)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             try { if (__instance != null) __instance.gameObject.SetActive(false); } catch { }
             return false;
         }
@@ -1452,7 +1519,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowPostfix(EFT.UI.CharacterHealthPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
 
@@ -1460,7 +1527,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AnimatedShowPostfix(EFT.UI.CharacterHealthPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
     }
@@ -1472,7 +1539,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowPostfix(EFT.UI.BattleStancePanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
 
@@ -1480,7 +1547,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AnimatedShowPostfix(EFT.UI.BattleStancePanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
     }
@@ -1498,7 +1565,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowPostfix(EFT.UI.InventoryScreenQuickAccessPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
 
@@ -1506,7 +1573,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AnimatedShowPostfix(EFT.UI.InventoryScreenQuickAccessPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
     }
@@ -1518,7 +1585,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void AwakePostfix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
 
@@ -1526,7 +1593,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void RevealPostfix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
 
@@ -1534,7 +1601,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowTimerPostfix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             if (__instance != null) __instance.transform.localScale = Vector3.zero;
         }
     }
@@ -1547,7 +1614,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool TranslateExitScreenInputPrefix(EFT.InputSystem.ECommand command, ref bool __result)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             if (command != EFT.InputSystem.ECommand.Escape)
             {
                 __result = false;
@@ -1563,9 +1630,15 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool TranslateCommandPrefix(EFT.InputSystem.ECommand command, ref EFT.InputSystem.InputNode.ETranslateResult __result)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             bool isStandingStill = !Input.GetKey(KeyCode.W) && !Input.GetKey(KeyCode.A) &&
                                    !Input.GetKey(KeyCode.S) && !Input.GetKey(KeyCode.D);
+            if (InRaidMagSelectorHUD.IsWheelActive &&
+                (command == EFT.InputSystem.ECommand.ReloadWeapon || command == EFT.InputSystem.ECommand.QuickReloadWeapon))
+            {
+                __result = EFT.InputSystem.InputNode.ETranslateResult.Ignore;
+                return false;
+            }
             if (FastMenuPlugin.EnableRaidMagLoadWhileWalking.Value &&
                 isStandingStill &&
                 (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
@@ -1586,7 +1659,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CanStartReloadPrefix(ref bool __result)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             bool isStandingStill = !Input.GetKey(KeyCode.W) && !Input.GetKey(KeyCode.A) &&
                                    !Input.GetKey(KeyCode.S) && !Input.GetKey(KeyCode.D);
             bool magLoaderKey = FastMenuPlugin.EnableRaidMagLoadWhileWalking.Value &&
@@ -1603,7 +1676,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void CanStartReloadPostfix(EFT.Player.FirearmController __instance, ref bool __result)
         {
-            if (__result || !FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid || __instance == null) return;
+            if (__result || !FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid || __instance == null) return;
             if (InRaidMagLoader.IsLoading || InRaidMagLoader.IsTransitioningHands) return;
             var player = Comfort.Common.Singleton<EFT.GameWorld>.Instance?.MainPlayer;
             if (player != null && ReferenceEquals(player.HandsController, __instance) &&
@@ -1618,7 +1691,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SprintStateChangedEventPrefix(bool value)
         {
-            if (FastMenuPlugin.IsModActive && CustomDragState.IsActuallyInRaid && value)
+            if (FastMenuPlugin.IsRaidUiActive && CustomDragState.IsActuallyInRaid && value)
                 return false;
             return true;
         }
@@ -1627,7 +1700,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ChangeFireModePostfix(EFT.Player.FirearmController __instance, bool __result, EFT.InventoryLogic.Weapon.EFireMode fireMode)
         {
-            if (!FastMenuPlugin.IsModActive || !CustomDragState.IsActuallyInRaid || !__result) return;
+            if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid || !__result) return;
             var player = Comfort.Common.Singleton<EFT.GameWorld>.Instance?.MainPlayer;
             if (player != null && ReferenceEquals(player.HandsController, __instance))
                 InRaidMinimalHud.ShowFireModeToast(fireMode);
@@ -1651,21 +1724,21 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowPostfix(EFT.UI.ActionPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive) HideActionPanel(__instance);
+            if (FastMenuPlugin.IsRaidUiActive) HideActionPanel(__instance);
         }
 
         [HarmonyPatch("AvailableInteractionStateChangedHandler")]
         [HarmonyPostfix]
         private static void AvailableInteractionStateChangedPostfix(EFT.UI.ActionPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive) HideActionPanel(__instance);
+            if (FastMenuPlugin.IsRaidUiActive) HideActionPanel(__instance);
         }
 
         [HarmonyPatch(nameof(EFT.UI.ActionPanel.ShowPointer))]
         [HarmonyPrefix]
         private static bool ShowPointerPrefix(EFT.UI.ActionPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive) { HideActionPanel(__instance); return false; }
+            if (FastMenuPlugin.IsRaidUiActive) { HideActionPanel(__instance); return false; }
             return true;
         }
 
@@ -1673,7 +1746,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void UpdatePostfix(EFT.UI.ActionPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive) HideActionPanel(__instance);
+            if (FastMenuPlugin.IsRaidUiActive) HideActionPanel(__instance);
         }
     }
 
@@ -1690,7 +1763,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowFireModePostfix(EFT.UI.AmmoCountPanel __instance, EFT.InventoryLogic.Weapon.EFireMode fireMode)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             HideAmmoPanel(__instance);
             InRaidMinimalHud.ShowFireModeToast(fireMode);
         }
@@ -1699,7 +1772,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void ShowPostfix(EFT.UI.AmmoCountPanel __instance, string message, string details)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             HideAmmoPanel(__instance);
             InRaidMinimalHud.ShowAmmoStatusToast(message, details);
         }
@@ -1820,7 +1893,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CreateProfilePrefix(TarkovApplication __instance, ref Task __result)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             try
             {
                 if (__instance.Session == null) return true;
@@ -1849,7 +1922,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void InteractionChangedPostfix(EFT.UI.ActionPanel __instance)
         {
-            if (!FastMenuPlugin.IsModActive) return;
+            if (!FastMenuPlugin.IsRaidUiActive) return;
             try
             {
                 var owner = _ownerField?.GetValue(__instance) as EFT.GamePlayerOwner;
@@ -1887,7 +1960,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void Postfix(EFT.UI.AvailableInteractionState __result)
         {
-            if (!FastMenuPlugin.IsModActive || __result?.Actions == null) return;
+            if (!FastMenuPlugin.IsRaidUiActive || __result?.Actions == null) return;
             int removed = __result.Actions.RemoveAll(a =>
                 a != null && !string.IsNullOrEmpty(a.Name) &&
                 (a.Name.Equals("Modding", StringComparison.OrdinalIgnoreCase)
@@ -1912,7 +1985,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool PlayUISoundPrefix(EUISoundType soundType)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             switch (soundType)
             {
                 case EUISoundType.QuestStarted:
@@ -1951,7 +2024,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void OnPlayerEnterPostfix(EFT.Interactive.ExfiltrationPoint __instance, Player obj)
         {
-            if (FastMenuPlugin.IsModActive && obj != null && obj.IsYourPlayer)
+            if (FastMenuPlugin.IsRaidUiActive && obj != null && obj.IsYourPlayer)
                 InRaidExfilPrompt.OnEnterZone(__instance, obj);
         }
 
@@ -1959,7 +2032,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void OnPlayerExitPostfix(EFT.Interactive.ExfiltrationPoint __instance, Player obj)
         {
-            if (FastMenuPlugin.IsModActive && obj != null && obj.IsYourPlayer)
+            if (FastMenuPlugin.IsRaidUiActive && obj != null && obj.IsYourPlayer)
                 InRaidExfilPrompt.OnExitZone(__instance, obj);
         }
 
@@ -1967,7 +2040,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ProceedPrefix(EFT.Interactive.ExfiltrationPoint __instance, Player player)
         {
-            if (FastMenuPlugin.IsModActive && player != null && player.IsYourPlayer && !InRaidExfilPrompt.AllowManualExfil)
+            if (FastMenuPlugin.IsRaidUiActive && player != null && player.IsYourPlayer && !InRaidExfilPrompt.AllowManualExfil)
             {
                 if (!InRaidExfilPrompt.IsInExfilZone && __instance != null)
                     InRaidExfilPrompt.OnEnterZone(__instance, player);
@@ -1984,7 +2057,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void GroupEnterPostfix(EFT.Interactive.TransitPoint __instance, Player player)
         {
-            if (FastMenuPlugin.IsModActive && player != null && player.IsYourPlayer)
+            if (FastMenuPlugin.IsRaidUiActive && player != null && player.IsYourPlayer)
                 InRaidExfilPrompt.OnEnterTransitZone(__instance, player);
         }
 
@@ -1992,7 +2065,7 @@ namespace FastMenu
         [HarmonyPostfix]
         private static void GroupExitPostfix(EFT.Interactive.TransitPoint __instance, Player player)
         {
-            if (FastMenuPlugin.IsModActive && player != null && player.IsYourPlayer)
+            if (FastMenuPlugin.IsRaidUiActive && player != null && player.IsYourPlayer)
                 InRaidExfilPrompt.OnExitTransitZone(__instance, player);
         }
     }
@@ -2004,21 +2077,21 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowInteractionPrefix()
         {
-            return !FastMenuPlugin.IsModActive;
+            return !FastMenuPlugin.IsRaidUiActive;
         }
 
         [HarmonyPatch(nameof(EFT.ClientTransitController.InteractionAction))]
         [HarmonyPrefix]
         private static bool InteractionActionPrefix()
         {
-            return !FastMenuPlugin.IsModActive;
+            return !FastMenuPlugin.IsRaidUiActive;
         }
 
         [HarmonyPatch(nameof(EFT.ClientTransitController.OpenTransferItemsScreen))]
         [HarmonyPrefix]
         private static bool OpenTransferItemsScreenPrefix()
         {
-            return !FastMenuPlugin.IsModActive;
+            return !FastMenuPlugin.IsRaidUiActive;
         }
     }
 
@@ -2063,7 +2136,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SwitchTimersPrefix(EFT.UI.ExtractionTimersPanel __instance, bool showOnePoint)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2075,7 +2148,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool UpdateExfiltrationTimersPrefix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2087,7 +2160,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowTimerPrefix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2099,7 +2172,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool SetMainTimerStatePrefix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2111,7 +2184,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool RevealPrefix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2123,7 +2196,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CoPullUpPanelPrefix(EFT.UI.ExtractionTimersPanel __instance, ref System.Collections.IEnumerator __result)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 __result = EmptyCoroutine();
@@ -2136,7 +2209,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CoPullUpPanelWithTimersPrefix(EFT.UI.ExtractionTimersPanel __instance, ref System.Collections.IEnumerator __result)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 __result = EmptyCoroutine();
@@ -2149,7 +2222,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool UpdatePrefix(EFT.UI.ExtractionTimersPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 SetVanillaPanelsVisible(__instance, false);
                 return false;
@@ -2177,7 +2250,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowPrefix(EFT.UI.BattleUIPanelExitTrigger __instance)
         {
-            if (FastMenuPlugin.IsModActive) { HidePanel(__instance); return false; }
+            if (FastMenuPlugin.IsRaidUiActive) { HidePanel(__instance); return false; }
             return true;
         }
 
@@ -2185,7 +2258,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowRequirementsPrefix(EFT.UI.BattleUIPanelExitTrigger __instance)
         {
-            if (FastMenuPlugin.IsModActive) { HidePanel(__instance); return false; }
+            if (FastMenuPlugin.IsRaidUiActive) { HidePanel(__instance); return false; }
             return true;
         }
 
@@ -2193,7 +2266,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CoCountdownPrefix(EFT.UI.BattleUIPanelExitTrigger __instance, ref System.Collections.IEnumerator __result)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 HidePanel(__instance);
                 __result = EmptyCoroutine();
@@ -2215,7 +2288,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowPrefix(EFT.UI.BattleTimer.ExitTimerPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 if (__instance != null)
                 {
@@ -2231,7 +2304,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool UpdateTimerPrefix(EFT.UI.BattleTimer.ExitTimerPanel __instance)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 if (__instance != null)
                 {
@@ -2258,7 +2331,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool Show1Prefix(EFT.UI.BattleUIPanelExtraction __instance)
         {
-            if (FastMenuPlugin.IsModActive) { HidePanel(__instance); return false; }
+            if (FastMenuPlugin.IsRaidUiActive) { HidePanel(__instance); return false; }
             return true;
         }
 
@@ -2266,7 +2339,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool Show2Prefix(EFT.UI.BattleUIPanelExtraction __instance)
         {
-            if (FastMenuPlugin.IsModActive) { HidePanel(__instance); return false; }
+            if (FastMenuPlugin.IsRaidUiActive) { HidePanel(__instance); return false; }
             return true;
         }
 
@@ -2274,7 +2347,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool CoCountdownPrefix(EFT.UI.BattleUIPanelExtraction __instance, ref System.Collections.IEnumerator __result)
         {
-            if (FastMenuPlugin.IsModActive)
+            if (FastMenuPlugin.IsRaidUiActive)
             {
                 HidePanel(__instance);
                 __result = EmptyCoroutine();
@@ -2294,7 +2367,7 @@ namespace FastMenu
     {
         private static bool ShouldSuppress(string? message)
         {
-            if (!FastMenuPlugin.IsModActive) return false;
+            if (!FastMenuPlugin.IsMenuActive) return false;
             if (CustomMedicineWindow.SuppressOfferErrors) return true;
             if (!string.IsNullOrEmpty(message) &&
                 (message!.IndexOf("Unable to complete SSL connection", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -2334,7 +2407,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool ShowPrefix(string message)
         {
-            if (!FastMenuPlugin.IsModActive) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
             if (CustomMedicineWindow.SuppressOfferErrors) return false;
             if (!string.IsNullOrEmpty(message) &&
                 (message.IndexOf("Assortment update cooldown", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -2356,7 +2429,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool Prefix(EFT.Communications.Notification notification)
         {
-            if (!FastMenuPlugin.IsModActive || notification == null) return true;
+            if (!FastMenuPlugin.IsMenuActive || notification == null) return true;
             if (notification is EFT.Communications.HideoutNotification ||
                 notification is EFT.Communications.HideoutItemNotification ||
                 notification is EFT.Communications.HideoutAreaNotification)
@@ -2374,7 +2447,7 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool Prefix(ref EFT.InventoryLogic.Slot.MissingVitalPartsError? error, ref bool __result)
         {
-            if (!FastMenuPlugin.IsModActive || CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsMenuActive || CustomDragState.IsActuallyInRaid) return true;
             error = null;
             __result = true;
             return false;

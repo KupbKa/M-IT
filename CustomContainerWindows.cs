@@ -1069,6 +1069,15 @@ namespace FastMenu
             }
         }
 
+        public static void RefreshAllOpen()
+        {
+            for (int i = OpenOrder.Count - 1; i >= 0; i--)
+            {
+                if (i < OpenOrder.Count && OpenOrder[i] != null)
+                    OpenOrder[i].Refresh();
+            }
+        }
+
         private void OnDestroy()
         {
             CustomDragState.OnRefreshRequested -= Refresh;

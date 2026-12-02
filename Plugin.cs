@@ -20,10 +20,12 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.0.0";
+        public const string PluginVersion = "2.0.1";
 
         internal static ManualLogSource Log = null!;
         internal static ConfigEntry<bool> Enabled = null!;
+        internal static ConfigEntry<bool> EnableCustomMenu = null!;
+        internal static ConfigEntry<bool> EnableInRaidUI = null!;
         internal static ConfigEntry<bool> WorkWithProfileDuringLoading = null!;
         internal static ConfigEntry<bool> EnableRaidMagLoadWhileWalking = null!;
         internal static ConfigEntry<bool> EnableQuickCancelMedTripleTap = null!;
@@ -33,6 +35,8 @@ namespace FastMenu
         internal static bool? ChosenUseMod;
         internal static bool VanillaDoubleTapO;
         internal static bool IsModActive => Enabled.Value && ChosenUseMod != false;
+        internal static bool IsMenuActive => IsModActive && EnableCustomMenu.Value;
+        internal static bool IsRaidUiActive => IsModActive && EnableInRaidUI.Value;
         internal static FastMenuPlugin? Instance { get; private set; }
         internal static readonly Stopwatch BootTimer = Stopwatch.StartNew();
         private float _lastOKeyTime = -10f;
@@ -50,6 +54,29 @@ namespace FastMenu
                 true,
                 "Block the heavy vanilla menu and load the clean FastMenu shell directly."
             );
+
+            EnableCustomMenu = Config.Bind(
+                "General",
+                "Включить меню (M&IT)",
+                true,
+                "Включает кастомное быстрое меню M&IT вместо стандартного меню игры. Изменение вступает в силу после перезапуска."
+            );
+
+            EnableInRaidUI = Config.Bind(
+                "General",
+                "Включить UI в рейде",
+                true,
+                "Включает кастомный интерфейс в рейде (HUD здоровья/стамины, инвентарь по Tab, быстрые слоты, задачи, селекторы гранат и магазинов). Если выключено — используется стандартный интерфейс игры."
+            );
+
+            EnableInRaidUI.SettingChanged += (_, __) =>
+            {
+                if (!CustomDragState.IsActuallyInRaid) return;
+                if (IsRaidUiActive)
+                    GameWorldStartedPatch.EnableCustomRaidUiLive();
+                else
+                    GameWorldStartedPatch.DisableCustomRaidUiLive();
+            };
 
             WorkWithProfileDuringLoading = Config.Bind(
                 "General",

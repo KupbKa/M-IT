@@ -5787,6 +5787,7 @@ namespace FastMenu
                     {
                         Refresh();
                         if (!fromEquip) CustomDragState.OnRefreshRequested?.Invoke();
+                        else CustomInspectWindow.RefreshAllOpen();
                     }
                 }
             }

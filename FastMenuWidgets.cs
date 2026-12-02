@@ -165,18 +165,29 @@ namespace FastMenu
             Vector2 anchorMin, Vector2 anchorMax)
         {
             var box = CreatePanel("InputField", parent, anchorMin, anchorMax, new Color(0.07f, 0.075f, 0.085f, 1f), BorderOlive);
+            box.SetActive(false);
             var input = box.AddComponent<TMP_InputField>();
             var area = CreateRect("TextArea", box.transform, Vector2.zero, Vector2.one, Color.clear);
             area.AddComponent<RectMask2D>();
             var art = area.GetComponent<RectTransform>();
             art.offsetMin = new Vector2(6f, 2f);
             art.offsetMax = new Vector2(-6f, -2f);
+            var ph = CreateText(area.transform, font, placeholder, fontSize, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
+            ph.raycastTarget = false;
+            var txt = CreateText(area.transform, font, "", fontSize, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextBeige);
+            txt.raycastTarget = false;
+            input.targetGraphic = box.GetComponent<Image>();
             input.textViewport = art;
-            input.placeholder = CreateText(area.transform, font, placeholder, fontSize, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
-            input.textComponent = CreateText(area.transform, font, "", fontSize, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextBeige);
+            input.placeholder = ph;
+            input.textComponent = txt;
             input.lineType = TMP_InputField.LineType.SingleLine;
+            input.richText = false;
             input.customCaretColor = true;
             input.caretColor = Color.white;
+            input.caretWidth = 2;
+            input.caretBlinkRate = 0.85f;
+            input.selectionColor = new Color(0.28f, 0.55f, 0.90f, 0.50f);
+            box.SetActive(true);
             return input;
         }
 
@@ -1989,6 +2000,7 @@ namespace FastMenu
 
         private static float _questReqCacheTime = -10f;
         private static EFT.Quests.QuestController? _questReqCacheCtrl;
+        private static bool _questReqCacheIsRu;
         private static readonly Dictionary<string, List<QuestItemReq>> _questReqCache = new(StringComparer.OrdinalIgnoreCase);
 
         public static bool IsItemNeededForQuest(Item? item) =>
@@ -2000,9 +2012,10 @@ namespace FastMenu
             var qc = CustomDragState.QuestController;
             if (qc?.Quests == null) return null;
 
-            if (!ReferenceEquals(qc, _questReqCacheCtrl) || Time.unscaledTime - _questReqCacheTime > 0.5f)
+            if (!ReferenceEquals(qc, _questReqCacheCtrl) || _questReqCacheIsRu != Loc.IsRu || Time.unscaledTime - _questReqCacheTime > 0.5f)
             {
                 _questReqCacheCtrl = qc;
+                _questReqCacheIsRu = Loc.IsRu;
                 _questReqCacheTime = Time.unscaledTime;
                 _questReqCache.Clear();
 
@@ -2046,9 +2059,7 @@ namespace FastMenu
                         continue;
 
                     bool isCurrent = st == EQuestStatus.Started || st == EQuestStatus.AvailableForFinish;
-                    string qName = $"{q.Id} name".Localized();
-                    if (string.IsNullOrEmpty(qName) || qName == $"{q.Id} name")
-                        qName = q.Template?.Name?.Localized() ?? "";
+                    string qName = Loc.QuestName(q);
                     if (string.IsNullOrEmpty(qName))
                         qName = q.Template?.Name ?? q.Id;
 
@@ -2064,7 +2075,7 @@ namespace FastMenu
                         int remaining = Math.Max(0, total - (int)Math.Floor(cur));
                         if (remaining <= 0) return;
 
-                        string taskDesc = !string.IsNullOrEmpty(cond.FormattedDescription) ? cond.FormattedDescription : cond.id.ToString().Localized();
+                        string taskDesc = Loc.ConditionText(cond);
                         if (string.IsNullOrEmpty(taskDesc) || taskDesc == cond.id.ToString())
                             taskDesc = cond is EFT.Quests.ConditionHandoverItem ? Loc.T("Передать", "Hand over") : Loc.T("Найти в рейде", "Find in raid");
 
@@ -2098,6 +2109,24 @@ namespace FastMenu
             return _questReqCache.TryGetValue(templateId!, out var res) && res.Count > 0 ? res : null;
         }
 
+        private static string BuildFirQuestTooltip(string? templateId)
+        {
+            var reqs = GetQuestRequirementsForTemplate(templateId);
+            if (reqs == null || reqs.Count == 0) return "";
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"<color=#EB3A3A>{Loc.T("НУЖЕН ДЛЯ КВЕСТОВ:", "NEEDED FOR QUESTS:")}</color>");
+            foreach (var r in reqs.OrderByDescending(x => x.IsCurrent).ThenBy(x => x.QuestName))
+            {
+                string statusTag = r.IsCurrent ? "" : $" <color=#9A9A9E>{Loc.T("(будет)", "(upcoming)")}</color>";
+                string qtyStr = r.Remaining < r.Total
+                    ? Loc.T($"осталось {r.Remaining} из {r.Total} шт.", $"{r.Remaining}/{r.Total} left")
+                    : Loc.T($"{r.Total} шт.", $"{r.Total} pcs");
+                sb.Append($"\n• <color=#ECE6D8>{r.QuestName}</color>{statusTag}");
+                sb.Append($"\n   <color=#9FA4AD>↳ {r.TaskName}</color> — <color=#E8C560>{qtyStr}</color>");
+            }
+            return sb.ToString();
+        }
+
         private sealed class FirQuestHover : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler, UnityEngine.EventSystems.IPointerExitHandler
         {
             public Item? Item;
@@ -2106,10 +2135,11 @@ namespace FastMenu
 
             public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
             {
-                if (string.IsNullOrEmpty(TooltipBody)) return;
+                string body = Item != null ? BuildFirQuestTooltip(Item.StringTemplateId) : TooltipBody;
+                if (string.IsNullOrEmpty(body)) return;
                 if (CustomDragState.DraggedItem != null || CustomDragState.DraggedTraderItem != null || CustomDragState.DraggedBuildWeapon != null) return;
                 var root = transform.root;
-                ShowRichTextTooltip(root, Font, TooltipBody, 11.5f, 440f);
+                ShowRichTextTooltip(root, Font, body, 11.5f, 440f);
             }
 
             public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
@@ -2216,21 +2246,9 @@ namespace FastMenu
 
             if (isQuestNeed && reqs != null)
             {
-                var sb = new System.Text.StringBuilder();
-                sb.Append($"<color=#EB3A3A>{Loc.T("НУЖЕН ДЛЯ КВЕСТОВ:", "NEEDED FOR QUESTS:")}</color>");
-                foreach (var r in reqs.OrderByDescending(x => x.IsCurrent).ThenBy(x => x.QuestName))
-                {
-                    string statusTag = r.IsCurrent ? "" : $" <color=#9A9A9E>{Loc.T("(будет)", "(upcoming)")}</color>";
-                    string qtyStr = r.Remaining < r.Total
-                        ? Loc.T($"осталось {r.Remaining} из {r.Total} шт.", $"{r.Remaining}/{r.Total} left")
-                        : Loc.T($"{r.Total} шт.", $"{r.Total} pcs");
-                    sb.Append($"\n• <color=#ECE6D8>{r.QuestName}</color>{statusTag}");
-                    sb.Append($"\n   <color=#9FA4AD>↳ {r.TaskName}</color> — <color=#E8C560>{qtyStr}</color>");
-                }
                 var hover = iconGo.AddComponent<FirQuestHover>();
                 hover.Item = item;
                 hover.Font = font;
-                hover.TooltipBody = sb.ToString();
             }
         }
 
@@ -3153,12 +3171,13 @@ namespace FastMenu
             bool isPortrait = parentRt != null && parentRt.rect.width > 10f && parentRt.rect.height > parentRt.rect.width * 1.15f;
             int rtW = isPortrait ? 1080 : Math.Clamp(Screen.width * 2, 1920, 2560);
             int rtH = isPortrait ? 1920 : Math.Clamp(Screen.height * 2, 1080, 1440);
-            var rt = new RenderTexture(rtW, rtH, 24, RenderTextureFormat.ARGB32);
+            RenderTexture rt = new RenderTexture(rtW, rtH, 24, RenderTextureFormat.ARGB32);
             rt.antiAliasing = 4;
             rt.filterMode = FilterMode.Bilinear;
             rt.Create();
 
             int wpLayer = LayerMask.NameToLayer("WeaponPreview");
+            if (wpLayer < 0) wpLayer = 30;
             var camGo = new GameObject("FastMenu_Char3DCam", typeof(Camera), typeof(Light));
             camGo.transform.SetParent(rigRoot.transform, false);
             camGo.transform.localPosition = new Vector3(0f, 0.93f, 2.71f);
@@ -3173,11 +3192,11 @@ namespace FastMenu
             cam.nearClipPlane = 0.05f;
             cam.farClipPlane = 25f;
             cam.fieldOfView = 38f;
-            if (wpLayer >= 0) cam.cullingMask = 1 << wpLayer;
+            cam.cullingMask = 1 << wpLayer;
             FastMenuColorGradeHelper.AttachToCamera(cam);
             var kl = camGo.GetComponent<Light>();
             kl.enabled = false;
-            int lightMask = wpLayer >= 0 ? (1 << wpLayer) : -1;
+            int lightMask = 1 << wpLayer;
             var keyGo = new GameObject("FastMenu_Char3DKey", typeof(Light));
             keyGo.transform.SetParent(camGo.transform, false);
             keyGo.transform.localPosition = new Vector3(1.5f, 1.2f, 0.5f);
@@ -3217,7 +3236,7 @@ namespace FastMenu
                     UnityEngine.Object.DestroyImmediate(ch);
             }
 
-            var rawGo = new GameObject("Char3DRaw", typeof(RectTransform), typeof(RawImage));
+            GameObject rawGo = new GameObject("Char3DRaw", typeof(RectTransform), typeof(RawImage));
             rawGo.transform.SetParent(parent, false);
             var rrt = rawGo.GetComponent<RectTransform>();
             rrt.anchorMin = Vector2.zero;

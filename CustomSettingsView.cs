@@ -606,8 +606,70 @@ namespace FastMenu
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
         }
 
+        private void AddModCheckboxRow(string label, string hint, ConfigEntry<bool>? entry)
+        {
+            if (entry == null) return;
+            var row = FastMenuWidgets.CreatePanel("ModCheckRow", _listContent, Vector2.zero, Vector2.one,
+                FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+            var rle = row.AddComponent<LayoutElement>();
+            rle.preferredHeight = 42f;
+            rle.minHeight = 42f;
+
+            FastMenuWidgets.CreateText(row.transform, _font, label, 12.5f,
+                new Vector2(0.015f, 0.42f), new Vector2(0.76f, 0.96f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 9.5f,
+                new Vector2(0.015f, 0.04f), new Vector2(0.76f, 0.44f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
+            hTxt.enableWordWrapping = false;
+            hTxt.overflowMode = TextOverflowModes.Ellipsis;
+
+            TextMeshProUGUI? btnTxt = null;
+            Button? btn = null;
+            void SyncVisual(bool on)
+            {
+                if (btn != null && btn.GetComponent<Image>() is Image bImg)
+                    bImg.color = on ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnDanger;
+                if (btnTxt != null)
+                {
+                    btnTxt.text = on ? Loc.T("[✓] ВКЛ", "[✓] ON") : Loc.T("[  ] ВЫКЛ", "[  ] OFF");
+                    btnTxt.color = on ? FastMenuWidgets.TextGold : Color.white;
+                }
+            }
+
+            btn = FastMenuWidgets.CreateButton(row.transform, _font,
+                entry.Value ? Loc.T("[✓] ВКЛ", "[✓] ON") : Loc.T("[  ] ВЫКЛ", "[  ] OFF"), 11.5f,
+                entry.Value ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnDanger,
+                entry.Value ? FastMenuWidgets.TextGold : Color.white, () =>
+                {
+                    bool next = !entry.Value;
+                    entry.Value = next;
+                    FastMenuPlugin.Instance?.Config.Save();
+                    SyncVisual(next);
+                });
+            btnTxt = btn.GetComponentInChildren<TextMeshProUGUI>();
+            var brt = btn.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.79f, 0.14f);
+            brt.anchorMax = new Vector2(0.985f, 0.86f);
+            brt.offsetMin = Vector2.zero;
+            brt.offsetMax = Vector2.zero;
+        }
+
         private void PopulateModsTab()
         {
+            AddSectionHeader(Loc.T("РЕЖИМЫ M&IT", "M&IT MODULES"));
+            AddModCheckboxRow(
+                Loc.T("Включить меню (M&IT)", "Enable Custom Menu (M&IT)"),
+                Loc.T("Быстрое меню вместо стандартного (применяется после перезапуска игры; вернуть можно через F12).",
+                      "Replaces the vanilla main menu (takes effect after restart; can also be toggled via F12)."),
+                FastMenuPlugin.EnableCustomMenu);
+            AddModCheckboxRow(
+                Loc.T("Включить UI в рейде", "Enable In-Raid UI"),
+                Loc.T("Кастомный рейдовый HUD, инвентарь по Tab, быстрые слоты, задачи и селекторы (применяется сразу).",
+                      "Custom in-raid HUD, Tab inventory, quick slots, tasks and selectors (applies immediately)."),
+                FastMenuPlugin.EnableInRaidUI);
+
             AddSectionHeader(Loc.T("УСТАНОВЛЕННЫЕ МОДЫ (BEPINEX)", "INSTALLED MODS (BEPINEX)"));
 
             var loaded = Chainloader.PluginInfos.Values
@@ -1069,6 +1131,11 @@ namespace FastMenu
             }
             if (Loc.IsRu && _settingRuFallbacks.TryGetValue(rawName, out var ru))
                 return ru;
+            if (!Loc.IsRu)
+            {
+                if (rawName == "LobbyFramerate") return "Lobby Framerate (FPS)";
+                if (rawName == "GameFramerate") return "Game Framerate (FPS)";
+            }
             return System.Text.RegularExpressions.Regex.Replace(rawName.Replace("_", " "), "(?<=[a-z0-9])([A-Z])", " $1");
         }
 
@@ -1326,6 +1393,8 @@ namespace FastMenu
                 string actionLabel = Loc.TryEftRaw($"Key/{rawKey}", out var loc1)
                     ? loc1
                     : Loc.Key(rawKey);
+                if (!Loc.IsRu && System.Text.RegularExpressions.Regex.IsMatch(actionLabel ?? "", @"[А-Яа-яЁё]"))
+                    actionLabel = System.Text.RegularExpressions.Regex.Replace(rawKey.Replace("_", " "), "(?<=[a-z0-9])([A-Z])", " $1");
                 if (string.IsNullOrEmpty(actionLabel)) actionLabel = rawKey;
 
                 var src0 = kg.variants[0] ?? (kg.variants[0] = new EFT.InputSystem.InputSource());

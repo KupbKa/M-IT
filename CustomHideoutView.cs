@@ -1607,10 +1607,10 @@ namespace FastMenu
                     bottomLabel = TimeSpan.FromSeconds(Math.Max(0, completeUnix - now)).ToString(completeUnix - now >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
                 else if (isWaterNoFilter)
                 {
-                    int elapsedSec = LoadWaterElapsedSec();
-                    bottomLabel = elapsedSec > 0
-                        ? $"НЕТ ФИЛЬТРА\nПрошло: {TimeSpan.FromSeconds(elapsedSec):hh\\:mm\\:ss}"
-                        : "НЕТ ФИЛЬТРА";
+                    int pausedRem = LoadWaterPausedSec();
+                    bottomLabel = pausedRem > 0
+                        ? $"{Loc.T("НЕТ ФИЛЬТРА", "NO FILTER")}\n{Loc.T("Осталось", "Left")}: {TimeSpan.FromSeconds(pausedRem):hh\\:mm\\:ss}"
+                        : Loc.T("НЕТ ФИЛЬТРА", "NO FILTER");
                 }
                 else if (capturedScheme.isEncoded)
                     bottomLabel = $"ДЕШИФРОВКА ({capturedScheme.count} шт.)";

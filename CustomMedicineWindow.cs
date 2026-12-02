@@ -547,21 +547,38 @@ namespace FastMenu
                 mlLe.preferredWidth = 68f;
                 mlLe.preferredHeight = 24f;
 
-                var magInput = FastMenuWidgets.CreateInputField(topBar.transform, _font, "2", 10.5f, Vector2.zero, Vector2.one);
-                magInput.contentType = TMP_InputField.ContentType.IntegerNumber;
-                magInput.characterLimit = 2;
-                magInput.text = GetRequiredMagsCount(_profile).ToString();
-                if (magInput.textComponent != null) magInput.textComponent.alignment = TextAlignmentOptions.Center;
-                var miLe = magInput.gameObject.AddComponent<LayoutElement>();
-                miLe.preferredWidth = 34f;
-                miLe.preferredHeight = 24f;
-                magInput.onEndEdit.AddListener(val =>
-                {
-                    int parsed = int.TryParse(val, out int q) && q > 0 ? q : 1;
-                    magInput.text = parsed.ToString();
-                    SetRequiredMagsCount(_profile, parsed);
-                    _onChanged?.Invoke();
-                });
+                int curMags = GetRequiredMagsCount(_profile);
+                TextMeshProUGUI? magValTxt = null;
+
+                var magMinus = FastMenuWidgets.CreateButton(topBar.transform, _font, "◄", 9.5f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                    {
+                        int next = Math.Max(1, GetRequiredMagsCount(_profile) - 1);
+                        SetRequiredMagsCount(_profile, next);
+                        if (magValTxt != null) magValTxt.text = next.ToString();
+                        _onChanged?.Invoke();
+                    });
+                var mmLe = magMinus.gameObject.AddComponent<LayoutElement>();
+                mmLe.preferredWidth = 22f;
+                mmLe.preferredHeight = 24f;
+
+                magValTxt = FastMenuWidgets.CreateText(topBar.transform, _font, curMags.ToString(), 11f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+                var mvLe = magValTxt.gameObject.AddComponent<LayoutElement>();
+                mvLe.preferredWidth = 24f;
+                mvLe.preferredHeight = 24f;
+
+                var magPlus = FastMenuWidgets.CreateButton(topBar.transform, _font, "►", 9.5f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                    {
+                        int next = Math.Min(20, GetRequiredMagsCount(_profile) + 1);
+                        SetRequiredMagsCount(_profile, next);
+                        if (magValTxt != null) magValTxt.text = next.ToString();
+                        _onChanged?.Invoke();
+                    });
+                var mpLe = magPlus.gameObject.AddComponent<LayoutElement>();
+                mpLe.preferredWidth = 22f;
+                mpLe.preferredHeight = 24f;
 
                 var ammoLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Патронов:", "Ammo:"), 10f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
@@ -1789,29 +1806,53 @@ namespace FastMenu
 
                 bool showReqQtyBox = _mode == WindowMode.Medicine || isGrenadeCard;
                 FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(v.Item), 9f,
-                    new Vector2(0.03f, 0.80f), new Vector2(showReqQtyBox ? 0.73f : 0.97f, 0.98f),
+                    new Vector2(0.03f, 0.80f), new Vector2(showReqQtyBox ? 0.62f : 0.97f, 0.98f),
                     TextAlignmentOptions.MidlineLeft, isReq ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige);
 
                 if (showReqQtyBox)
                 {
-                    var qtyInput = FastMenuWidgets.CreateInputField(card.transform, _font, "1", 9.5f,
-                        new Vector2(0.74f, 0.81f), new Vector2(0.97f, 0.97f));
-                    qtyInput.contentType = TMP_InputField.ContentType.IntegerNumber;
-                    qtyInput.characterLimit = 2;
-                    qtyInput.text = (isGrenadeCard
+                    int curQty = isGrenadeCard
                         ? GetGrenadeRequiredQty(_profile, tplId)
-                        : GetItemRequiredQty(_profile, tplId, false)).ToString();
-                    if (qtyInput.textComponent != null) qtyInput.textComponent.alignment = TextAlignmentOptions.Center;
+                        : GetItemRequiredQty(_profile, tplId, false);
                     string capQtyTpl = tplId;
                     bool capIsGren = isGrenadeCard;
-                    qtyInput.onEndEdit.AddListener(val =>
-                    {
-                        int parsed = int.TryParse(val, out int q) && q > 0 ? q : 1;
-                        qtyInput.text = parsed.ToString();
-                        if (capIsGren) SetGrenadeRequiredQty(_profile, capQtyTpl, parsed);
-                        else SetItemRequiredQty(_profile, capQtyTpl, parsed, false);
-                        _onChanged?.Invoke();
-                    });
+                    TextMeshProUGUI? qtyValTxt = null;
+
+                    var minusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "◄", 8.5f,
+                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                        {
+                            int cur = capIsGren ? GetGrenadeRequiredQty(_profile, capQtyTpl) : GetItemRequiredQty(_profile, capQtyTpl, false);
+                            int next = Math.Max(1, cur - 1);
+                            if (capIsGren) SetGrenadeRequiredQty(_profile, capQtyTpl, next);
+                            else SetItemRequiredQty(_profile, capQtyTpl, next, false);
+                            if (qtyValTxt != null) qtyValTxt.text = next.ToString();
+                            _onChanged?.Invoke();
+                        });
+                    var mbrt = minusBtn.GetComponent<RectTransform>();
+                    mbrt.anchorMin = new Vector2(0.63f, 0.81f);
+                    mbrt.anchorMax = new Vector2(0.75f, 0.97f);
+                    mbrt.offsetMin = Vector2.zero;
+                    mbrt.offsetMax = Vector2.zero;
+
+                    qtyValTxt = FastMenuWidgets.CreateText(card.transform, _font, curQty.ToString(), 9.5f,
+                        new Vector2(0.75f, 0.81f), new Vector2(0.86f, 0.97f),
+                        TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+
+                    var plusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 8.5f,
+                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                        {
+                            int cur = capIsGren ? GetGrenadeRequiredQty(_profile, capQtyTpl) : GetItemRequiredQty(_profile, capQtyTpl, false);
+                            int next = Math.Min(99, cur + 1);
+                            if (capIsGren) SetGrenadeRequiredQty(_profile, capQtyTpl, next);
+                            else SetItemRequiredQty(_profile, capQtyTpl, next, false);
+                            if (qtyValTxt != null) qtyValTxt.text = next.ToString();
+                            _onChanged?.Invoke();
+                        });
+                    var pbrt = plusBtn.GetComponent<RectTransform>();
+                    pbrt.anchorMin = new Vector2(0.86f, 0.81f);
+                    pbrt.anchorMax = new Vector2(0.98f, 0.97f);
+                    pbrt.offsetMin = Vector2.zero;
+                    pbrt.offsetMax = Vector2.zero;
                 }
 
                 string usesStr = FormatUses(v.Item);
