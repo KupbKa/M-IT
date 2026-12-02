@@ -1,0 +1,1615 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using EFT;
+using EFT.InventoryLogic;
+using EFT.Trading;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace FastMenu
+{
+    internal class CustomTraderDraggable : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerClickHandler, IPointerEnterHandler, IPointerExitHandler
+    {
+        public Item Item = null!;
+        public Image IconImage = null!;
+        public Transform CanvasRoot = null!;
+        public TMP_FontAsset? Font;
+        public bool Locked;
+        public bool IsBarter;
+        public Action<Item>? OnQuickBuy;
+        public Func<string?>? GetTooltipExtra;
+        private CanvasGroup? _cg;
+        private bool _isHovered;
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            _isHovered = true;
+            if (Item != null && CustomDragState.DraggedItem == null && CustomDragState.DraggedTraderItem == null)
+                FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item!, eventData.position, GetTooltipExtra?.Invoke(), hideWeightAndRagfair: true);
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            _isHovered = false;
+            FastMenuWidgets.HideTooltip();
+        }
+
+        private void OnDisable()
+        {
+            if (_isHovered)
+            {
+                _isHovered = false;
+                FastMenuWidgets.HideTooltip();
+            }
+        }
+
+        public void OnBeginDrag(PointerEventData eventData)
+        {
+            if (Locked || eventData.button != PointerEventData.InputButton.Left || Item == null) return;
+            FastMenuWidgets.HideTooltip();
+            _cg = GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
+            _cg.blocksRaycasts = false;
+            _cg.alpha = 0.45f;
+            CustomDragState.BeginDrag(Item, ItemRotation.Horizontal, IconImage != null ? IconImage.sprite : null, CanvasRoot, isTraderItem: true);
+        }
+
+        public void OnDrag(PointerEventData eventData) { }
+
+        public void OnEndDrag(PointerEventData eventData)
+        {
+            if (_cg != null)
+            {
+                _cg.blocksRaycasts = true;
+                _cg.alpha = 1f;
+            }
+            CustomDragState.EndDrag();
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (Locked || eventData.button != PointerEventData.InputButton.Left || eventData.dragging) return;
+            OnQuickBuy?.Invoke(Item);
+        }
+    }
+
+    internal class CustomTradersView : MonoBehaviour
+    {
+        private float CellSize => CustomDragState.CurrentStashCellSize;
+
+        private ITradingSession _session = null!;
+        private InventoryController _invController = null!;
+        private Transform _canvasRoot = null!;
+        private TMP_FontAsset? _font;
+
+        private Transform _traderListHost = null!;
+        private RectTransform _assortContent = null!;
+        private ScrollRect _assortScroll = null!;
+        private Image _assortBgImg = null!;
+
+        private const string RefTraderId = "6617beeaa9cfa777ca915b7c";
+        private const string GpCoinTplId = "5d235b4d86f7742e017bc88a";
+
+        private Trader? _selectedTrader;
+        private static bool IsHiddenTradeTrader(Trader? t) =>
+            t == null ||
+            string.Equals(t.Id, "638f541a29ffd6050d31c8c7", StringComparison.OrdinalIgnoreCase) ||
+            (t.Settings?.AvailableInRaid ?? false) ||
+            string.Equals(t.LocalizedName, "Смотритель", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.LocalizedName, "Lightkeeper", StringComparison.OrdinalIgnoreCase);
+
+        private List<Trader> GetTradeTraders(bool onlyUnlocked = false)
+        {
+            var list = new List<Trader>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddFrom(IEnumerable<Trader>? src)
+            {
+                if (src == null) return;
+                foreach (var t in src)
+                {
+                    if (t == null || string.IsNullOrEmpty(t.Id) || !seen.Add(t.Id)) continue;
+                    if (IsHiddenTradeTrader(t)) continue;
+                    if (onlyUnlocked && t.Info != null && !t.Info.Unlocked && !string.Equals(t.Id, RefTraderId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    list.Add(t);
+                }
+            }
+            AddFrom(_session?.DisplayableTraders);
+            AddFrom(_session?.Traders);
+            return list;
+        }
+
+        public Trader? ActiveTrader => _showAllTraders ? null : _selectedTrader;
+        private bool _showAllTraders;
+        private int _loyaltyFilter; // 0 = ALL, 1..4 = specific LL
+        private string _searchQuery = string.Empty;
+        private FastMenuWidgets.TraderColumnHandle? _traderColumn;
+        private readonly Dictionary<int, Image> _loyaltyBtnImages = new();
+        private readonly Dictionary<string, Trader> _itemOwnerTrader = new();
+        private readonly HashSet<string> _soldItemIds = new();
+        private float _lastSellTime;
+        private Dictionary<string, float>? _ragfairPrices;
+        private Dictionary<string, int> _stashCounts = new();
+
+        public async void Rebind(ITradingSession? session, InventoryController invController)
+        {
+            if (session != null) _session = session;
+            _invController = invController;
+            _invController.Locked = false;
+            CustomDragState.IsRaidLoadingLocked = false;
+            _soldItemIds.Clear();
+            _itemOwnerTrader.Clear();
+
+            CustomDragState.OnTraderItemDroppedToStash = item => BuyTraderItemAtCell(item, -1, -1, ItemRotation.Horizontal);
+            CustomDragState.OnTraderItemDroppedAtCell = (item, x, y, rot) => BuyTraderItemAtCell(item, x, y, rot);
+
+            string? prevSelectedId = _selectedTrader?.Id;
+            var allTradeTraders = GetTradeTraders(onlyUnlocked: false);
+            if (allTradeTraders.Count > 0)
+            {
+                if (!string.IsNullOrEmpty(prevSelectedId))
+                    _selectedTrader = allTradeTraders.FirstOrDefault(t => t.Id == prevSelectedId);
+                if (_selectedTrader == null)
+                    _selectedTrader = allTradeTraders.FirstOrDefault(t => t.Info == null || t.Info.Unlocked || string.Equals(t.Id, RefTraderId, StringComparison.OrdinalIgnoreCase));
+            }
+            if (gameObject.activeInHierarchy)
+            {
+                CustomDragState.ActiveSellTrader = !_showAllTraders ? _selectedTrader : null;
+                CustomDragState.BestSellPriceProvider = GetBestSellOffer;
+                CustomDragState.OnQuickSellToTrader = QuickSellItem;
+            }
+
+            PopulateTraders();
+
+            try
+            {
+                foreach (var tr in GetTradeTraders(onlyUnlocked: true))
+                {
+                    if (tr == null || tr.AssortmentLoading) continue;
+                    if (tr.CurrentAssortment == null)
+                    {
+                        try { await tr.RefreshAssortment(true, false); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[FastMenu] Trader Rebind RefreshAssortment: {ex.Message}");
+            }
+
+            RefreshAssortmentGrid();
+            CustomDragState.OnRefreshRequested?.Invoke();
+        }
+
+        public void Init(ITradingSession session, InventoryController invController, Transform canvasRoot, TMP_FontAsset? font)
+        {
+            _session = session;
+            _invController = invController;
+            _canvasRoot = canvasRoot;
+            _font = font;
+
+            CustomDragState.OnTraderItemDroppedToStash = item => BuyTraderItemAtCell(item, -1, -1, ItemRotation.Horizontal);
+            CustomDragState.OnTraderItemDroppedAtCell = (item, x, y, rot) => BuyTraderItemAtCell(item, x, y, rot);
+
+            BuildLayout();
+            PopulateTraders();
+            CustomDragState.EftSession?.RagfairGetPrices(res => { if (res.Succeed) _ragfairPrices = res.Value; });
+        }
+
+        public void RefreshTraders()
+        {
+            if (_selectedTrader == null)
+            {
+                PopulateTraders();
+            }
+            else
+            {
+                RefreshTraderStatusUI();
+                RefreshAssortmentGrid();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            _traderColumn?.Dispose();
+        }
+
+        private void BuildLayout()
+        {
+            // 1. Left Vertical Trader List (0.01 .. 0.13 X, 0.01 .. 0.99 Y)
+            _traderListHost = FastMenuWidgets.CreateTraderColumnPanel(transform, "TraderCardsColumn");
+
+            // 2. Compact Top Right Bar above Trader Stash: 5 LL buttons + Search (0.14 .. 0.99 X, 0.945 .. 0.99 Y)
+            var bar = CreatePanel("TraderActionBar", transform, new Vector2(0.14f, 0.945f), new Vector2(0.99f, 0.99f),
+                new Color(0.06f, 0.065f, 0.07f, 0.98f), new Color(0.32f, 0.30f, 0.24f, 0.85f));
+
+            // 5 small loyalty level buttons: ВСЕ, I, II, III, IV
+            var llRow = new GameObject("LoyaltyTabs", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            llRow.transform.SetParent(bar.transform, false);
+            var llrt = llRow.GetComponent<RectTransform>();
+            llrt.anchorMin = new Vector2(0.005f, 0.12f);
+            llrt.anchorMax = new Vector2(0.45f, 0.88f);
+            llrt.offsetMin = Vector2.zero;
+            llrt.offsetMax = Vector2.zero;
+            var llhlg = llRow.GetComponent<HorizontalLayoutGroup>();
+            llhlg.spacing = 4f;
+            llhlg.childForceExpandWidth = true;
+            llhlg.childForceExpandHeight = true;
+
+            (int level, string label)[] llDefs = { (0, Loc.Eft("All", "ВСЕ", "ALL").ToUpperInvariant()), (1, "I"), (2, "II"), (3, "III"), (4, "IV") };
+            foreach (var (lvl, lbl) in llDefs)
+            {
+                int captured = lvl;
+                var btn = CreateSmallButton(llRow.transform, lbl, new Color(0.11f, 0.12f, 0.13f, 1f), () =>
+                {
+                    _loyaltyFilter = captured;
+                    UpdateTabHighlights();
+                    RefreshAssortmentGrid();
+                });
+                _loyaltyBtnImages[lvl] = btn.GetComponent<Image>();
+            }
+
+            // Search input box right next to the 5 LL buttons
+            var searchBox = CreatePanel("TraderSearchInput", bar.transform,
+                new Vector2(0.46f, 0.12f), new Vector2(0.995f, 0.88f),
+                new Color(0.07f, 0.075f, 0.085f, 1f), new Color(0.32f, 0.30f, 0.24f, 0.85f));
+            var sInput = searchBox.AddComponent<TMP_InputField>();
+            var sArea = new GameObject("TextArea", typeof(RectTransform), typeof(RectMask2D));
+            sArea.transform.SetParent(searchBox.transform, false);
+            var sart = sArea.GetComponent<RectTransform>();
+            sart.anchorMin = Vector2.zero;
+            sart.anchorMax = Vector2.one;
+            sart.offsetMin = new Vector2(6f, 2f);
+            sart.offsetMax = new Vector2(-6f, -2f);
+            var sPh = CreateText(sArea.transform, Loc.T("Поиск товара...", "Search item..."), 11.5f, Vector2.zero, Vector2.one,
+                TextAlignmentOptions.MidlineLeft, new Color(0.56f, 0.54f, 0.48f, 1f));
+            var sTxt = CreateText(sArea.transform, "", 11.5f, Vector2.zero, Vector2.one,
+                TextAlignmentOptions.MidlineLeft, new Color(0.84f, 0.81f, 0.72f, 1f));
+            sInput.textViewport = sart;
+            sInput.placeholder = sPh;
+            sInput.textComponent = sTxt;
+            sInput.lineType = TMP_InputField.LineType.SingleLine;
+            sInput.customCaretColor = true;
+            sInput.caretColor = Color.white;
+            sInput.onValueChanged.AddListener(val =>
+            {
+                _searchQuery = val?.Trim() ?? string.Empty;
+                RefreshAssortmentGrid();
+            });
+
+            // 3. Right Trader Assortment Grid (0.14 .. 0.99 X, 0.01 .. 0.938 Y)
+            // Dropping a player item anywhere onto this panel immediately sells it!
+            var gridPanel = CreatePanel("TraderAssortmentPanel", transform, new Vector2(0.14f, 0.01f), new Vector2(0.99f, 0.938f),
+                new Color(0.03f, 0.035f, 0.04f, 1f), new Color(0.32f, 0.30f, 0.24f, 0.85f));
+            gridPanel.AddComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
+
+            var scrollGo = new GameObject("AssortmentScroll", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
+            scrollGo.transform.SetParent(gridPanel.transform, false);
+            var srt = scrollGo.GetComponent<RectTransform>();
+            srt.anchorMin = Vector2.zero;
+            srt.anchorMax = Vector2.one;
+            srt.offsetMin = new Vector2(2f, 2f);
+            srt.offsetMax = new Vector2(-15f, -2f);
+
+            var contentGo = new GameObject("AssortContent", typeof(RectTransform), typeof(Image), typeof(CustomDropZone));
+            contentGo.transform.SetParent(scrollGo.transform, false);
+            _assortContent = contentGo.GetComponent<RectTransform>();
+            _assortContent.anchorMin = new Vector2(0f, 1f);
+            _assortContent.anchorMax = new Vector2(0f, 1f);
+            _assortContent.pivot = new Vector2(0f, 1f);
+            _assortContent.anchoredPosition = Vector2.zero;
+
+            _assortBgImg = contentGo.GetComponent<Image>();
+            _assortBgImg.sprite = CustomDragState.GetGridCellSprite();
+            _assortBgImg.type = Image.Type.Tiled;
+            _assortBgImg.pixelsPerUnitMultiplier = 64f / CellSize;
+            _assortBgImg.color = Color.white;
+            contentGo.GetComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
+
+            // Visible Scrollbar
+            var sbGo = new GameObject("AssortScrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            sbGo.transform.SetParent(gridPanel.transform, false);
+            var sbrt = sbGo.GetComponent<RectTransform>();
+            sbrt.anchorMin = new Vector2(1f, 0f);
+            sbrt.anchorMax = new Vector2(1f, 1f);
+            sbrt.offsetMin = new Vector2(-15f, 6f);
+            sbrt.offsetMax = new Vector2(-4f, -6f);
+            sbGo.GetComponent<Image>().color = new Color(0.06f, 0.065f, 0.07f, 1f);
+
+            var slide = new GameObject("SlidingArea", typeof(RectTransform));
+            slide.transform.SetParent(sbGo.transform, false);
+            var slrt = slide.GetComponent<RectTransform>();
+            slrt.anchorMin = Vector2.zero;
+            slrt.anchorMax = Vector2.one;
+            slrt.offsetMin = new Vector2(1f, 2f);
+            slrt.offsetMax = new Vector2(-1f, -2f);
+
+            var handle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            handle.transform.SetParent(slide.transform, false);
+            var hrt = handle.GetComponent<RectTransform>();
+            hrt.anchorMin = Vector2.zero;
+            hrt.anchorMax = Vector2.one;
+            hrt.offsetMin = Vector2.zero;
+            hrt.offsetMax = Vector2.zero;
+            var himg = handle.GetComponent<Image>();
+            himg.color = new Color(0.42f, 0.40f, 0.32f, 0.95f);
+
+            var sb = sbGo.GetComponent<Scrollbar>();
+            sb.direction = Scrollbar.Direction.BottomToTop;
+            sb.targetGraphic = himg;
+            sb.handleRect = hrt;
+
+            _assortScroll = scrollGo.GetComponent<ScrollRect>();
+            _assortScroll.viewport = srt;
+            _assortScroll.content = _assortContent;
+            _assortScroll.horizontal = false;
+            _assortScroll.vertical = true;
+            _assortScroll.verticalScrollbar = sb;
+            _assortScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            _assortScroll.scrollSensitivity = 38f;
+
+            UpdateTabHighlights();
+        }
+
+        private void PopulateTraders()
+        {
+            if (_session == null || _traderListHost == null) return;
+
+            _traderColumn?.Dispose();
+
+            var traders = GetTradeTraders(onlyUnlocked: false);
+            if (traders.Count == 0) return;
+
+            _traderColumn = FastMenuWidgets.PopulateTraderCardColumn(
+                _traderListHost,
+                _font,
+                traders,
+                Loc.T("ВСЕ ТОРГОВЦЫ", "ALL TRADERS"),
+                SelectAllTraders,
+                SelectTrader,
+                tr => Loc.TraderName(tr),
+                () => { if (gameObject.activeInHierarchy) RefreshAssortmentGrid(); });
+
+            if (_selectedTrader == null)
+            {
+                var first = traders.FirstOrDefault(t => t.Info != null && t.Info.Unlocked) ?? traders.First();
+                SelectTrader(first);
+            }
+            else
+            {
+                _traderColumn.SetSelected(_showAllTraders ? "__ALL__" : _selectedTrader.Id);
+            }
+        }
+
+        internal void RefreshTraderStatusUI()
+        {
+            _traderColumn?.RefreshStatus();
+        }
+
+        private async void SelectAllTraders()
+        {
+            _showAllTraders = true;
+            CustomDragState.ActiveSellTrader = null;
+            CustomDragState.OnRefreshRequested?.Invoke();
+            _traderColumn?.SetSelected("__ALL__");
+
+            var traders = GetTradeTraders(onlyUnlocked: true);
+            if (traders.Count > 0)
+            {
+                foreach (var tr in traders)
+                {
+                    if (tr.CurrentAssortment == null)
+                        await tr.RefreshAssortment(true, false);
+                }
+            }
+            RefreshAssortmentGrid();
+            CustomDragState.OnRefreshRequested?.Invoke();
+        }
+
+        private const string FenceTraderId = "579dc571d53a0658a154fbec";
+        private float _lastFenceRefreshRealtime = -10f;
+
+        private async void SelectTrader(Trader trader)
+        {
+            if (IsHiddenTradeTrader(trader)) return;
+            _showAllTraders = false;
+            _selectedTrader = trader;
+            CustomDragState.ActiveSellTrader = trader;
+            CustomDragState.OnRefreshRequested?.Invoke();
+            _traderColumn?.SetSelected(trader.Id);
+
+            bool isFence = trader.Id == FenceTraderId;
+            bool fenceCooldownElapsed = Time.realtimeSinceStartup - _lastFenceRefreshRealtime >= 2.0f;
+            if (trader.CurrentAssortment == null || (isFence && fenceCooldownElapsed))
+            {
+                if (isFence) _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
+                await trader.RefreshAssortment(true, false);
+                if (_selectedTrader != trader) return;
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+
+            RefreshAssortmentGrid();
+            CustomDragState.OnRefreshRequested?.Invoke();
+        }
+
+        private void UpdateTabHighlights()
+        {
+            foreach (var kv in _loyaltyBtnImages)
+            {
+                kv.Value.color = kv.Key == _loyaltyFilter
+                    ? new Color(0.24f, 0.21f, 0.12f, 1f)
+                    : new Color(0.11f, 0.12f, 0.13f, 1f);
+            }
+        }
+
+        private void RefreshAssortmentGrid()
+        {
+            if (_assortContent == null || (!_showAllTraders && _selectedTrader == null)) return;
+
+            for (int i = _assortContent.childCount - 1; i >= 0; i--)
+                Destroy(_assortContent.GetChild(i).gameObject);
+            _itemOwnerTrader.Clear();
+
+            _stashCounts.Clear();
+            var stash = _invController?.Inventory?.Stash;
+            if (stash != null)
+            {
+                foreach (var it in stash.GetAllItems())
+                {
+                    if (it == null || CustomDragState.IsItemLockedOrInLockedContainer(it)) continue;
+                    _stashCounts[it.StringTemplateId] = _stashCounts.TryGetValue(it.StringTemplateId, out var c) ? c + it.StackObjectsCount : it.StackObjectsCount;
+                }
+            }
+
+            float viewW = _assortScroll != null && _assortScroll.viewport != null && _assortScroll.viewport.rect.width > 120f
+                ? _assortScroll.viewport.rect.width
+                : 920f;
+            int cols = Math.Max(11, Mathf.RoundToInt(viewW / CellSize));
+            float cell = viewW / cols;
+            if (_assortBgImg != null) _assortBgImg.pixelsPerUnitMultiplier = 64f / cell;
+
+            var entries = new List<(Item Item, Trader Owner, Assortment Assort)>();
+            if (_showAllTraders)
+            {
+                var traders = GetTradeTraders(onlyUnlocked: true);
+                if (traders.Count > 0)
+                {
+                    foreach (var tr in traders)
+                    {
+                        var assort = tr.CurrentAssortment;
+                        var grid = (tr.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                        if (assort == null || grid == null) continue;
+                        foreach (var kv in grid.ItemCollection)
+                        {
+                            var it = kv.Key;
+                            if (it == null) continue;
+                            if (!it.UnlimitedCount && it.StackObjectsCount <= 0) continue;
+                            if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent >= it.BuyRestrictionMax) continue;
+                            int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
+                            if (reqLl > tr.LoyaltyLevel) continue;
+                            if (_loyaltyFilter > 0 && reqLl != _loyaltyFilter) continue;
+                            entries.Add((it, tr, assort));
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var assortment = _selectedTrader!.CurrentAssortment;
+                var grid = (_selectedTrader.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                if (assortment == null || grid == null) return;
+                foreach (var kv in grid.ItemCollection)
+                {
+                    var it = kv.Key;
+                    if (it == null) continue;
+                    if (!it.UnlimitedCount && it.StackObjectsCount <= 0) continue;
+                    if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent >= it.BuyRestrictionMax) continue;
+                    if (_loyaltyFilter > 0 && assortment.LoyalLevelItems != null)
+                    {
+                        int req = assortment.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
+                        if (req != _loyaltyFilter) continue;
+                    }
+                    entries.Add((it, _selectedTrader, assortment));
+                }
+            }
+
+            if (!string.IsNullOrEmpty(_searchQuery))
+            {
+                entries = entries.Where(e =>
+                    e.Item.LocalizedName().IndexOf(_searchQuery, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    e.Item.LocalizedShortName().IndexOf(_searchQuery, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            }
+
+            foreach (var e in entries) _itemOwnerTrader[e.Item.Id] = e.Owner;
+
+            entries = entries
+                .OrderBy(e => GetTraderCategoryOrder(e.Item))
+                .ThenBy(e => GetAssortPriceOrder(e.Assort, e.Item))
+                .ThenBy(e => e.Item.LocalizedShortName())
+                .ToList();
+
+            var packed = FastMenuWidgets.PackItemsTight(entries, e => e.Item, cols, out int totalRows);
+            _assortContent.sizeDelta = new Vector2(viewW, Math.Max(10, totalRows) * cell);
+            int seq = ++_assortRenderSeq;
+            _ = SpawnAssortBatchesAsync(packed, cols, cell, seq);
+        }
+
+        private int _assortRenderSeq;
+
+        private async System.Threading.Tasks.Task SpawnAssortBatchesAsync(
+            List<( (Item Item, Trader Owner, Assortment Assort) Entry, int X, int Y, int W, int H )> packed,
+            int cols, float cell, int seq)
+        {
+            const int batchSize = 25;
+            for (int i = 0; i < packed.Count; i++)
+            {
+                if (this == null || gameObject == null || seq != _assortRenderSeq || _assortContent == null) return;
+                var p = packed[i];
+                SpawnAssortTile(p.Entry.Item, p.X, p.Y, cols, cell, p.Entry.Owner, p.Entry.Assort);
+                if ((i + 1) % batchSize == 0 && i + 1 < packed.Count)
+                    await System.Threading.Tasks.Task.Delay(50);
+            }
+        }
+
+        private static int GetTraderCategoryOrder(Item item)
+        {
+            if (item is Ammo || item is AmmoBox) return 0;
+            if (item is Magazine) return 1;
+            if (item is Mod) return 2;
+            return 3;
+        }
+
+        private static double GetAssortPriceOrder(Assortment assort, Item item)
+        {
+            var scheme = assort.GetSchemeForItem(item);
+            if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0) return double.MaxValue;
+            return scheme[0].Sum(r => r.count);
+        }
+
+        private void SpawnAssortTile(Item item, int gx, int gy, int cols, float cell, Trader owner, Assortment assortment)
+        {
+            var sz = item.CalculateCellSize();
+            int w = Math.Max(1, Math.Min(cols, sz.X));
+            int h = Math.Max(1, sz.Y);
+
+            int reqLl = assortment.LoyalLevelItems != null && assortment.LoyalLevelItems.TryGetValue(item.Id, out var lvl) ? lvl : 1;
+            bool locked = reqLl > owner.LoyaltyLevel;
+            var scheme = assortment.GetSchemeForItem(item);
+            bool isBarter = IsBarterScheme(scheme);
+            bool canBarter = !isBarter || CanAffordScheme(scheme);
+
+            var tile = new GameObject($"TraderItem_{item.Id}", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(CanvasGroup));
+            tile.transform.SetParent(_assortContent, false);
+            var rt = tile.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.sizeDelta = new Vector2(w * cell - 2f, h * cell - 2f);
+            rt.anchoredPosition = new Vector2(gx * cell + 1f, -gy * cell - 1f);
+
+            Color tileBg = locked
+                ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
+                : (isBarter && !canBarter)
+                    ? new Color(0.24f, 0.06f, 0.06f, 0.94f)
+                    : new Color(0.10f, 0.11f, 0.12f, 0.95f);
+            tile.GetComponent<Image>().color = tileBg;
+            var outl = tile.GetComponent<Outline>();
+            outl.effectColor = (isBarter && !canBarter && !locked) ? new Color(0.75f, 0.22f, 0.22f, 0.92f) : new Color(0.30f, 0.28f, 0.23f, 0.85f);
+            outl.effectDistance = new Vector2(1f, -1f);
+
+            var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+            iconGo.transform.SetParent(tile.transform, false);
+            var irt = iconGo.GetComponent<RectTransform>();
+            irt.anchorMin = new Vector2(0.04f, 0.04f);
+            irt.anchorMax = new Vector2(0.96f, 0.96f);
+            irt.offsetMin = Vector2.zero;
+            irt.offsetMax = Vector2.zero;
+            var iconImg = iconGo.GetComponent<Image>();
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+            bool examined = _invController == null || _invController.Examined(item);
+            iconImg.color = !examined
+                ? new Color(0.05f, 0.05f, 0.05f, 0.92f)
+                : (locked ? new Color(1f, 1f, 1f, 0.45f) : Color.white);
+            CustomDragState.BindItemIcon(iconImg, item, iconImg.color);
+            if (examined)
+            {
+                FastMenuWidgets.AttachArmorClassBadge(tile.transform, item, _font);
+                FastMenuWidgets.AttachFirBadge(tile.transform, item, _font);
+            }
+            else
+            {
+                CreateText(tile.transform, "?", 18f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+            }
+
+            if (isBarter)
+            {
+                bool hasArmorCls = examined && FastMenuWidgets.GetEffectiveArmorClass(item) > 0;
+                CreateText(tile.transform, "⇄", 11f,
+                    new Vector2(hasArmorCls ? 0.25f : 0.05f, 0.72f), new Vector2(hasArmorCls ? 0.48f : 0.35f, 0.98f),
+                    TextAlignmentOptions.TopLeft, new Color(0.35f, 0.75f, 0.98f, 1f));
+            }
+
+            var trNameTmp = CreateText(tile.transform, examined ? Loc.ItemShortName(item) : Loc.T("Не изучено", "Not examined"), 9.5f,
+                new Vector2(0.05f, 0.72f), new Vector2(0.95f, 0.97f),
+                TextAlignmentOptions.TopRight, new Color(0.85f, 0.83f, 0.76f, 1f));
+            trNameTmp.enableWordWrapping = false;
+            trNameTmp.overflowMode = TextOverflowModes.Ellipsis;
+
+            string priceStr = FormatSchemePrice(scheme, isBarter);
+            if (examined && item is Weapon wepTrader)
+            {
+                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepTrader, 9f, !string.IsNullOrEmpty(priceStr));
+            }
+            else if (examined && FastMenuWidgets.TryGetEffectiveDurability(item, out float durCur, out float durMax))
+            {
+                CreateText(tile.transform, $"{durCur:0}/{durMax:0}", 9f,
+                    new Vector2(0.05f, 0.24f), new Vector2(0.95f, 0.44f),
+                    TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGold);
+            }
+
+            if (!string.IsNullOrEmpty(priceStr))
+            {
+                CreateText(tile.transform, priceStr, 9.5f,
+                    new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.26f),
+                    TextAlignmentOptions.BottomRight, new Color(0.88f, 0.76f, 0.38f, 1f));
+            }
+
+            var drag = tile.AddComponent<CustomTraderDraggable>();
+            drag.Item = item;
+            drag.IconImage = iconImg;
+            drag.CanvasRoot = _canvasRoot;
+            drag.Font = _font;
+            drag.Locked = locked;
+            drag.IsBarter = isBarter;
+            drag.OnQuickBuy = it => BuyTraderItemAtCell(it, -1, -1, ItemRotation.Horizontal);
+            var capturedScheme = scheme;
+            var capturedIsBarter = isBarter;
+            var capturedReqLl = reqLl;
+            var capturedOwner = owner;
+            var capturedItem = item;
+            drag.GetTooltipExtra = () => BuildTraderTooltipExtra(capturedScheme, capturedIsBarter, capturedReqLl, capturedOwner, capturedItem);
+
+            tile.AddComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
+        }
+
+        private string? BuildTraderTooltipExtra(BarterScheme? scheme, bool isBarter, int reqLl, Trader? owner, Item item)
+        {
+            var sb = new System.Text.StringBuilder();
+            string traderName = owner != null ? Loc.TraderName(owner) : Loc.T("Торговец", "Trader");
+            sb.AppendLine($"{Loc.T("Продавец", "Seller")}: <color=#E0C060>{traderName}</color>");
+
+            if (owner != null && reqLl > owner.LoyaltyLevel)
+                sb.AppendLine(Loc.T($"<color=#E05050>Требуется УР. {reqLl} лояльности (сейчас {owner.LoyaltyLevel})</color>", $"<color=#E05050>Requires Loyalty Level {reqLl} (current {owner.LoyaltyLevel})</color>"));
+
+            long stock = item.UnlimitedCount ? long.MaxValue : Math.Max(0, (long)item.StackObjectsCount);
+            long limit = item.BuyRestrictionMax > 0 ? Math.Max(0, (long)(item.BuyRestrictionMax - item.BuyRestrictionCurrent)) : long.MaxValue;
+            long maxAvailable = Math.Min(stock, limit);
+
+            if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0)
+                return sb.ToString().TrimEnd();
+
+            var stash = _invController?.Inventory?.Stash;
+            var stashItems = stash?.GetAllItems().Where(i => i != null && !CustomDragState.IsItemLockedOrInLockedContainer(i)).ToList() ?? new List<Item>();
+            var hb = Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instance;
+            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+
+            if (!isBarter)
+            {
+                long price = (long)Math.Round(scheme[0].Sum(r => r.count));
+                string cur = scheme[0][0]._tpl == "5696686a4bdc2da3298b456a" ? "$"
+                           : scheme[0][0]._tpl == "569668774bdc2da2298b4568" ? "€"
+                           : scheme[0][0]._tpl == GpCoinTplId ? "GP" : "₽";
+                long have = stashItems.Where(i => i.StringTemplateId == scheme[0][0]._tpl).Sum(i => (long)i.StackObjectsCount);
+                long canAfford = price > 0 ? (have / price) : maxAvailable;
+                long canBuy = Math.Min(maxAvailable, canAfford);
+                string stockTxt = item.UnlimitedCount ? "∞" : $"{stock:N0} {Loc.T("шт.", "pcs")}";
+                sb.AppendLine(Loc.T($"Цена: {price:N0} {cur}  |  В наличии: {stockTxt}", $"Price: {price:N0} {cur}  |  In stock: {stockTxt}"));
+                sb.AppendLine(Loc.T($"Можно купить: <color=#7CC850>{canBuy:N0} шт.</color>", $"Can buy: <color=#7CC850>{canBuy:N0} pcs</color>"));
+                if (have < price)
+                    sb.AppendLine(Loc.T($"<color=#E05050>Нельзя купить: не хватает {price - have:N0} {cur}</color>", $"<color=#E05050>Cannot buy: missing {price - have:N0} {cur}</color>"));
+                return sb.ToString().TrimEnd();
+            }
+
+            sb.AppendLine(Loc.T("<color=#E0C060>Бартер (требуются предметы):</color>", "<color=#E0C060>Barter (items required):</color>"));
+            var missingList = new List<string>();
+            foreach (var req in scheme[0])
+            {
+                int need = Math.Max(1, (int)Math.Ceiling(req.count));
+                int have = stashItems.Where(i => i.StringTemplateId == req._tpl).Sum(i => i.StackObjectsCount);
+                string name = Loc.TplShortName(req._tpl);
+                string col = have >= need ? "#7CC850" : "#E05050";
+                sb.AppendLine(Loc.T($"<color={col}>• {name} x{need} (в схроне: {have})</color>", $"<color={col}>• {name} x{need} (in stash: {have})</color>"));
+                if (have < need)
+                    missingList.Add($"{name} ({need - have} {Loc.T("шт.", "pcs")})");
+            }
+            if (missingList.Count > 0)
+                sb.AppendLine(Loc.T($"<color=#E05050>Нельзя обменять — не хватает: {string.Join(", ", missingList)}</color>", $"<color=#E05050>Cannot barter — missing: {string.Join(", ", missingList)}</color>"));
+            else
+                sb.AppendLine(Loc.T("<color=#7CC850>Можно обменять!</color>", "<color=#7CC850>Ready to barter!</color>"));
+
+            return sb.ToString().TrimEnd();
+        }
+
+        private GameObject? _qtyPopup;
+
+        private async void BuyTraderItemAtCell(Item item, int targetX, int targetY, ItemRotation rot, bool confirmedBarter = false, int quantity = -1)
+        {
+            var owner = _itemOwnerTrader.TryGetValue(item.Id, out var t) ? t : _selectedTrader;
+            var assortment = owner?.CurrentAssortment;
+            if (assortment == null || item == null) return;
+
+            CustomDragState.EndDrag();
+            var stashGrid = _invController?.Inventory?.Stash?.Grid;
+            if (targetX >= 0 && targetY >= 0 && stashGrid != null && !stashGrid.HasFreeSpace(item, new LocationInGrid(targetX, targetY, rot)))
+            {
+                FastMenuUI.ShowBottomRightToast(Loc.T("Нет места в выбранной ячейке", "No space in selected cell"));
+                return;
+            }
+
+            var scheme = assortment.GetSchemeForItem(item);
+            bool isBarter = IsBarterScheme(scheme);
+            if (isBarter && !confirmedBarter)
+            {
+                ShowBarterConfirmPopup(item, scheme!, owner!, targetX, targetY, rot);
+                return;
+            }
+
+            if (!isBarter && quantity < 0)
+            {
+                int maxAvail = item.BuyRestrictionMax > 0
+                    ? Math.Max(0, item.BuyRestrictionMax - item.BuyRestrictionCurrent)
+                    : (!item.UnlimitedCount ? item.StackObjectsCount : (item is Ammo ? 10000 : 20));
+                if (!(item is Ammo)) maxAvail = Math.Min(maxAvail, 20);
+
+                long unitP = scheme != null && scheme.Count > 0 && scheme[0].Count > 0 ? (long)Math.Round(scheme[0][0].count) : 0;
+                string cur = scheme != null && scheme.Count > 0 && scheme[0].Count > 0
+                    ? (scheme[0][0]._tpl == "5696686a4bdc2da3298b456a" ? "$"
+                     : scheme[0][0]._tpl == "569668774bdc2da2298b4568" ? "€"
+                     : scheme[0][0]._tpl == "5d235b4d86f7742e017bc88a" ? "GP" : "₽")
+                    : "₽";
+
+                bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if ((item is Ammo || shiftHeld) && maxAvail > 1)
+                {
+                    ShowQuantityPopup(item, maxAvail, unitP, cur, qty => BuyTraderItemAtCell(item, targetX, targetY, rot, true, qty));
+                    return;
+                }
+                if (targetX < 0 && !confirmedBarter && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+                {
+                    ShowMoneyBuyConfirmPopup(item, unitP, cur, () => BuyTraderItemAtCell(item, targetX, targetY, rot, true, 1));
+                    return;
+                }
+            }
+
+            int buyQty = Math.Max(1, quantity);
+
+            if (confirmedBarter)
+            {
+                await CustomDragState.WaitPendingTransactionsAsync();
+                if (CustomDragState.EftSession != null)
+                {
+                    try { await CustomDragState.EftSession.FlushOperationQueue(); } catch { }
+                }
+            }
+
+            var beforeIds = stashGrid != null
+                ? new HashSet<string>(stashGrid.Items.Select(i => i.Id))
+                : null;
+
+            assortment.SelectItem(item);
+            assortment.CurrentQuantity = buyQty;
+
+            // Prepare money / barter requisites from player's stash so Purchase() deducts exact cost
+            var stashItems = _invController?.Inventory?.Stash?.GetAllItems().Where(i => i != null && !CustomDragState.IsItemLockedOrInLockedContainer(i)).ToList();
+            if (!CustomDragState.PrepareTraderRequisites(assortment, stashItems))
+            {
+                if (isBarter && scheme != null && scheme.Count > 0 && stashItems != null)
+                {
+                    var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+                    foreach (var req in scheme[0])
+                    {
+                        int needCnt = Math.Max(1, (int)Math.Ceiling(req.count)) * buyQty;
+                        int haveCnt = stashItems.Where(i => i.StringTemplateId == req._tpl && i.Parent?.Container != null).Sum(i => i.StackObjectsCount);
+                        if (haveCnt < needCnt)
+                        {
+                            string missName = factory?.CreateItem(MongoID.Generate(), req._tpl, null)?.LocalizedShortName() ?? req._tpl;
+                            FastMenuUI.ShowBottomRightToast(Loc.T($"Обмен невозможен: не хватает {missName} ({needCnt - haveCnt} шт.)", $"Barter impossible: missing {missName} ({needCnt - haveCnt} pcs)"));
+                            return;
+                        }
+                    }
+                }
+                FastMenuUI.ShowBottomRightToast(Loc.T("Недостаточно средств или предметов в схроне", "Not enough money or items in stash"));
+                return;
+            }
+
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                var res = await assortment.Purchase();
+                if (res.Succeed)
+                {
+                    if (CustomDragState.EftSession != null)
+                        await CustomDragState.EftSession.FlushOperationQueue();
+                    if (targetX >= 0 && targetY >= 0 && stashGrid != null && beforeIds != null && _invController != null)
+                    {
+                        var boughtList = stashGrid.Items
+                            .Where(i => !beforeIds.Contains(i.Id) && i.StringTemplateId == item.StringTemplateId)
+                            .OrderByDescending(i => i.StackObjectsCount)
+                            .ToList();
+                        if (boughtList.Count == 0)
+                        {
+                            var anyNew = stashGrid.Items.FirstOrDefault(i => !beforeIds.Contains(i.Id));
+                            if (anyNew != null) boughtList.Add(anyNew);
+                        }
+
+                        await CustomDragState.PlaceItemsAroundCellAsync(_invController, stashGrid, boughtList, targetX, targetY, rot);
+                    }
+                    RefreshAssortmentGrid();
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                }
+                else
+                {
+                    FastMenuUI.ShowBottomRightToast(Loc.T($"Ошибка покупки: {res.Error}", $"Purchase error: {res.Error}"));
+                }
+            }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
+            }
+        }
+
+        public void ClosePopups()
+        {
+            if (_qtyPopup != null) { Destroy(_qtyPopup); _qtyPopup = null; }
+        }
+
+        private void ShowQuantityPopup(Item item, int maxCount, long unitPrice, string currency, Action<int> onConfirm)
+        {
+            if (_qtyPopup != null) Destroy(_qtyPopup);
+            _qtyPopup = OpenQuantityPopup(_canvasRoot, _font, item, maxCount, unitPrice, currency, onConfirm, isSplit: false);
+        }
+
+        private static GameObject? _sharedQtyPopup;
+
+        public static GameObject? OpenQuantityPopup(Transform? canvasRoot, TMP_FontAsset? font, Item item, int maxCount, long unitPrice, string currency, Action<int> onConfirm, bool isSplit = false)
+        {
+            if (_sharedQtyPopup != null) UnityEngine.Object.Destroy(_sharedQtyPopup);
+            if (item == null || maxCount <= 0 || onConfirm == null) return null;
+            var host = canvasRoot ?? UnityEngine.Object.FindObjectOfType<Canvas>()?.transform;
+            if (host == null) return null;
+
+            var popup = FastMenuWidgets.CreatePanel("QtyBuyPopup", host,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.05f, 0.055f, 0.065f, 0.99f), new Color(0.36f, 0.34f, 0.27f, 1f));
+            var prt = popup.GetComponent<RectTransform>();
+            prt.sizeDelta = new Vector2(280f, 155f);
+            popup.transform.SetAsLastSibling();
+            _sharedQtyPopup = popup;
+
+            var dragHdr = FastMenuWidgets.CreateRect("DragHeader", popup.transform,
+                new Vector2(0f, 0.76f), new Vector2(1f, 1f), new Color(0.09f, 0.095f, 0.105f, 0.95f));
+            dragHdr.AddComponent<CustomWindowDragHeader>().TargetWindow = prt;
+
+            FastMenuWidgets.CreateText(dragHdr.transform, font, Loc.T($"КОЛИЧЕСТВО: {item.LocalizedShortName()}", $"QUANTITY: {item.LocalizedShortName()}"), 13.5f,
+                new Vector2(0.04f, 0f), new Vector2(0.86f, 1f), TextAlignmentOptions.MidlineLeft,
+                new Color(0.88f, 0.76f, 0.38f, 1f));
+
+            var closeBtn = FastMenuWidgets.CreateButton(dragHdr.transform, font, "X", 12f, new Color(0.35f, 0.12f, 0.12f, 1f), FastMenuWidgets.TextBeige, () =>
+            {
+                if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
+                UnityEngine.Object.Destroy(popup);
+            });
+            var clrt = closeBtn.GetComponent<RectTransform>();
+            clrt.anchorMin = new Vector2(0.87f, 0.12f);
+            clrt.anchorMax = new Vector2(0.98f, 0.88f);
+            clrt.offsetMin = Vector2.zero;
+            clrt.offsetMax = Vector2.zero;
+
+            int initQty = isSplit ? Math.Max(1, maxCount / 2) : (item is Ammo ? Math.Min(30, maxCount) : 1);
+            string FormatTotal(int q) => isSplit
+                ? Loc.T($"Перенести: {q:N0} / {item.StackObjectsCount:N0}", $"Transfer: {q:N0} / {item.StackObjectsCount:N0}")
+                : Loc.T($"Итого: {q * unitPrice:N0} {currency}", $"Total: {q * unitPrice:N0} {currency}");
+
+            var totalTxt = FastMenuWidgets.CreateText(popup.transform, font, FormatTotal(initQty), 13f,
+                new Vector2(0.04f, 0.25f), new Vector2(0.96f, 0.43f), TextAlignmentOptions.Center,
+                new Color(0.86f, 0.83f, 0.74f, 1f));
+
+            var inputGo = FastMenuWidgets.CreatePanel("QtyInput", popup.transform,
+                new Vector2(0.68f, 0.47f), new Vector2(0.95f, 0.72f),
+                new Color(0.08f, 0.09f, 0.10f, 1f), new Color(0.36f, 0.34f, 0.27f, 1f));
+            var inp = inputGo.AddComponent<TMP_InputField>();
+            inp.contentType = TMP_InputField.ContentType.IntegerNumber;
+            var inpTxt = FastMenuWidgets.CreateText(inputGo.transform, font, initQty.ToString(), 14f,
+                new Vector2(0.06f, 0.05f), new Vector2(0.94f, 0.95f), TextAlignmentOptions.Center,
+                new Color(0.92f, 0.90f, 0.82f, 1f));
+            inp.textComponent = inpTxt;
+            inp.text = initQty.ToString();
+
+            var sliderGo = new GameObject("QtySlider", typeof(RectTransform), typeof(Slider));
+            sliderGo.transform.SetParent(popup.transform, false);
+            var srt = sliderGo.GetComponent<RectTransform>();
+            srt.anchorMin = new Vector2(0.05f, 0.53f);
+            srt.anchorMax = new Vector2(0.64f, 0.66f);
+            srt.offsetMin = Vector2.zero;
+            srt.offsetMax = Vector2.zero;
+
+            FastMenuWidgets.CreateRect("Background", sliderGo.transform, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Color(0.14f, 0.15f, 0.17f, 1f));
+            var fillArea = FastMenuWidgets.CreateRect("FillArea", sliderGo.transform, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), Color.clear);
+            var fillGo = FastMenuWidgets.CreateRect("Fill", fillArea.transform, Vector2.zero, Vector2.one, new Color(0.58f, 0.50f, 0.24f, 1f));
+            var handleArea = FastMenuWidgets.CreateRect("HandleArea", sliderGo.transform, Vector2.zero, Vector2.one, Color.clear);
+            var handleGo = FastMenuWidgets.CreateRect("Handle", handleArea.transform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Color(0.88f, 0.76f, 0.38f, 1f));
+            handleGo.GetComponent<RectTransform>().sizeDelta = new Vector2(14f, 0f);
+
+            var slider = sliderGo.GetComponent<Slider>();
+            slider.minValue = 1;
+            slider.maxValue = maxCount;
+            slider.wholeNumbers = true;
+            slider.fillRect = fillGo.GetComponent<RectTransform>();
+            slider.handleRect = handleGo.GetComponent<RectTransform>();
+            slider.targetGraphic = handleGo.GetComponent<Image>();
+            slider.value = initQty;
+
+            bool syncing = false;
+            slider.onValueChanged.AddListener(v =>
+            {
+                if (syncing) return;
+                syncing = true;
+                int q = Mathf.Clamp(Mathf.RoundToInt(v), 1, maxCount);
+                inp.text = q.ToString();
+                totalTxt.text = FormatTotal(q);
+                syncing = false;
+            });
+            inp.onValueChanged.AddListener(s =>
+            {
+                if (syncing) return;
+                if (int.TryParse(s, out int q))
+                {
+                    syncing = true;
+                    q = Mathf.Clamp(q, 1, maxCount);
+                    slider.value = q;
+                    totalTxt.text = FormatTotal(q);
+                    syncing = false;
+                }
+            });
+
+            var yesBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("Yes", "ДА", "YES"), 12f, new Color(0.24f, 0.30f, 0.18f, 1f), FastMenuWidgets.TextBeige, () =>
+            {
+                int q = Mathf.Clamp(Mathf.RoundToInt(slider.value), 1, maxCount);
+                if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
+                UnityEngine.Object.Destroy(popup);
+                onConfirm(q);
+            });
+            var yrt = yesBtn.GetComponent<RectTransform>();
+            yrt.anchorMin = new Vector2(0.10f, 0.06f);
+            yrt.anchorMax = new Vector2(0.46f, 0.22f);
+            yrt.offsetMin = Vector2.zero;
+            yrt.offsetMax = Vector2.zero;
+
+            var noBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("No", "НЕТ", "NO"), 12f, new Color(0.16f, 0.17f, 0.19f, 1f), FastMenuWidgets.TextBeige, () =>
+            {
+                if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
+                UnityEngine.Object.Destroy(popup);
+            });
+            var nrt = noBtn.GetComponent<RectTransform>();
+            nrt.anchorMin = new Vector2(0.54f, 0.06f);
+            nrt.anchorMax = new Vector2(0.90f, 0.22f);
+            nrt.offsetMin = Vector2.zero;
+            nrt.offsetMax = Vector2.zero;
+
+            return popup;
+        }
+
+        private GameObject? _moneyConfirmPopup;
+
+        private void ShowMoneyBuyConfirmPopup(Item item, long price, string curSymbol, Action onConfirm)
+        {
+            if (_moneyConfirmPopup != null) Destroy(_moneyConfirmPopup);
+            _moneyConfirmPopup = FastMenuWidgets.CreatePanel("TraderBuyConfirm", transform,
+                new Vector2(0.28f, 0.35f), new Vector2(0.72f, 0.65f),
+                new Color(0.05f, 0.055f, 0.065f, 0.99f), FastMenuWidgets.BorderOlive);
+
+            FastMenuWidgets.CreateText(_moneyConfirmPopup.transform, _font,
+                Loc.T($"<size=15><color=#E0C060>ПОДТВЕРЖДЕНИЕ ПОКУПКИ</color></size>\n\n{item.LocalizedName()}\nЦена: {price:N0} {curSymbol}", $"<size=15><color=#E0C060>PURCHASE CONFIRMATION</color></size>\n\n{item.LocalizedName()}\nPrice: {price:N0} {curSymbol}"),
+                13f, new Vector2(0.05f, 0.35f), new Vector2(0.95f, 0.92f),
+                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+
+            var yesBtn = FastMenuWidgets.CreateButton(_moneyConfirmPopup.transform, _font, Loc.Eft("BUY", "КУПИТЬ", "BUY"), 13f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
+                {
+                    Destroy(_moneyConfirmPopup);
+                    onConfirm();
+                });
+            var yrt = yesBtn.GetComponent<RectTransform>();
+            yrt.anchorMin = new Vector2(0.08f, 0.08f);
+            yrt.anchorMax = new Vector2(0.47f, 0.28f);
+            yrt.offsetMin = Vector2.zero;
+            yrt.offsetMax = Vector2.zero;
+
+            var noBtn = FastMenuWidgets.CreateButton(_moneyConfirmPopup.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL").ToUpperInvariant(), 13f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(_moneyConfirmPopup));
+            var nrt = noBtn.GetComponent<RectTransform>();
+            nrt.anchorMin = new Vector2(0.53f, 0.08f);
+            nrt.anchorMax = new Vector2(0.92f, 0.28f);
+            nrt.offsetMin = Vector2.zero;
+            nrt.offsetMax = Vector2.zero;
+        }
+
+        private void ShowBarterConfirmPopup(Item item, BarterScheme scheme, Trader owner, int targetX, int targetY, ItemRotation rot)
+        {
+            if (_invController == null || scheme == null || scheme.Count == 0 || scheme[0].Count == 0) return;
+
+            var allReqs = new List<(string TplId, int NeedCount)>();
+            foreach (var req in scheme[0])
+            {
+                int need = Math.Max(1, (int)Math.Ceiling(req.count));
+                allReqs.Add((req._tpl, need));
+            }
+            if (allReqs.Count == 0)
+            {
+                BuyTraderItemAtCell(item, targetX, targetY, rot, confirmedBarter: true, quantity: 1);
+                return;
+            }
+
+            CustomMissingBuyWindow.Open(
+                Loc.T($"ОБМЕН: {Loc.ItemShortName(item)}", $"BARTER: {Loc.ItemShortName(item)}"),
+                allReqs,
+                _invController,
+                _canvasRoot,
+                _font,
+                _ =>
+                {
+                    BuyTraderItemAtCell(item, targetX, targetY, rot, confirmedBarter: true, quantity: 1);
+                    return System.Threading.Tasks.Task.CompletedTask;
+                });
+        }
+
+        public (Trader? Trader, long Amount, string Currency) GetBestSellOffer(Item item)
+        {
+            if (item == null || _session == null || item.PinLockState == EItemPinLockState.Locked) return (null, 0, "₽");
+            Trader? bestTrader = null;
+            long bestRubEq = 0;
+            long bestRaw = 0;
+            string bestCur = "₽";
+            foreach (var tr in GetTradeTraders(onlyUnlocked: false))
+            {
+                if (tr == null || (tr.Info != null && !tr.Info.Unlocked) || tr.CurrentAssortment == null) continue;
+                if (!tr.CurrentAssortment.CanPrepareItemToSell(item)) continue;
+                var pr = tr.GetUserItemPrice(item);
+                if (!pr.HasValue || pr.Value.Amount <= 0) continue;
+                long raw = pr.Value.Amount;
+                string cur = pr.Value.CurrencyId == "5696686a4bdc2da3298b456a" ? "$"
+                           : pr.Value.CurrencyId == "569668774bdc2da2298b4568" ? "€" : "₽";
+                long mult = cur == "$" ? 140 : cur == "€" ? 153 : 1;
+                long rubEq = raw * mult;
+                if (rubEq > bestRubEq)
+                {
+                    bestRubEq = rubEq;
+                    bestTrader = tr;
+                    bestRaw = raw;
+                    bestCur = cur;
+                }
+            }
+            return (bestTrader, bestRaw, bestCur);
+        }
+
+        public async void QuickSellItem(Item item)
+        {
+            await QuickSellItemAsync(item, silent: false);
+        }
+
+        private async System.Threading.Tasks.Task<bool> QuickSellItemAsync(Item item, bool silent)
+        {
+            if (item == null || _soldItemIds.Contains(item.Id) || item.PinLockState == EItemPinLockState.Locked) return false;
+            if (!silent && Time.unscaledTime - _lastSellTime < 0.18f) return false;
+            var stash = _invController?.Inventory?.Stash;
+            if (stash == null || !stash.GetAllItems().Any(i => i != null && i.Id == item.Id))
+            {
+                if (!silent) CustomDragState.OnRefreshRequested?.Invoke();
+                return false;
+            }
+            Trader? targetTrader = _showAllTraders ? GetBestSellOffer(item).Trader : _selectedTrader;
+            if (targetTrader == null)
+            {
+                if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T("Ни один торговец не покупает этот предмет", "No trader buys this item"));
+                return false;
+            }
+            var assortment = targetTrader.CurrentAssortment;
+            if (assortment == null)
+            {
+                if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T("Подождите завершения предыдущей продажи", "Wait for previous sale to finish"));
+                return false;
+            }
+            if (assortment.TransactionInProgress)
+            {
+                for (int w = 0; w < 60 && assortment.TransactionInProgress; w++)
+                    await System.Threading.Tasks.Task.Delay(50);
+                if (assortment.TransactionInProgress)
+                {
+                    if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T("Подождите завершения предыдущей продажи", "Wait for previous sale to finish"));
+                    return false;
+                }
+            }
+            if (assortment.SellingTableGrid != null && assortment.SellingTableGrid.ContainedItems.Count > 0)
+                assortment.ClearSellItems();
+            if (!assortment.CanPrepareItemToSell(item))
+            {
+                if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T($"{Loc.TraderName(targetTrader)} не покупает этот предмет", $"{Loc.TraderName(targetTrader)} does not buy this item"));
+                return false;
+            }
+            var price = targetTrader.GetUserItemPrice(item);
+            if (!price.HasValue || price.Value.Amount <= 0)
+            {
+                if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T($"{Loc.TraderName(targetTrader)} не покупает этот предмет", $"{Loc.TraderName(targetTrader)} does not buy this item"));
+                return false;
+            }
+            var loc = assortment.SellingTableGrid?.FindFreeSpace(item);
+            if (loc == null)
+            {
+                if (!silent) FastMenuUI.ShowBottomRightToast(Loc.T("Нет места на столе продажи", "No space on selling table"));
+                return false;
+            }
+            _lastSellTime = Time.unscaledTime;
+            _soldItemIds.Add(item.Id);
+            _globalSoldItemIds.Add(item.Id);
+            long prevSalesSum = targetTrader.Info?.SalesSum ?? 0;
+            long rubAmount = price.Value.CurrencyId == "5696686a4bdc2da3298b456a" ? price.Value.Amount * 140L
+                           : price.Value.CurrencyId == "569668774bdc2da2298b4568" ? price.Value.Amount * 153L
+                           : price.Value.Amount;
+            assortment.PrepareToSell(item, loc);
+            assortment.Sell();
+            for (int w = 0; w < 60 && assortment.TransactionInProgress; w++)
+                await System.Threading.Tasks.Task.Delay(50);
+
+            bool sellFailed = assortment.SellingTableGrid != null && assortment.SellingTableGrid.ContainedItems.Count > 0;
+            if (sellFailed)
+            {
+                assortment.ClearSellItems();
+                _soldItemIds.Remove(item.Id);
+                _globalSoldItemIds.Remove(item.Id);
+            }
+            else if (targetTrader.Info != null && targetTrader.Info.SalesSum == prevSalesSum && rubAmount > 0)
+            {
+                targetTrader.Info.SetSalesSum(prevSalesSum + rubAmount);
+            }
+
+            if (!silent)
+            {
+                RefreshTraderStatusUI();
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+            return !sellFailed;
+        }
+
+        private async System.Threading.Tasks.Task QuickSellGroupAsync(List<Item> group)
+        {
+            int sold = 0;
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                foreach (var it in group)
+                {
+                    if (it == null) continue;
+                    if (await QuickSellItemAsync(it, silent: true))
+                        sold++;
+                }
+            }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
+                RefreshTraderStatusUI();
+                CustomDragState.OnRefreshRequested?.Invoke();
+                if (sold > 0)
+                    FastMenuUI.ShowBottomRightToast(Loc.T($"Продано торговцу: {sold} предм.", $"Sold to trader: {sold} items"));
+                else
+                    FastMenuUI.ShowBottomRightToast(Loc.T("Выбранный торговец не принимает эти предметы", "Selected trader does not accept these items"));
+            }
+        }
+
+        private void SellDraggedPlayerItem()
+        {
+            var item = CustomDragState.DraggedItem;
+            if (item == null) return;
+            if (FastMenuPlugin.EnableMultiSelectAndSwap.Value && !CustomDragState.IsSplitDrag && CustomDragState.DraggedGroup.Count > 1)
+            {
+                var group = CustomDragState.DraggedGroup.ToList();
+                CustomDragState.EndDrag();
+                CustomDragState.ClearSelection();
+                _ = QuickSellGroupAsync(group);
+                return;
+            }
+            CustomDragState.EndDrag();
+            QuickSellItem(item);
+        }
+
+        private static readonly List<Item> _bestSellQueue = new();
+        private static bool _bestSellQueueRunning;
+
+        public static void EnqueueSellBestPrice(IEnumerable<Item> items, InventoryController? invCtrl)
+        {
+            if (items == null || invCtrl == null) return;
+            var existingIds = new HashSet<string>(_bestSellQueue.Where(x => x != null).Select(x => x.Id));
+            int added = 0;
+            foreach (var it in items)
+            {
+                if (it == null || it.CurrentAddress == null || it.PinLockState == EItemPinLockState.Locked) continue;
+                if (_globalSoldItemIds.Contains(it.Id) || !existingIds.Add(it.Id)) continue;
+                _bestSellQueue.Add(it);
+                added++;
+            }
+            if (added > 0 && _bestSellQueueRunning)
+                FastMenuUI.ShowBottomRightToast(Loc.T($"Добавлено в очередь продажи: {added} предм.", $"Added to sell queue: {added} items"));
+            if (!_bestSellQueueRunning && _bestSellQueue.Count > 0)
+                _ = ProcessBestSellQueueAsync(invCtrl);
+        }
+
+        private static async System.Threading.Tasks.Task ProcessBestSellQueueAsync(InventoryController invCtrl)
+        {
+            if (_bestSellQueueRunning) return;
+            _bestSellQueueRunning = true;
+            int sold = 0;
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                var tSession = CustomDragState.TradingSession;
+                var stash = invCtrl.Inventory?.Stash;
+                if (tSession?.Traders == null || stash == null)
+                {
+                    _bestSellQueue.Clear();
+                    return;
+                }
+
+                var traders = tSession.Traders
+                    .Where(t => t != null && !IsHiddenTradeTrader(t) && (t.Info == null || t.Info.Unlocked))
+                    .ToList();
+
+                foreach (var tr in traders)
+                {
+                    if (tr.CurrentAssortment == null)
+                    {
+                        try { await tr.RefreshAssortment(true, false); } catch { }
+                    }
+                }
+
+                while (_bestSellQueue.Count > 0)
+                {
+                    var item = _bestSellQueue[0];
+                    _bestSellQueue.RemoveAt(0);
+                    if (item == null || item.CurrentAddress == null || item.PinLockState == EItemPinLockState.Locked) continue;
+                    if (_globalSoldItemIds.Contains(item.Id)) continue;
+                    if (!item.GetAllParentItems().Any(p => p == stash)) continue;
+
+                    Trader? bestTrader = null;
+                    long bestRubEq = 0;
+                    long bestRaw = 0;
+                    string bestCurId = "5449016a4bdc2d6f028b456f";
+
+                    foreach (var tr in traders)
+                    {
+                        var assort = tr.CurrentAssortment;
+                        if (assort == null || !assort.CanPrepareItemToSell(item)) continue;
+                        var pr = tr.GetUserItemPrice(item);
+                        if (!pr.HasValue || pr.Value.Amount <= 0) continue;
+                        long mult = pr.Value.CurrencyId == "5696686a4bdc2da3298b456a" ? 140L
+                                  : pr.Value.CurrencyId == "569668774bdc2da2298b4568" ? 153L
+                                  : 1L;
+                        long rubEq = pr.Value.Amount * mult;
+                        if (rubEq > bestRubEq)
+                        {
+                            bestRubEq = rubEq;
+                            bestTrader = tr;
+                            bestRaw = pr.Value.Amount;
+                            bestCurId = pr.Value.CurrencyId;
+                        }
+                    }
+
+                    if (bestTrader?.CurrentAssortment == null) continue;
+                    var assortment = bestTrader.CurrentAssortment;
+                    for (int w = 0; w < 60 && assortment.TransactionInProgress; w++)
+                        await System.Threading.Tasks.Task.Delay(50);
+                    if (assortment.TransactionInProgress) continue;
+
+                    if (assortment.SellingTableGrid != null && assortment.SellingTableGrid.ContainedItems.Count > 0)
+                        assortment.ClearSellItems();
+                    var loc = assortment.SellingTableGrid?.FindFreeSpace(item);
+                    if (loc == null) continue;
+
+                    _globalSoldItemIds.Add(item.Id);
+                    long prevSalesSum = bestTrader.Info?.SalesSum ?? 0;
+                    long rubAmount = bestCurId == "5696686a4bdc2da3298b456a" ? bestRaw * 140L
+                                   : bestCurId == "569668774bdc2da2298b4568" ? bestRaw * 153L
+                                   : bestRaw;
+
+                    assortment.PrepareToSell(item, loc);
+                    assortment.Sell();
+                    for (int w = 0; w < 60 && assortment.TransactionInProgress; w++)
+                        await System.Threading.Tasks.Task.Delay(50);
+
+                    bool sellFailed = assortment.SellingTableGrid != null && assortment.SellingTableGrid.ContainedItems.Count > 0;
+                    if (sellFailed)
+                    {
+                        assortment.ClearSellItems();
+                        _globalSoldItemIds.Remove(item.Id);
+                    }
+                    else
+                    {
+                        sold++;
+                        if (bestTrader.Info != null && bestTrader.Info.SalesSum == prevSalesSum && rubAmount > 0)
+                            bestTrader.Info.SetSalesSum(prevSalesSum + rubAmount);
+                    }
+                }
+            }
+            finally
+            {
+                _bestSellQueueRunning = false;
+                CustomDragState.SuppressCharRefresh = false;
+                CustomDragState.OnRefreshRequested?.Invoke();
+                if (sold > 0)
+                    FastMenuUI.ShowBottomRightToast(Loc.T($"Продано по лучшей цене: {sold} предм.", $"Sold at best price: {sold} items"));
+            }
+        }
+
+        private static bool IsBarterScheme(BarterScheme? scheme)
+        {
+            if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0) return false;
+            return scheme[0].Any(r => r._tpl != "5449016a4bdc2d6f028b456f" &&
+                                      r._tpl != "569668774bdc2da2298b4568" &&
+                                      r._tpl != "5696686a4bdc2da3298b456a");
+        }
+
+        private bool CanAffordScheme(BarterScheme? scheme)
+        {
+            if (scheme == null || scheme.Count == 0) return true;
+            foreach (var variant in scheme)
+            {
+                if (variant == null || variant.Count == 0) continue;
+                bool ok = true;
+                foreach (var req in variant)
+                {
+                    if (!_stashCounts.TryGetValue(req._tpl, out int have) || have < req.IntCount)
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) return true;
+            }
+            return false;
+        }
+
+        private string FormatSchemePrice(BarterScheme? scheme, bool isBarter)
+        {
+            if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0) return "";
+            if (isBarter) return Loc.T("⇄ ОБМЕН", "⇄ BARTER");
+            if (scheme[0].Count == 1)
+            {
+                var req = scheme[0][0];
+                string sym = req._tpl switch
+                {
+                    "5449016a4bdc2d6f028b456f" => "₽",
+                    "569668774bdc2da2298b4568" => "€",
+                    "5696686a4bdc2da3298b456a" => "$",
+                    _ => "₽"
+                };
+                return $"{req.IntCount:N0} {sym}";
+            }
+
+            return Loc.T("⇄ ОБМЕН", "⇄ BARTER");
+        }
+
+        private static GameObject CreatePanel(string name, Transform parent, Vector2 aMin, Vector2 aMax, Color bg, Color border) =>
+            FastMenuWidgets.CreatePanel(name, parent, aMin, aMax, bg, border);
+
+        private Button CreateSmallButton(Transform parent, string label, Color bg, Action onClick)
+        {
+            var go = new GameObject("Btn_" + label, typeof(RectTransform), typeof(Image), typeof(Outline), typeof(Button));
+            go.transform.SetParent(parent, false);
+            go.GetComponent<Image>().color = bg;
+            var outl = go.GetComponent<Outline>();
+            outl.effectColor = new Color(0.32f, 0.30f, 0.24f, 0.85f);
+            outl.effectDistance = new Vector2(1f, -1f);
+            var btn = go.GetComponent<Button>();
+            btn.onClick.AddListener(() => onClick());
+            CreateText(go.transform, label, 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.Center,
+                new Color(0.86f, 0.83f, 0.74f, 1f));
+            return btn;
+        }
+
+        private static readonly HashSet<string> _globalSoldItemIds = new();
+        public static bool IsItemSoldOrPending(string itemId) => !string.IsNullOrEmpty(itemId) && _globalSoldItemIds.Contains(itemId);
+        private bool _isSellingJunk;
+        public bool IsSellingJunk => _isSellingJunk;
+
+        public async System.Threading.Tasks.Task<(int Count, long TotalRub)> SellMarkedJunkFromStashAsync()
+        {
+            if (_isSellingJunk) return (0, 0);
+            var stash = _invController?.Inventory?.Stash;
+            if (stash == null || _session == null) return (0, 0);
+
+            _isSellingJunk = true;
+            try
+            {
+                foreach (var tr in GetTradeTraders(onlyUnlocked: false))
+                {
+                    if (tr == null || (tr.Info != null && !tr.Info.Unlocked) || tr.CurrentAssortment != null) continue;
+                    try { await tr.RefreshAssortment(true, false); } catch { }
+                }
+
+                var ragfairQueued = new HashSet<string>(CustomRagfairView.AutoSellQueueItemIds);
+                var rawMarked = stash.GetAllItems()
+                    .Where(i => i != null && i != stash
+                        && FastMenuWidgets.IsMarkedForSale(i.Id)
+                        && !_soldItemIds.Contains(i.Id)
+                        && !ragfairQueued.Contains(i.Id)
+                        && !(i is CompoundItem ci && ci.Grids != null && ci.Grids.Any(g => g != null && g.Items.Any())))
+                    .ToList();
+                if (rawMarked.Count == 0) return (0, 0);
+
+                var rawMarkedIds = new HashSet<string>(rawMarked.Select(i => i.Id));
+                var marked = new List<Item>();
+                foreach (var it in rawMarked)
+                {
+                    // Skip if an ancestor item (e.g., parent weapon/container) is also marked for sale
+                    bool hasMarkedAncestor = false;
+                    var cur = it.Parent?.Container?.ParentItem;
+                    while (cur != null && cur != stash)
+                    {
+                        if (rawMarkedIds.Contains(cur.Id))
+                        {
+                            hasMarkedAncestor = true;
+                            break;
+                        }
+                        cur = cur.Parent?.Container?.ParentItem;
+                    }
+                    if (hasMarkedAncestor) continue;
+
+                    // If item is attached to a weapon/gear Slot, detach it to stash first (cannot sell directly from a Slot)
+                    if (it.Parent?.Container is EFT.InventoryLogic.Slot && _invController != null)
+                    {
+                        var mv = ItemManipulator.QuickFindAppropriatePlace(it, _invController, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                        if (mv.Succeeded)
+                        {
+                            await _invController.TryRunNetworkTransaction(mv, null);
+                            if (CustomDragState.EftSession != null)
+                                await CustomDragState.EftSession.FlushOperationQueue();
+                        }
+                        else
+                        {
+                            continue;
+                        }
+                    }
+
+                    // Only items sitting in a Grid (stash/rig/backpack/pouch) can be sold directly to traders
+                    if (it.Parent?.Container is EFT.InventoryLogic.Grid)
+                        marked.Add(it);
+                }
+                if (marked.Count == 0) return (0, 0);
+
+                var byTrader = new Dictionary<Trader, List<(Item Item, long RubEq)>>();
+                bool anyUnmarked = false;
+                foreach (var item in marked)
+                {
+                    var offer = GetBestSellOffer(item);
+                    if (offer.Trader == null || offer.Amount <= 0)
+                    {
+                        FastMenuWidgets.UnmarkForSale(item.Id);
+                        anyUnmarked = true;
+                        continue;
+                    }
+                    long mult = offer.Currency == "$" ? 140 : offer.Currency == "€" ? 153 : 1;
+                    if (!byTrader.TryGetValue(offer.Trader, out var list))
+                    {
+                        list = new List<(Item, long)>();
+                        byTrader[offer.Trader] = list;
+                    }
+                    list.Add((item, offer.Amount * mult));
+                }
+
+                int totalSold = 0;
+                long totalRub = 0;
+                foreach (var kv in byTrader)
+                {
+                    var tr = kv.Key;
+                    var assort = tr.CurrentAssortment;
+                    if (assort?.SellingTableGrid == null) continue;
+
+                    int idx = 0;
+                    while (idx < kv.Value.Count)
+                    {
+                        for (int w = 0; w < 60 && assort.TransactionInProgress; w++)
+                            await System.Threading.Tasks.Task.Delay(50);
+                        if (assort.TransactionInProgress) break;
+                        if (assort.SellingTableGrid.ContainedItems.Count > 0)
+                            assort.ClearSellItems();
+
+                        var liveStashIds = new HashSet<string>(
+                            stash.GetAllItems().Where(i => i != null && !string.IsNullOrEmpty(i.Id)).Select(i => i.Id));
+
+                        int batchCount = 0;
+                        long batchRub = 0;
+                        var batchSold = new List<(Item Item, long RubEq)>();
+                        while (idx < kv.Value.Count)
+                        {
+                            var entry = kv.Value[idx];
+                            if (!liveStashIds.Contains(entry.Item.Id) || _soldItemIds.Contains(entry.Item.Id) || !assort.CanPrepareItemToSell(entry.Item))
+                            {
+                                idx++;
+                                continue;
+                            }
+                            var loc = assort.SellingTableGrid.FindFreeSpace(entry.Item);
+                            if (loc == null) break;
+                            _soldItemIds.Add(entry.Item.Id);
+                            _globalSoldItemIds.Add(entry.Item.Id);
+                            assort.PrepareToSell(entry.Item, loc);
+                            batchSold.Add(entry);
+                            batchRub += entry.RubEq;
+                            batchCount++;
+                            idx++;
+                        }
+                        if (batchCount == 0) break;
+                        long prevSalesSum = tr.Info?.SalesSum ?? 0;
+                        assort.Sell();
+                        for (int w = 0; w < 60 && assort.TransactionInProgress; w++)
+                            await System.Threading.Tasks.Task.Delay(50);
+
+                        bool batchFailed = assort.SellingTableGrid.ContainedItems.Count > 0;
+                        if (batchFailed)
+                        {
+                            assort.ClearSellItems();
+                            foreach (var s in batchSold)
+                            {
+                                _soldItemIds.Remove(s.Item.Id);
+                                _globalSoldItemIds.Remove(s.Item.Id);
+                            }
+                            break;
+                        }
+
+                        if (tr.Info != null && tr.Info.SalesSum == prevSalesSum && batchRub > 0)
+                            tr.Info.SetSalesSum(prevSalesSum + batchRub);
+
+                        foreach (var s in batchSold)
+                        {
+                            FastMenuWidgets.UnmarkForSale(s.Item.Id);
+                            totalSold++;
+                            totalRub += s.RubEq;
+                        }
+                        RefreshTraderStatusUI();
+                        await System.Threading.Tasks.Task.Delay(120);
+                    }
+                }
+
+                if (totalSold > 0 || anyUnmarked)
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                return (totalSold, totalRub);
+            }
+            finally
+            {
+                _isSellingJunk = false;
+            }
+        }
+
+        private TextMeshProUGUI CreateText(Transform parent, string text, float size, Vector2 aMin, Vector2 aMax, TextAlignmentOptions align, Color color)
+        {
+            var go = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = aMin;
+            rt.anchorMax = aMax;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var tmp = go.GetComponent<TextMeshProUGUI>();
+            if (_font != null) tmp.font = _font;
+            tmp.text = text;
+            tmp.fontSize = size;
+            tmp.alignment = align;
+            tmp.color = color;
+            tmp.raycastTarget = false;
+            return tmp;
+        }
+    }
+}

@@ -1,0 +1,1340 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EFT;
+using EFT.InventoryLogic;
+using EFT.Quests;
+using EFT.UI.Builds;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace FastMenu
+{
+    internal class CustomQuestsView : MonoBehaviour
+    {
+        private QuestController? _questController;
+        private EFT.Trading.ITradingSession? _tradingSession;
+        private TMP_FontAsset? _font;
+        private RectTransform _tradersContent = null!;
+        private RectTransform _listContent = null!;
+        private TextMeshProUGUI _detailTitle = null!;
+        private RectTransform _bodyContent = null!;
+        private TextMeshProUGUI _detailBody = null!;
+        private RectTransform _conditionsContainer = null!;
+        private TextMeshProUGUI _detailDesc = null!;
+        private RectTransform _rewardsContainer = null!;
+        private bool _tasksOnlyMode;
+        private Image? _tasksOnlyBtnImg;
+        private Button _actionBtn = null!;
+        private TextMeshProUGUI _actionBtnText = null!;
+        private Quest? _selectedQuest;
+        private readonly Dictionary<int, bool> _sectionOpen = new() { [1] = true, [0] = true, [2] = false };
+        private readonly Dictionary<int, Image> _sectionHeaderImages = new();
+        private string _selectedTraderId = ""; // "" = ALL
+        private string _searchQuery = "";
+        private FastMenuWidgets.TraderColumnHandle? _traderColumn;
+        private readonly Dictionary<Quest, (Image? Bg, TextMeshProUGUI? Label, Outline? Border)> _completedQuestRows = new();
+        private int _completedHighlightVersion;
+        private readonly List<Quest> _lastAllTasksQuests = new();
+
+        internal static CustomQuestsView? ActiveInstance { get; private set; }
+        internal Quest? SelectedQuest => _selectedQuest;
+        internal bool IsQuestTabActive => gameObject.activeInHierarchy;
+        internal bool IsTasksOnlyMode => _tasksOnlyMode;
+        internal void DevCompleteCondition(Quest q, EFT.Quests.Condition cond) => CompleteSingleCondition(q, cond);
+
+        internal List<Quest> GetDevTargetQuests()
+        {
+            if (_tasksOnlyMode)
+                return _lastAllTasksQuests.Where(q => q != null).ToList();
+            if (_selectedQuest != null)
+                return new List<Quest> { _selectedQuest };
+            return new List<Quest>();
+        }
+
+        private void OnEnable()
+        {
+            ActiveInstance = this;
+        }
+
+        private void OnDestroy()
+        {
+            _traderColumn?.Dispose();
+            if (ActiveInstance == this) ActiveInstance = null;
+        }
+
+        internal void RefreshTraderReputationBadges()
+        {
+            _traderColumn?.RefreshStatus();
+        }
+
+        public void Init(QuestController? questController, EFT.Trading.ITradingSession? tradingSession, TMP_FontAsset? font)
+        {
+            _questController = questController;
+            _tradingSession = tradingSession;
+            _font = font;
+            BuildUI();
+            PopulateTraders();
+            Refresh();
+        }
+
+        public void Rebind(QuestController? questController, EFT.Trading.ITradingSession? tradingSession = null)
+        {
+            _questController = questController;
+            if (tradingSession != null) _tradingSession = tradingSession;
+            Refresh();
+        }
+
+        private void BuildUI()
+        {
+            // 1. Left Vertical Traders Column (0.01 .. 0.13 X, 0.01 .. 0.99 Y)
+            _tradersContent = FastMenuWidgets.CreateTraderColumnPanel(transform, "QuestTradersColumn");
+
+            // 2. Right Top Bar: Complete-All + 4 Filter Buttons + Search Input (0.14 .. 0.99 X, 0.945 .. 0.99 Y)
+            var topBar = FastMenuWidgets.CreatePanel("QuestTopBar", transform,
+                new Vector2(0.14f, 0.945f), new Vector2(0.99f, 0.99f),
+                FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
+
+            var tasksBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.Eft("TASKS", "ЗАДАЧИ", "TASKS"), 13f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    _tasksOnlyMode = !_tasksOnlyMode;
+                    if (_tasksOnlyBtnImg != null)
+                        _tasksOnlyBtnImg.color = _tasksOnlyMode ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                    Refresh();
+                });
+            _tasksOnlyBtnImg = tasksBtn.GetComponent<Image>();
+            var tkrt = tasksBtn.GetComponent<RectTransform>();
+            tkrt.anchorMin = new Vector2(0.01f, 0.12f);
+            tkrt.anchorMax = new Vector2(0.16f, 0.88f);
+            tkrt.offsetMin = Vector2.zero;
+            tkrt.offsetMax = Vector2.zero;
+
+            var sInput = FastMenuWidgets.CreateInputField(topBar.transform, _font, Loc.T("Поиск квеста...", "Search quest..."), 13f,
+                new Vector2(0.17f, 0.12f), new Vector2(0.78f, 0.88f));
+            sInput.onValueChanged.AddListener(val =>
+            {
+                _searchQuery = val?.Trim() ?? "";
+                Refresh();
+            });
+
+            var completeAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("СДАТЬ ВСЕ", "COMPLETE ALL"), 13.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, CompleteAllReadyQuestsAsync);
+            var cabrt = completeAllBtn.GetComponent<RectTransform>();
+            cabrt.anchorMin = new Vector2(0.79f, 0.12f);
+            cabrt.anchorMax = new Vector2(0.99f, 0.88f);
+            cabrt.offsetMin = Vector2.zero;
+            cabrt.offsetMax = Vector2.zero;
+
+            // 3. Right Bottom Left: Quest List (0.14 .. 0.48 X, 0.01 .. 0.938 Y)
+            var listPanel = FastMenuWidgets.CreatePanel("QuestListPanel", transform,
+                new Vector2(0.14f, 0.01f), new Vector2(0.48f, 0.938f),
+                FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
+            var (_, content) = FastMenuWidgets.CreateVerticalScroll(listPanel.transform, "QuestListScroll");
+            _listContent = content;
+            var vlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(4, 4, 4, 4);
+            vlg.spacing = 3f;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            // 4. Right Bottom Right: Quest Detail (0.49 .. 0.99 X, 0.01 .. 0.938 Y)
+            var detailPanel = FastMenuWidgets.CreatePanel("QuestDetailPanel", transform,
+                new Vector2(0.49f, 0.01f), new Vector2(0.99f, 0.938f),
+                FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
+
+            _detailTitle = FastMenuWidgets.CreateText(detailPanel.transform, _font, Loc.T("Выберите квест", "Select a quest"), 15.5f,
+                new Vector2(0.03f, 0.935f), new Vector2(0.97f, 0.985f),
+                TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGold);
+
+            var bodyPanel = FastMenuWidgets.CreateRect("BodyHost", detailPanel.transform,
+                new Vector2(0.02f, 0.11f), new Vector2(0.98f, 0.93f), Color.clear);
+            var (_, bodyContent) = FastMenuWidgets.CreateVerticalScroll(bodyPanel.transform, "BodyScroll");
+            _bodyContent = bodyContent;
+            bodyContent.offsetMin = Vector2.zero;
+            bodyContent.offsetMax = Vector2.zero;
+            var bvlg = bodyContent.gameObject.AddComponent<VerticalLayoutGroup>();
+            bvlg.padding = new RectOffset(6, 6, 4, 4);
+            bvlg.spacing = 4f;
+            bvlg.childControlWidth = true;
+            bvlg.childControlHeight = true;
+            bvlg.childForceExpandWidth = true;
+            bvlg.childForceExpandHeight = false;
+            bodyContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            _detailBody = FastMenuWidgets.CreateText(bodyContent, _font, "", 13f, Vector2.zero, Vector2.one,
+                TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
+            _detailBody.enableWordWrapping = true;
+            _detailBody.overflowMode = TextOverflowModes.Overflow;
+
+            var condsGo = FastMenuWidgets.CreateRect("ConditionsContainer", bodyContent, Vector2.zero, Vector2.one, Color.clear);
+            var cvlg = condsGo.AddComponent<VerticalLayoutGroup>();
+            cvlg.spacing = 2f;
+            cvlg.childControlWidth = true;
+            cvlg.childControlHeight = true;
+            cvlg.childForceExpandWidth = true;
+            cvlg.childForceExpandHeight = false;
+            _conditionsContainer = condsGo.GetComponent<RectTransform>();
+
+            _detailDesc = FastMenuWidgets.CreateText(bodyContent, _font, "", 13f, Vector2.zero, Vector2.one,
+                TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
+            _detailDesc.enableWordWrapping = true;
+            _detailDesc.overflowMode = TextOverflowModes.Overflow;
+
+            var rewGo = FastMenuWidgets.CreateRect("RewardsContainer", bodyContent, Vector2.zero, Vector2.one, Color.clear);
+            var rwVlg = rewGo.AddComponent<VerticalLayoutGroup>();
+            rwVlg.spacing = 3f;
+            rwVlg.childControlWidth = true;
+            rwVlg.childControlHeight = true;
+            rwVlg.childForceExpandWidth = true;
+            rwVlg.childForceExpandHeight = false;
+            _rewardsContainer = rewGo.GetComponent<RectTransform>();
+
+            detailPanel.AddComponent<CustomDropZone>().OnDropAction = ped => { _ = TryHandoverDraggedItemAsync(); };
+
+            _actionBtn = FastMenuWidgets.CreateButton(detailPanel.transform, _font, Loc.Eft("ACCEPT", "ПРИНЯТЬ", "ACCEPT"), 13f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, OnActionClicked);
+            var abrt = _actionBtn.GetComponent<RectTransform>();
+            abrt.anchorMin = new Vector2(0.60f, 0.02f);
+            abrt.anchorMax = new Vector2(0.97f, 0.10f);
+            abrt.offsetMin = Vector2.zero;
+            abrt.offsetMax = Vector2.zero;
+            _actionBtnText = _actionBtn.GetComponentInChildren<TextMeshProUGUI>();
+            _actionBtn.gameObject.SetActive(false);
+        }
+
+        private void PopulateTraders()
+        {
+            if (_tradersContent == null) return;
+            _traderColumn?.Dispose();
+
+            var traders = _tradingSession?.DisplayableTraders?.Where(t => t != null).ToList() ?? new();
+            var btrDriver = CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && string.Equals(t.Id, "656f0f98d80a697f855d34b1", StringComparison.OrdinalIgnoreCase));
+            if (btrDriver != null && !traders.Any(t => t.Id == btrDriver.Id))
+                traders.Add(btrDriver);
+
+            _traderColumn = FastMenuWidgets.PopulateTraderCardColumn(
+                _tradersContent,
+                _font,
+                traders,
+                Loc.T("ВСЕ КВЕСТЫ", "ALL QUESTS"),
+                () => SelectTraderFilter(""),
+                tr => SelectTraderFilter(tr.Id),
+                tr => GetTraderDisplayName(tr));
+
+            SelectTraderFilter(_selectedTraderId);
+        }
+
+        private static bool IsInRaidOnlyTrader(string? traderId) =>
+            string.Equals(traderId, "638f541a29ffd6050d31c8c7", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(traderId, "656f0f98d80a697f855d34b1", StringComparison.OrdinalIgnoreCase);
+
+        private static readonly Dictionary<string, (string Ru, string En)> TraderFallbackNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["54cb50c76803fa8b248b4571"] = ("Прапор", "Prapor"),
+            ["54cb57776803fa99248b456e"] = ("Терапевт", "Therapist"),
+            ["579dc571d53a0658a154fbec"] = ("Скупщик", "Fence"),
+            ["58330581ace78e27b8b10cee"] = ("Лыжник", "Skier"),
+            ["5935c25fb3acc3127c3d8cd9"] = ("Миротворец", "Peacekeeper"),
+            ["5a7c2eca46aef81a7ca2145d"] = ("Механик", "Mechanic"),
+            ["5ac3b934156ae10c4430e83c"] = ("Барахольщик", "Ragman"),
+            ["5c0647fdd443bc2504c2d371"] = ("Егерь", "Jaeger"),
+            ["638f541a29ffd1183d187f57"] = ("Смотритель", "Lightkeeper"),
+            ["6617beeaa9cfa777ca915b7c"] = ("Реф", "Ref")
+        };
+
+        private static string GetTraderDisplayName(EFT.Trading.Trader? trader, string fallbackId = "")
+        {
+            if (trader != null)
+                return Loc.TraderName(trader, fallbackId);
+            if (!string.IsNullOrEmpty(fallbackId) && Loc.TryEftRaw($"{fallbackId} Nickname", out var eftNick))
+                return eftNick;
+            return TraderFallbackNames.TryGetValue(fallbackId, out var fb) ? Loc.T(fb.Ru, fb.En) : fallbackId;
+        }
+
+        private void SelectTraderFilter(string traderId)
+        {
+            _selectedTraderId = traderId;
+            _traderColumn?.SetSelected(string.IsNullOrEmpty(traderId) ? "__ALL__" : traderId);
+            Refresh();
+        }
+
+        public void Refresh()
+        {
+            if (_traderColumn == null && _tradingSession?.DisplayableTraders != null)
+                PopulateTraders();
+            else
+                RefreshTraderReputationBadges();
+
+            if (_listContent == null || _questController?.Quests == null) return;
+            for (int i = _listContent.childCount - 1; i >= 0; i--)
+                Destroy(_listContent.GetChild(i).gameObject);
+            _sectionHeaderImages.Clear();
+
+            IEnumerable<Quest> baseQuests = _questController.Quests;
+            if (!string.IsNullOrEmpty(_selectedTraderId))
+                baseQuests = baseQuests.Where(q => string.Equals(q.Template?.TraderId, _selectedTraderId, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(_searchQuery) && _searchQuery.Length >= 2)
+                baseQuests = baseQuests.Where(q => MatchesQuestSearch(q, _searchQuery));
+
+            var baseList = baseQuests.ToList();
+            var availList = baseList.Where(q => q.QuestStatus == EQuestStatus.AvailableForStart).ToList();
+            var activeList = baseList.Where(q => q.QuestStatus == EQuestStatus.Started || q.QuestStatus == EQuestStatus.AvailableForFinish).ToList();
+            var doneList = baseList.Where(q => q.QuestStatus == EQuestStatus.Success).ToList();
+
+            if (_tasksOnlyMode)
+                RenderAllTasksInRightPanel(activeList);
+
+            var stash = CustomDragState.EftSession?.Profile?.Inventory?.Stash;
+            var stashItems = stash != null
+                ? stash.GetAllItems().Where(it => it != null && it != stash).ToList()
+                : null;
+
+            _completedQuestRows.Clear();
+            int highlightVersion = ++_completedHighlightVersion;
+            Quest? lastClicked = null;
+            float lastClickTime = -1f;
+
+            void BuildSection(int mode, string title, List<Quest> items, int maxRows)
+            {
+                bool open = _sectionOpen.TryGetValue(mode, out var isOpen) && isOpen;
+                string arrow = open ? "▼" : "▶";
+                var hdrBtn = FastMenuWidgets.CreateButton(_listContent, _font, $"{arrow}  {title} ({items.Count})", 12.5f,
+                    new Color(0.11f, 0.12f, 0.13f, 1f), FastMenuWidgets.TextGold, () =>
+                    {
+                        _sectionOpen[mode] = !open;
+                        Refresh();
+                    });
+                var hle = hdrBtn.gameObject.AddComponent<LayoutElement>();
+                hle.preferredHeight = 30f;
+                hle.minHeight = 30f;
+                var hdrImg = hdrBtn.GetComponent<Image>();
+                if (hdrImg != null) _sectionHeaderImages[mode] = hdrImg;
+
+                if (!open) return;
+                foreach (var q in items.Take(maxRows))
+                {
+                    var captured = q;
+                    string qTitle = Loc.QuestName(q);
+                    Color textColor = FastMenuWidgets.TextBeige;
+                    if (mode == 0)
+                    {
+                        if (q.QuestStatus == EQuestStatus.AvailableForFinish)
+                            textColor = FastMenuWidgets.TextGreen;
+                        else if (q.QuestStatus == EQuestStatus.Started && HasHandoverItemsInStash(q, stashItems))
+                            textColor = FastMenuWidgets.TextGold;
+                    }
+
+                    var btn = FastMenuWidgets.CreateButton(_listContent, _font, qTitle, 12f,
+                        FastMenuWidgets.BtnNormal, textColor, async () =>
+                        {
+                            float now = Time.unscaledTime;
+                            bool isDouble = lastClicked == captured && (now - lastClickTime) < 0.4f;
+                            lastClicked = captured;
+                            lastClickTime = now;
+                            if (isDouble && captured.QuestStatus == EQuestStatus.AvailableForStart && _questController != null &&
+                                !IsInRaidOnlyTrader(captured.Template?.TraderId))
+                            {
+                                await _questController.AcceptQuest(captured, true);
+                                Refresh();
+                                SelectQuest(captured);
+                                return;
+                            }
+                            SelectQuest(captured);
+                        });
+                    var qle = btn.gameObject.AddComponent<LayoutElement>();
+                    qle.preferredHeight = 28f;
+                    qle.minHeight = 28f;
+                    if (mode == 2)
+                    {
+                        _completedQuestRows[captured] = (
+                            btn.GetComponent<Image>(),
+                            btn.GetComponentInChildren<TextMeshProUGUI>(),
+                            btn.GetComponent<Outline>());
+                    }
+                }
+            }
+
+            BuildSection(1, Loc.Eft("AVAILABLE", "ДОСТУПНЫЕ", "AVAILABLE"), availList, 120);
+            BuildSection(0, Loc.Eft("ACTIVE", "АКТИВНЫЕ", "ACTIVE"), activeList, 120);
+            BuildSection(2, Loc.Eft("COMPLETED", "ЗАВЕРШЕННЫЕ", "COMPLETED"), doneList, 400);
+
+            if ((_sectionOpen.TryGetValue(2, out var doneOpen) && doneOpen) && doneList.Count > 0)
+                _ = HighlightCompletedQuestsWithRewardsAsync(doneList, highlightVersion);
+            if (!_tasksOnlyMode)
+            {
+                if (_justFinishedQuest != null)
+                {
+                    _selectedQuest = _justFinishedQuest;
+                }
+                else
+                {
+                    var visibleQuests = availList.Concat(activeList).Concat(doneList).ToList();
+                    if (_selectedQuest == null || !visibleQuests.Contains(_selectedQuest))
+                    {
+                        _selectedQuest = activeList.FirstOrDefault(q =>
+                            q.QuestStatus == EQuestStatus.AvailableForFinish || q.QuestStatus == EQuestStatus.Started)
+                            ?? availList.FirstOrDefault()
+                            ?? visibleQuests.FirstOrDefault();
+                    }
+
+                    if (_selectedQuest != null)
+                    {
+                        SelectQuest(_selectedQuest);
+                    }
+                    else
+                    {
+                        if (_detailTitle != null) _detailTitle.text = "";
+                        if (_detailBody != null) _detailBody.text = "";
+                        if (_detailDesc != null) _detailDesc.text = "";
+                        if (_actionBtn != null) _actionBtn.gameObject.SetActive(false);
+                        if (_conditionsContainer != null)
+                        {
+                            for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
+                                Destroy(_conditionsContainer.GetChild(i).gameObject);
+                        }
+                        if (_rewardsContainer != null)
+                        {
+                            for (int i = _rewardsContainer.childCount - 1; i >= 0; i--)
+                                Destroy(_rewardsContainer.GetChild(i).gameObject);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static readonly Dictionary<string, string> _tplNameCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _questSearchCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static string GetCachedTemplateName(EFT.ItemFactory? factory, string? tpl)
+        {
+            if (string.IsNullOrEmpty(tpl)) return "";
+            if (_tplNameCache.TryGetValue(tpl, out var cached)) return cached;
+            string loc = tpl.Localized();
+            if (!string.IsNullOrEmpty(loc) && !string.Equals(loc, tpl, StringComparison.OrdinalIgnoreCase))
+            {
+                _tplNameCache[tpl] = loc;
+                return loc;
+            }
+            string? created = factory?.CreateItem(MongoID.Generate(), tpl, null)?.LocalizedName();
+            string res = created ?? "";
+            _tplNameCache[tpl] = res;
+            return res;
+        }
+
+        private static readonly Dictionary<string, string> LocationRuNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["56f40101d2720b2a4d8b45d6"] = "Таможня",
+            ["55f2aa3a4bdc2d171f8b4567"] = "Завод",
+            ["59fc81d786f774390775787e"] = "Завод (ночь)",
+            ["5704e3c2d2720bac5b8b4567"] = "Лес",
+            ["5704e554d2720bac5b8b456e"] = "Берег",
+            ["5714dbc024597771384a510d"] = "Развязка",
+            ["5b0fc42d86f7744a585f9105"] = "Лаборатория",
+            ["5704e4dad2720bb55b8b4567"] = "Резерв",
+            ["5704e5fad2720bc05a8b4567"] = "Маяк",
+            ["653e6760052c01c1c805532f"] = "Эпицентр",
+            ["65b8d6f5cdde2479cb2a3125"] = "Эпицентр",
+            ["5714dc692459777137362e21"] = "Улицы Таркова",
+            ["any"] = "Любая"
+        };
+
+        private static void AppendLocationName(System.Text.StringBuilder sb, string? locId)
+        {
+            if (string.IsNullOrEmpty(locId)) return;
+            sb.Append(locId).Append(' ');
+            sb.Append(locId.Localized()).Append(' ');
+            sb.Append($"{locId} Name".Localized()).Append(' ');
+            if (LocationRuNames.TryGetValue(locId, out var ru)) sb.Append(ru).Append(' ');
+        }
+
+        private string BuildQuestSearchHaystack(Quest q)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            sb.Append(q.Template?.Name).Append(' ');
+            sb.Append(q.Template?.Name?.Localized()).Append(' ');
+            if (!string.IsNullOrEmpty(q.Template?.NameLocaleKey))
+                sb.Append(q.Template.NameLocaleKey.Localized()).Append(' ');
+
+            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+            if (q.Conditions != null && q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var conds) && conds != null)
+            {
+                foreach (var cond in conds)
+                {
+                    if (cond == null) continue;
+                    if (!string.IsNullOrEmpty(cond.FormattedDescription))
+                        sb.Append(cond.FormattedDescription).Append(' ');
+                    sb.Append(cond.id.ToString().Localized()).Append(' ');
+
+                    if (cond is EFT.Quests.ConditionHandoverItem ho && ho.target != null)
+                    {
+                        foreach (var tpl in ho.target)
+                            sb.Append(GetCachedTemplateName(factory, tpl)).Append(' ');
+                    }
+                    else if (cond is EFT.Quests.ConditionFindItem fi && fi.target != null)
+                    {
+                        foreach (var tpl in fi.target)
+                            sb.Append(GetCachedTemplateName(factory, tpl)).Append(' ');
+                    }
+                    else if (cond is EFT.Quests.ConditionCounterCreator cc && cc.Conditions != null)
+                    {
+                        foreach (var sub in cc.Conditions)
+                        {
+                            if (sub is EFT.Quests.ConditionLocation cl && cl.target != null)
+                            {
+                                foreach (var lid in cl.target)
+                                    AppendLocationName(sb, lid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return sb.ToString().Replace('ё', 'е').Replace('Ё', 'Е');
+        }
+
+        private bool MatchesQuestSearch(Quest q, string query)
+        {
+            if (q == null || string.IsNullOrWhiteSpace(query)) return true;
+            string normQuery = query.Replace('ё', 'е').Replace('Ё', 'Е');
+            var tokens = normQuery.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0) return true;
+
+            string haystack = BuildQuestSearchHaystack(q);
+            foreach (var tok in tokens)
+            {
+                if (haystack.IndexOf(tok, StringComparison.OrdinalIgnoreCase) < 0)
+                    return false;
+            }
+            return true;
+        }
+
+        internal static (bool Available, bool Active, bool Done) GetSubtabBlinkFlags(QuestController? qc, InventoryController? inv)
+        {
+            bool avail = false, active = false, done = false;
+            if (qc?.Quests == null) return (false, false, false);
+            var stash = inv?.Inventory?.Stash;
+            List<Item>? stashItems = null;
+            foreach (var q in qc.Quests)
+            {
+                if (q == null) continue;
+                if (IsInRaidOnlyTrader(q.Template?.TraderId)) continue;
+                if (q.QuestStatus == EQuestStatus.AvailableForStart) avail = true;
+                else if (q.QuestStatus == EQuestStatus.AvailableForFinish) active = true;
+                else if (q.QuestStatus == EQuestStatus.Started && !active)
+                {
+                    stashItems ??= stash != null ? stash.GetAllItems().Where(it => it != null && it != stash).ToList() : new List<Item>();
+                    if (HasHandoverItemsInStash(q, stashItems))
+                        active = true;
+                }
+                if (avail && active) break;
+            }
+            return (avail, active, done);
+        }
+
+        private float _nextSubtabBlinkCheck;
+        private bool _blinkAvail, _blinkActive;
+
+        private void Update()
+        {
+            if (Time.unscaledTime >= _nextSubtabBlinkCheck)
+            {
+                _nextSubtabBlinkCheck = Time.unscaledTime + 0.35f;
+                (_blinkAvail, _blinkActive, _) = GetSubtabBlinkFlags(_questController, CustomDragState.InvController);
+            }
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.8f);
+            var blinkColor = new Color(0.16f, 0.44f, 0.16f, 1f);
+            var hdrBase = new Color(0.11f, 0.12f, 0.13f, 1f);
+            void ApplyBlink(int mode, bool blink)
+            {
+                if (!_sectionHeaderImages.TryGetValue(mode, out var img) || img == null) return;
+                img.color = blink ? Color.Lerp(hdrBase, blinkColor, pulse) : hdrBase;
+            }
+            ApplyBlink(1, _blinkAvail);
+            ApplyBlink(0, _blinkActive);
+            ApplyBlink(2, false);
+        }
+
+        internal static bool HasBlinkCondition(QuestController? qc, InventoryController? inv)
+        {
+            var (avail, active, done) = GetSubtabBlinkFlags(qc, inv);
+            return avail || active || done;
+        }
+
+        internal static bool HasHandoverItemsInStash(Quest q, List<Item>? stashItems)
+        {
+            if (stashItems == null || stashItems.Count == 0 || q.Conditions == null) return false;
+            if (!q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null) return false;
+            foreach (var cond in condList.OfType<EFT.Quests.ConditionHandoverItem>())
+            {
+                double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                if (cond.value - cur <= 0 || cond.target == null || cond.target.Length == 0) continue;
+                bool hasMatch = stashItems.Any(it =>
+                    cond.target.Contains(it.StringTemplateId) &&
+                    (!cond.onlyFoundInRaid || it.SpawnedInSession));
+                if (hasMatch) return true;
+            }
+            return false;
+        }
+
+        private void RenderAllTasksInRightPanel(IEnumerable<Quest> filteredQuests)
+        {
+            if (_conditionsContainer == null) return;
+            _detailTitle.text = Loc.T("ВСЕ ЗАДАЧИ", "ALL TASKS");
+            _detailBody.text = "";
+            _detailDesc.text = "";
+            _actionBtn.gameObject.SetActive(false);
+
+            for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
+                Destroy(_conditionsContainer.GetChild(i).gameObject);
+            if (_rewardsContainer != null)
+            {
+                for (int i = _rewardsContainer.childCount - 1; i >= 0; i--)
+                    Destroy(_rewardsContainer.GetChild(i).gameObject);
+            }
+
+            _lastAllTasksQuests.Clear();
+            foreach (var q in filteredQuests)
+            {
+                if (q.Conditions == null || !q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var conds) || conds == null)
+                    continue;
+                string qName = Loc.QuestName(q);
+                bool addedQuestHeader = false;
+                foreach (var cond in conds)
+                {
+                    if (cond == null || q.IsConditionDone(cond)) continue;
+                    if (!addedQuestHeader)
+                    {
+                        _lastAllTasksQuests.Add(q);
+                        addedQuestHeader = true;
+                    }
+                    double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                    string cTitle = Loc.ConditionText(cond);
+
+                    var row = FastMenuWidgets.CreateRect("AllTaskRow", _conditionsContainer, Vector2.zero, Vector2.one, Color.clear);
+                    var rle = row.AddComponent<LayoutElement>();
+                    rle.preferredHeight = 30f;
+                    rle.minHeight = 26f;
+
+                    var txt = FastMenuWidgets.CreateText(row.transform, _font,
+                        $"<color=#E0C060>[{qName}]</color> [{cur:0.#}/{cond.value:0.#}] {cTitle}", 12f,
+                        new Vector2(0f, 0f), new Vector2(1f, 1f),
+                        TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+                    txt.enableWordWrapping = true;
+                }
+            }
+        }
+
+        private void SelectQuest(Quest q)
+        {
+            _selectedQuest = q;
+            _detailTitle.text = Loc.QuestName(q);
+
+            string statusRu = q.QuestStatus switch
+            {
+                EQuestStatus.AvailableForStart => Loc.T("Доступен", "Available"),
+                EQuestStatus.Started => Loc.T("Активен", "Active"),
+                EQuestStatus.AvailableForFinish => Loc.T("Можно завершить", "Ready to complete"),
+                EQuestStatus.Success => Loc.T("Завершён", "Completed"),
+                EQuestStatus.Fail => Loc.T("Провален", "Failed"),
+                _ => q.QuestStatus.ToString()
+            };
+            _detailBody.text = $"<color=#9E9888>{Loc.T("Статус:", "Status:")}</color> {statusRu}\n<color=#E0C060>{Loc.T("ЗАДАЧИ:", "TASKS:")}</color>";
+
+            for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
+                Destroy(_conditionsContainer.GetChild(i).gameObject);
+
+            if (q.Conditions != null && q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var conds) && conds.Count > 0)
+            {
+                foreach (var cond in conds)
+                {
+                    if (cond == null) continue;
+                    bool done = q.IsConditionDone(cond);
+                    double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                    string title = Loc.ConditionText(cond);
+                    string col = done ? "#7CC850" : "#D6CFC0";
+                    string mark = done ? "✓" : $"{cur:0.#}/{cond.value:0.#}";
+
+                    var row = FastMenuWidgets.CreateRect("CondRow", _conditionsContainer, Vector2.zero, Vector2.one, Color.clear);
+                    var rle = row.AddComponent<LayoutElement>();
+                    rle.preferredHeight = 24f;
+                    rle.minHeight = 22f;
+
+                    var txt = FastMenuWidgets.CreateText(row.transform, _font, $"<color={col}>• [{mark}] {title}</color>", 12.5f,
+                        new Vector2(0f, 0f), new Vector2(1f, 1f),
+                        TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+                    txt.enableWordWrapping = true;
+                }
+            }
+
+            string qDesc = Loc.QuestDesc(q);
+            bool hasDesc = !string.IsNullOrEmpty(qDesc);
+            _detailDesc.gameObject.SetActive(hasDesc);
+            _detailDesc.text = hasDesc ? qDesc : "";
+            RenderQuestRewardsAndNext(q);
+
+            bool allCondsDone = q.Conditions != null &&
+                q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var finConds) &&
+                finConds != null && finConds.Count > 0 &&
+                finConds.All(c => c == null || q.IsConditionDone(c));
+
+            var stash = CustomDragState.EftSession?.Profile?.Inventory?.Stash;
+            var stashItems = stash != null ? stash.GetAllItems().Where(it => it != null && it != stash).ToList() : null;
+
+            bool inRaidOnly = IsInRaidOnlyTrader(q.Template?.TraderId);
+            if (inRaidOnly)
+            {
+                _actionBtn.gameObject.SetActive(true);
+                _actionBtn.interactable = false;
+                _actionBtnText.text = Loc.T("ТОЛЬКО В РЕЙДЕ", "IN-RAID ONLY");
+            }
+            else if (q.QuestStatus == EQuestStatus.AvailableForStart)
+            {
+                _actionBtn.gameObject.SetActive(true);
+                _actionBtn.interactable = true;
+                _actionBtnText.text = Loc.Eft("ACCEPT", "ПРИНЯТЬ", "ACCEPT");
+            }
+            else if (q.QuestStatus == EQuestStatus.AvailableForFinish || (q.QuestStatus == EQuestStatus.Started && allCondsDone))
+            {
+                _actionBtn.gameObject.SetActive(true);
+                _actionBtn.interactable = true;
+                _actionBtnText.text = Loc.Eft("COMPLETE", "ЗАВЕРШИТЬ КВЕСТ", "COMPLETE");
+            }
+            else if (q.QuestStatus == EQuestStatus.Started && HasHandoverItemsInStash(q, stashItems))
+            {
+                _actionBtn.gameObject.SetActive(true);
+                _actionBtn.interactable = true;
+                _actionBtnText.text = Loc.Eft("HAND OVER", "СДАТЬ ПРЕДМЕТЫ", "HAND OVER");
+            }
+            else
+            {
+                _actionBtn.gameObject.SetActive(false);
+            }
+
+            if (_bodyContent != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyContent);
+        }
+
+        private void RenderQuestRewardsAndNext(Quest q)
+        {
+            if (_rewardsContainer == null) return;
+            for (int i = _rewardsContainer.childCount - 1; i >= 0; i--)
+                Destroy(_rewardsContainer.GetChild(i).gameObject);
+
+            RenderRewardBlock(Loc.T("НАГРАДА ЗА КВЕСТ:", "QUEST REWARDS:"), q);
+
+            if (q.QuestStatus == EQuestStatus.Success)
+            {
+                string traderId = q.Template?.TraderId ?? "";
+                var trObj = _tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == traderId)
+                            ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == traderId);
+                string traderName = GetTraderDisplayName(trObj, traderId);
+                _ = LoadAndRenderClaimableQuestRewardsAsync(q, traderId, traderName, appendAtTop: true);
+            }
+
+            if (_questController?.Quests != null)
+            {
+                var nextQuests = _questController.Quests.Where(nq =>
+                    nq?.Conditions != null &&
+                    nq.Conditions.TryGetValue(EQuestStatus.AvailableForStart, out var startConds) &&
+                    startConds != null &&
+                    startConds.OfType<EFT.Quests.ConditionQuest>().Any(cq => string.Equals(cq.target, q.Id, StringComparison.OrdinalIgnoreCase))
+                ).ToList();
+
+                if (nextQuests.Count > 0)
+                {
+                    foreach (var nq in nextQuests)
+                    {
+                        string nqName = Loc.QuestName(nq);
+                        RenderRewardBlock(Loc.T($"СЛЕДУЮЩИЙ КВЕСТ: {nqName} — НАГРАДЫ:", $"NEXT QUEST: {nqName} — REWARDS:"), nq);
+                    }
+                }
+            }
+        }
+
+        private static Item? CreateAssembledRewardItem(JsonType.FlatItem[] flatItems, EFT.ItemFactory factory)
+        {
+            if (flatItems == null || flatItems.Length == 0 || factory == null) return null;
+            var byId = new Dictionary<string, Item>(flatItems.Length);
+            Item? rootItem = null;
+            foreach (var fi in flatItems)
+            {
+                if (fi == null) continue;
+                var created = factory.CreateItem(MongoID.Generate(), fi._tpl, null);
+                if (created == null) continue;
+                byId[fi._id.ToString()] = created;
+                if (!fi.parentId.HasValue && rootItem == null)
+                    rootItem = created;
+            }
+            if (rootItem == null)
+                rootItem = byId.Values.FirstOrDefault();
+
+            foreach (var fi in flatItems)
+            {
+                if (fi == null || !fi.parentId.HasValue || string.IsNullOrEmpty(fi.slotId)) continue;
+                if (!byId.TryGetValue(fi._id.ToString(), out var child)) continue;
+                if (!byId.TryGetValue(fi.parentId.Value.ToString(), out var parent)) continue;
+                if (parent is CompoundItem pc && pc.Slots != null)
+                {
+                    var slot = pc.Slots.FirstOrDefault(s => s != null && string.Equals(s.ID, fi.slotId, StringComparison.OrdinalIgnoreCase));
+                    if (slot != null && slot.ContainedItem == null)
+                    {
+                        try { slot.AddWithoutRestrictions(child); } catch { }
+                    }
+                }
+            }
+            return rootItem;
+        }
+
+        private void RenderRewardBlock(string header, Quest q)
+        {
+            var rewards = q.Template?.Rewards != null && q.Template.Rewards.TryGetValue(EQuestStatus.Success, out var list) ? list : null;
+            var hdr = FastMenuWidgets.CreateText(_rewardsContainer, _font, $"<color=#E0C060>{header}</color>", 12.5f,
+                Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGold);
+
+            if (rewards == null || rewards.Count == 0)
+            {
+                FastMenuWidgets.CreateText(_rewardsContainer, _font, Loc.T("  Нет данных о наградах", "  No reward data"), 11.5f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
+                return;
+            }
+
+            var textLines = new List<string>();
+            var rewardItems = new List<Item>();
+            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+
+            foreach (var r in rewards)
+            {
+                if (r == null) continue;
+                if (r.unknown)
+                {
+                    textLines.Add(Loc.T("<color=#E0C060>• ??? (скрытая награда)</color>", "<color=#E0C060>• ??? (hidden reward)</color>"));
+                    continue;
+                }
+
+                switch (r.type)
+                {
+                    case EFT.Quests.ERewardType.Experience:
+                        textLines.Add(Loc.T($"• Опыт: +{r.value:N0} XP", $"• Experience: +{r.value:N0} XP"));
+                        break;
+                    case EFT.Quests.ERewardType.TraderStanding:
+                    case EFT.Quests.ERewardType.TraderStandingRestore:
+                        {
+                            var trObj = !string.IsNullOrEmpty(r.target)
+                                ? (_tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == r.target)
+                                   ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == r.target))
+                                : null;
+                            string trName = !string.IsNullOrEmpty(r.target)
+                                ? GetTraderDisplayName(trObj, r.target)
+                                : Loc.T("торговца", "trader");
+                            textLines.Add(Loc.T($"• Репутация ({trName}): {r.value:+0.##;-0.##}", $"• Standing ({trName}): {r.value:+0.##;-0.##}"));
+                            break;
+                        }
+                    case EFT.Quests.ERewardType.TraderUnlock:
+                        {
+                            var trObj = !string.IsNullOrEmpty(r.target)
+                                ? (_tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == r.target)
+                                   ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == r.target))
+                                : null;
+                            string trName = !string.IsNullOrEmpty(r.target)
+                                ? GetTraderDisplayName(trObj, r.target)
+                                : Loc.T("нового торговца", "new trader");
+                            textLines.Add(Loc.T($"• Открытие торговца: {trName}", $"• Unlock trader: {trName}"));
+                            break;
+                        }
+                    case EFT.Quests.ERewardType.Skill:
+                        textLines.Add(Loc.T($"• Навык {r.target}: +{r.value:0.#}", $"• Skill {r.target}: +{r.value:0.#}"));
+                        break;
+                    case EFT.Quests.ERewardType.StashRows:
+                        textLines.Add(Loc.T($"• Расширение схрона: +{r.value:0} строк", $"• Stash expansion: +{r.value:0} rows"));
+                        break;
+                    case EFT.Quests.ERewardType.Pockets:
+                        textLines.Add(Loc.T("• Расширение карманов", "• Pockets expansion"));
+                        break;
+                    case EFT.Quests.ERewardType.Achievement:
+                        textLines.Add(Loc.T("• Достижение", "• Achievement"));
+                        break;
+                    case EFT.Quests.ERewardType.ExtraDailyQuest:
+                        textLines.Add(Loc.T($"• Доп. ежедневный квест: +{r.value:0}", $"• Extra daily quest: +{r.value:0}"));
+                        break;
+                    case EFT.Quests.ERewardType.CustomizationDirect:
+                    case EFT.Quests.ERewardType.CustomizationOffer:
+                    case EFT.Quests.ERewardType.Customization:
+                        textLines.Add(Loc.T("• Кастомизация / одежда", "• Customization / clothing"));
+                        break;
+                    case EFT.Quests.ERewardType.Item:
+                    case EFT.Quests.ERewardType.Preset:
+                        {
+                            Item? created = null;
+                            if (r.items != null && r.items.Length > 0 && factory != null)
+                                created = CreateAssembledRewardItem(r.items, factory);
+                            else if (!string.IsNullOrEmpty(r.target) && factory != null)
+                                created = factory.CreateItem(MongoID.Generate(), r.target, null);
+
+                            if (created != null)
+                            {
+                                if (r.value > 1) created.StackObjectsCount = (int)r.value;
+                                rewardItems.Add(created);
+                            }
+                            else
+                            {
+                                textLines.Add(Loc.T($"• Предмет x{Math.Max(1, (int)r.value)}", $"• Item x{Math.Max(1, (int)r.value)}"));
+                            }
+                            break;
+                        }
+                    case EFT.Quests.ERewardType.AssortmentUnlock:
+                        {
+                            var trObj = !string.IsNullOrEmpty(r.traderId)
+                                ? (_tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == r.traderId)
+                                   ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == r.traderId))
+                                : null;
+                            string trName = !string.IsNullOrEmpty(r.traderId)
+                                ? GetTraderDisplayName(trObj, r.traderId)
+                                : Loc.T("торговца", "trader");
+                            string lv = r.loyaltyLevel > 0 ? Loc.T($" (Ур. {r.loyaltyLevel})", $" (LL{r.loyaltyLevel})") : "";
+                            string? itemName = null;
+                            if (r.items != null && r.items.Length > 0)
+                                itemName = Loc.TplShortName(r.items[0]._tpl);
+                            else if (!string.IsNullOrEmpty(r.target))
+                                itemName = Loc.TplShortName(r.target);
+                            textLines.Add(Loc.T($"• Открытие покупки у {trName}{lv}: {itemName ?? "товар"}", $"• Assortment unlock ({trName}{lv}): {itemName ?? "item"}"));
+                            break;
+                        }
+                    case EFT.Quests.ERewardType.ProductionScheme:
+                        {
+                            string? itemName = null;
+                            if (r.items != null && r.items.Length > 0)
+                                itemName = Loc.TplShortName(r.items[0]._tpl);
+                            else if (!string.IsNullOrEmpty(r.target))
+                                itemName = Loc.TplShortName(r.target);
+                            textLines.Add(Loc.T($"• Новый крафт в Убежище: {itemName ?? "рецепт"}", $"• Hideout craft unlock: {itemName ?? "recipe"}"));
+                            break;
+                        }
+                    default:
+                        if (!string.IsNullOrEmpty(r.target) && factory != null)
+                        {
+                            var it = factory.CreateItem(MongoID.Generate(), r.target, null);
+                            if (it != null) textLines.Add(Loc.T($"• Разблокировка: {Loc.ItemShortName(it)}", $"• Unlock: {Loc.ItemShortName(it)}"));
+                            else textLines.Add($"• {r.type}: {r.value:0.#}");
+                        }
+                        else
+                        {
+                            textLines.Add($"• {r.type}: {r.value:0.#}");
+                        }
+                        break;
+                }
+            }
+
+            if (textLines.Count > 0)
+            {
+                var txt = FastMenuWidgets.CreateText(_rewardsContainer, _font, string.Join("\n", textLines), 12f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
+                txt.enableWordWrapping = true;
+            }
+
+            if (rewardItems.Count > 0)
+            {
+                float cell = CustomDragState.CurrentStashCellSize;
+                int cols = 6;
+                var packed = FastMenuWidgets.PackItemsTight(rewardItems, x => x, cols, out _);
+                int actualRows = packed.Count == 0 ? 1 : packed.Max(p => p.Y + p.H);
+                var gridBox = FastMenuWidgets.CreateRect("RewardItemsGrid", _rewardsContainer, Vector2.zero, Vector2.one, Color.clear);
+                var gle = gridBox.AddComponent<LayoutElement>();
+                gle.preferredHeight = Math.Max(1, actualRows) * cell + 4f;
+                gle.minHeight = gle.preferredHeight;
+                var gridRt = gridBox.GetComponent<RectTransform>();
+
+                foreach (var p in packed)
+                {
+                    var capturedIt = p.Entry;
+                    string? lbl = capturedIt.StackObjectsCount > 1 ? $"{capturedIt.StackObjectsCount}" : null;
+                    var tile = FastMenuWidgets.SpawnStashStyleTile(gridRt, capturedIt, p.X, p.Y, p.W, p.H, cell, _font,
+                        lbl, FastMenuWidgets.BorderOlive, null);
+                    var hover = tile.AddComponent<RagfairOfferHover>();
+                    hover.Item = capturedIt;
+                    hover.CanvasRoot = transform.root;
+                    hover.Font = _font;
+                }
+            }
+        }
+
+        private void CompleteSingleCondition(Quest q, EFT.Quests.Condition cond)
+        {
+            if (q == null || cond == null) return;
+            try
+            {
+                if (q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) && chk != null)
+                {
+                    chk.SetCurrentValueGetter(_ => cond.value);
+                    chk.CallConditionChanged();
+                }
+                q.CompletedConditions?.Add(cond.id);
+                q.CheckForStatusChange(true, true);
+                if (q.QuestStatus == EQuestStatus.Started &&
+                    q.Conditions != null &&
+                    q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var finConds) &&
+                    finConds != null && finConds.Count > 0 &&
+                    finConds.All(c => c == null || q.IsConditionDone(c)))
+                {
+                    q.SetStatus(EQuestStatus.AvailableForFinish, true, true);
+                }
+                q.CallOnConditionChangedEvent(q);
+                Refresh();
+                if (!_tasksOnlyMode) SelectQuest(q);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[FastMenu] CompleteSingleCondition error: {ex.Message}");
+            }
+        }
+
+
+        private Quest? _justFinishedQuest;
+
+        private async void OnActionClicked()
+        {
+            if (_selectedQuest == null || _questController == null) return;
+            var q = _selectedQuest;
+            if (IsInRaidOnlyTrader(q.Template?.TraderId)) return;
+            bool finishedNow = false;
+            if (q.QuestStatus == EQuestStatus.AvailableForStart)
+            {
+                await _questController.AcceptQuest(q, true);
+            }
+            else if (q.QuestStatus == EQuestStatus.AvailableForFinish ||
+                     (q.QuestStatus == EQuestStatus.Started &&
+                      q.Conditions != null &&
+                      q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var fc) &&
+                      fc != null && fc.Count > 0 && fc.All(c => c == null || q.IsConditionDone(c))))
+            {
+                if (q.QuestStatus != EQuestStatus.AvailableForFinish)
+                    q.SetStatus(EQuestStatus.AvailableForFinish, true, true);
+                var finishRes = await _questController.FinishQuest(q, true);
+                if (finishRes.Succeeded)
+                {
+                    finishedNow = true;
+                    RefreshTraderReputationBadges();
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                }
+                else
+                {
+                    Debug.LogWarning($"[FastMenu] FinishQuest failed for {q.Id}: {finishRes.Error}");
+                    if (_detailDesc != null)
+                        _detailDesc.text = Loc.T($"Ошибка сдачи квеста: {finishRes.Error}", $"Failed to complete quest: {finishRes.Error}");
+                }
+            }
+            else if (q.QuestStatus == EQuestStatus.Started && q.Conditions != null &&
+                     q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) && condList != null)
+            {
+                var stash = CustomDragState.EftSession?.Profile?.Inventory?.Stash;
+                var stashItems = stash?.GetAllItems().Where(it => it != null && it != stash).ToList() ?? new List<Item>();
+                foreach (var cond in condList.OfType<ConditionHandoverItem>())
+                {
+                    double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                    int need = (int)Math.Ceiling(cond.value - cur);
+                    if (need <= 0 || cond.target == null || cond.target.Length == 0) continue;
+
+                    var matched = new List<Item>();
+                    int collected = 0;
+                    foreach (var it in stashItems)
+                    {
+                        if (!cond.target.Contains(it.StringTemplateId)) continue;
+                        if (cond.onlyFoundInRaid && !it.SpawnedInSession) continue;
+                        matched.Add(it);
+                        collected += Math.Max(1, it.StackObjectsCount);
+                        if (collected >= need) break;
+                    }
+                    if (matched.Count == 0) continue;
+                    var res = await _questController.HandoverItem(q, cond, matched.ToArray(), true);
+                    if (res.Succeed)
+                    {
+                        foreach (var m in matched) stashItems.Remove(m);
+                    }
+                }
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+
+            if (finishedNow)
+            {
+                _justFinishedQuest = q;
+                Refresh();
+                _justFinishedQuest = null;
+                ShowQuestCompletionMessages(q);
+            }
+            else
+            {
+                Refresh();
+                if (q.QuestStatus != EQuestStatus.Success)
+                    SelectQuest(q);
+            }
+        }
+
+        private void ShowQuestCompletionMessages(Quest q)
+        {
+            string qName = Loc.QuestName(q);
+            string traderId = q.Template?.TraderId ?? "";
+            var trObj = _tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == traderId)
+                        ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == traderId);
+            string traderName = GetTraderDisplayName(trObj, traderId);
+
+            if (_detailTitle != null)
+                _detailTitle.text = $"{qName}  —  {Loc.T("ЗАВЕРШЁН", "COMPLETED")}";
+
+            string successMsg = Loc.QuestSuccessMsg(q);
+            if (string.IsNullOrWhiteSpace(successMsg) || successMsg == q.Template?.SuccessMessageText)
+                successMsg = Loc.T("Задание успешно выполнено!", "Quest completed successfully!");
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"<b>{traderName}:</b>");
+            sb.AppendLine(successMsg);
+
+            if (_detailBody != null)
+                _detailBody.text = sb.ToString();
+            if (_detailDesc != null)
+                _detailDesc.text = Loc.T("Награды отправлены в сообщения от торговца.", "Rewards have been sent to trader messages.");
+            if (_actionBtn != null)
+                _actionBtn.gameObject.SetActive(false);
+
+            if (_conditionsContainer != null)
+            {
+                for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
+                    Destroy(_conditionsContainer.GetChild(i).gameObject);
+            }
+
+            _ = LoadAndRenderClaimableQuestRewardsAsync(q, traderId, traderName);
+        }
+
+        private async System.Threading.Tasks.Task TryHandoverDraggedItemAsync()
+        {
+            var dragged = CustomDragState.DraggedItem;
+            if (dragged == null || _selectedQuest == null || _questController == null) return;
+            if (_selectedQuest.QuestStatus != EQuestStatus.Started || _selectedQuest.Conditions == null) return;
+            if (!_selectedQuest.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null) return;
+
+            foreach (var cond in condList.OfType<ConditionHandoverItem>())
+            {
+                if (_selectedQuest.IsConditionDone(cond)) continue;
+                if (cond.target == null || !cond.target.Contains(dragged.StringTemplateId)) continue;
+                if (cond.onlyFoundInRaid && !dragged.SpawnedInSession) continue;
+
+                CustomDragState.EndDrag();
+                var res = await _questController.HandoverItem(_selectedQuest, cond, new[] { dragged }, true);
+                if (res.Succeed)
+                {
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    Refresh();
+                    SelectQuest(_selectedQuest);
+                }
+                return;
+            }
+        }
+
+        private void ApplyCompletedQuestRowHighlight(Quest q, bool hasUnclaimed)
+        {
+            if (!_completedQuestRows.TryGetValue(q, out var row)) return;
+            if (row.Label != null)
+                row.Label.color = hasUnclaimed ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextBeige;
+            if (row.Bg != null)
+                row.Bg.color = hasUnclaimed ? new Color(0.08f, 0.22f, 0.10f, 0.95f) : FastMenuWidgets.BtnNormal;
+            if (row.Border != null)
+                row.Border.effectColor = hasUnclaimed ? FastMenuWidgets.TextGreen : FastMenuWidgets.BorderOlive;
+        }
+
+        private async System.Threading.Tasks.Task HighlightCompletedQuestsWithRewardsAsync(List<Quest> quests, int version)
+        {
+            var session = CustomDragState.EftSession;
+            var social = session != null
+                ? HarmonyLib.AccessTools.Property(session.GetType(), "SocialNetwork")?.GetValue(session) as SocialNetwork
+                : null;
+            if (social == null) return;
+
+            var traderNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (_tradingSession?.DisplayableTraders != null)
+            {
+                foreach (var t in _tradingSession.DisplayableTraders)
+                {
+                    if (t != null && !string.IsNullOrEmpty(t.Id))
+                        traderNames[t.Id] = GetTraderDisplayName(t, t.Id);
+                }
+            }
+
+            var unclaimed = await CustomMessagesView.GetQuestsWithUnclaimedRewardsAsync(
+                social, quests, tid => traderNames.TryGetValue(tid, out var nm) ? nm : tid);
+
+            if (this == null || version != _completedHighlightVersion || !(_sectionOpen.TryGetValue(2, out var doneStillOpen) && doneStillOpen)) return;
+
+            foreach (var q in quests)
+            {
+                bool has = unclaimed.Contains(q);
+                ApplyCompletedQuestRowHighlight(q, has);
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadAndRenderClaimableQuestRewardsAsync(Quest q, string traderId, string traderName, bool appendAtTop = false)
+        {
+            if (_rewardsContainer == null) return;
+            var session = CustomDragState.EftSession;
+            var social = session != null ? HarmonyLib.AccessTools.Property(session.GetType(), "SocialNetwork")?.GetValue(session) as SocialNetwork : null;
+            var invCtrl = CustomDragState.InvController;
+            if (social == null || invCtrl == null) return;
+
+            if (!appendAtTop)
+                await System.Threading.Tasks.Task.Delay(250);
+
+            var items = await CustomMessagesView.GetQuestUnclaimedItemsAsync(social, traderId, traderName, q);
+            if (this == null || _rewardsContainer == null || _selectedQuest != q) return;
+            ApplyCompletedQuestRowHighlight(q, items.Count > 0);
+
+            var oldBlock = _rewardsContainer.Find("ClaimableRewardsBlock");
+            if (oldBlock != null) Destroy(oldBlock.gameObject);
+
+            if (!appendAtTop)
+            {
+                for (int i = _rewardsContainer.childCount - 1; i >= 0; i--)
+                    Destroy(_rewardsContainer.GetChild(i).gameObject);
+            }
+
+            if (items.Count == 0) return;
+
+            var block = FastMenuWidgets.CreateRect("ClaimableRewardsBlock", _rewardsContainer, Vector2.zero, Vector2.one, Color.clear);
+            block.GetComponent<Image>().raycastTarget = false;
+            var bvlg = block.AddComponent<VerticalLayoutGroup>();
+            bvlg.spacing = 4f;
+            bvlg.childControlWidth = true;
+            bvlg.childControlHeight = true;
+            bvlg.childForceExpandWidth = true;
+            bvlg.childForceExpandHeight = false;
+            block.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            if (appendAtTop) block.transform.SetSiblingIndex(0);
+
+            var hdrRow = FastMenuWidgets.CreateRect("HdrRow", block.transform, Vector2.zero, Vector2.one, Color.clear);
+            hdrRow.GetComponent<Image>().raycastTarget = false;
+            hdrRow.AddComponent<LayoutElement>().preferredHeight = 24f;
+
+            FastMenuWidgets.CreateText(hdrRow.transform, _font,
+                Loc.T("НАГРАДЫ В СООБЩЕНИИ (ЛКМ или перетащите в схрон):", "MESSAGE REWARDS (LMB or drag to stash):"), 11.5f,
+                new Vector2(0f, 0f), new Vector2(0.76f, 1f), TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            var claimAllBtn = FastMenuWidgets.CreateButton(hdrRow.transform, _font, Loc.Eft("RECEIVE ALL", "ЗАБРАТЬ ВСЕ", "RECEIVE ALL"), 10f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, async () =>
+                {
+                    foreach (var it in items.ToList())
+                    {
+                        await CustomMessagesView.ClaimAttachmentItemAsync(invCtrl, it);
+                    }
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    _ = LoadAndRenderClaimableQuestRewardsAsync(q, traderId, traderName, appendAtTop);
+                });
+            var cabrt = claimAllBtn.GetComponent<RectTransform>();
+            cabrt.anchorMin = new Vector2(0.78f, 0.05f);
+            cabrt.anchorMax = new Vector2(1f, 0.95f);
+            cabrt.offsetMin = Vector2.zero;
+            cabrt.offsetMax = Vector2.zero;
+
+            var rowHost = FastMenuWidgets.CreateRect("QuestRewardItemsRow", block.transform, Vector2.zero, Vector2.one, Color.clear);
+            rowHost.GetComponent<Image>().raycastTarget = false;
+            float cell = 56f;
+            var packed = FastMenuWidgets.PackItemsTight(items, it => it, 7, out int totalRows);
+            var rle = rowHost.AddComponent<LayoutElement>();
+            rle.preferredHeight = Math.Max(1, totalRows) * cell + 8f;
+            rle.minHeight = rle.preferredHeight;
+
+            foreach (var p in packed)
+            {
+                var captured = p.Entry;
+                string btm = captured.StackObjectsCount > 1 ? captured.StackObjectsCount.ToString() : "";
+                var tile = FastMenuWidgets.SpawnStashStyleTile(rowHost.transform, captured, p.X, p.Y, p.W, p.H, cell, _font,
+                    btm, FastMenuWidgets.TextGold, async () =>
+                    {
+                        if (await CustomMessagesView.ClaimAttachmentItemAsync(invCtrl, captured))
+                        {
+                            CustomDragState.OnRefreshRequested?.Invoke();
+                            _ = LoadAndRenderClaimableQuestRewardsAsync(q, traderId, traderName, appendAtTop);
+                        }
+                    });
+                var hover = tile.AddComponent<RagfairOfferHover>();
+                hover.Item = captured;
+                hover.CanvasRoot = transform.root;
+                hover.Font = _font;
+                tile.AddComponent<CanvasGroup>();
+                var cDrag = tile.AddComponent<ClaimAttachmentDraggable>();
+                cDrag.Item = captured;
+                cDrag.CanvasRoot = transform.root;
+                cDrag.OnClaimed = () =>
+                {
+                    if (_selectedQuest != null) SelectQuest(_selectedQuest);
+                };
+            }
+        }
+
+        private bool _isCompletingAll;
+        private async void CompleteAllReadyQuestsAsync()
+        {
+            if (_isCompletingAll || _questController == null) return;
+            _isCompletingAll = true;
+            try
+            {
+                var stash = CustomDragState.EftSession?.Profile?.Inventory?.Stash;
+                var stashItems = stash?.GetAllItems().Where(it => it != null && it != stash).ToList() ?? new List<Item>();
+
+                // 1. Hand over matching stash items for active quests so they can become AvailableForFinish
+                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.Started && !IsInRaidOnlyTrader(q.Template?.TraderId)).ToList())
+                {
+                    if (q.Conditions == null || !q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null)
+                        continue;
+
+                    foreach (var cond in condList.OfType<ConditionHandoverItem>())
+                    {
+                        double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                        int need = (int)Math.Ceiling(cond.value - cur);
+                        if (need <= 0 || cond.target == null || cond.target.Length == 0) continue;
+
+                        var matched = new List<Item>();
+                        int collected = 0;
+                        foreach (var it in stashItems)
+                        {
+                            if (!cond.target.Contains(it.StringTemplateId)) continue;
+                            if (cond.onlyFoundInRaid && !it.SpawnedInSession) continue;
+                            matched.Add(it);
+                            collected += Math.Max(1, it.StackObjectsCount);
+                            if (collected >= need) break;
+                        }
+
+                        if (matched.Count == 0) continue;
+                        var res = await _questController.HandoverItem(q, cond, matched.ToArray(), true);
+                        if (res.Succeed)
+                        {
+                            foreach (var m in matched)
+                                stashItems.Remove(m);
+                        }
+                    }
+                }
+
+                // 2. Finish all quests that are ready (rewards go to trader Messages as in vanilla)
+                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.AvailableForFinish && !IsInRaidOnlyTrader(q.Template?.TraderId)).ToList())
+                {
+                    var finishRes = await _questController.FinishQuest(q, true);
+                    if (finishRes.Failed)
+                        Debug.LogWarning($"[FastMenu] CompleteAll FinishQuest failed for {q.Id}: {finishRes.Error}");
+                }
+
+                RefreshTraderReputationBadges();
+                CustomDragState.OnRefreshRequested?.Invoke();
+                Refresh();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[FastMenu] CompleteAllReadyQuestsAsync error: {ex}");
+            }
+            finally
+            {
+                _isCompletingAll = false;
+            }
+        }
+    }
+
+}
