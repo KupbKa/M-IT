@@ -47,9 +47,9 @@ namespace FastMenu
             var set = EnsureReadMessagesLoaded();
             if (set.Add(msgId))
             {
-                if (set.Count > 500)
+                if (set.Count > 2000)
                 {
-                    var trimmed = set.Skip(set.Count - 400).ToList();
+                    var trimmed = set.Skip(set.Count - 1800).ToList();
                     set.Clear();
                     foreach (var t in trimmed) set.Add(t);
                 }
@@ -69,16 +69,23 @@ namespace FastMenu
                 new Vector2(0.01f, 0.01f), new Vector2(0.14f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
             var (dlgScrollGo, content) = FastMenuWidgets.CreateVerticalScroll(listPanel.transform, "DialoguesScroll");
+            if (dlgScrollGo.verticalScrollbar != null)
+            {
+                dlgScrollGo.verticalScrollbar.gameObject.SetActive(false);
+                dlgScrollGo.verticalScrollbar = null;
+            }
             var dsrt = dlgScrollGo.GetComponent<RectTransform>();
             dsrt.anchorMin = new Vector2(0f, 0.08f);
             dsrt.anchorMax = new Vector2(1f, 1f);
-            dsrt.offsetMin = Vector2.zero;
-            dsrt.offsetMax = Vector2.zero;
+            dsrt.offsetMin = new Vector2(4f, 4f);
+            dsrt.offsetMax = new Vector2(-4f, -4f);
             _listContent = content;
 
-            var receiveAllTradersBtn = FastMenuWidgets.CreateButton(listPanel.transform, _font, Loc.T("СОБРАТЬ ВСЁ", "COLLECT ALL"), 11.5f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, OnClaimAllDialoguesClicked);
-            var ratrt = receiveAllTradersBtn.GetComponent<RectTransform>();
+            var markAllReadBtn = FastMenuWidgets.CreateButton(listPanel.transform, _font, Loc.T("ПРОЧИТАТЬ ВСЕ", "MARK ALL READ"), 11.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, OnMarkAllReadClicked);
+            var marTxt = markAllReadBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (marTxt != null) { marTxt.enableAutoSizing = true; marTxt.fontSizeMin = 8.5f; marTxt.fontSizeMax = 11.5f; }
+            var ratrt = markAllReadBtn.GetComponent<RectTransform>();
             ratrt.anchorMin = new Vector2(0.04f, 0.01f);
             ratrt.anchorMax = new Vector2(0.96f, 0.07f);
             ratrt.offsetMin = Vector2.zero;
@@ -153,6 +160,7 @@ namespace FastMenu
             cbrt.offsetMax = Vector2.zero;
             _claimBtn.gameObject.SetActive(false);
 
+            try { _social?.UpdateDialogueList(() => { if (this != null && gameObject != null) Refresh(); }); } catch { }
             Refresh();
         }
 
@@ -163,12 +171,98 @@ namespace FastMenu
             Refresh();
         }
 
+        private static int _cachedTotalRewardItems;
+        private static bool _isScanningRewards;
+        private static float _nextRewardScanAt;
+        private static readonly HashSet<string> _preloadedDialogIds = new();
+
+        public static void InvalidateRewardCountCache()
+        {
+            _nextRewardScanAt = 0f;
+        }
+
+        private static async System.Threading.Tasks.Task ScanAllRewardItemsAsync(SocialNetwork social)
+        {
+            if (_isScanningRewards || social?.Dialogues == null) return;
+            _isScanningRewards = true;
+            try
+            {
+                int total = 0;
+                var dlgs = social.Dialogues.Where(d => d != null && (d.HasMessagesWithRewards || d.AttachmentsNew > 0)).ToList();
+                foreach (var dlg in dlgs)
+                {
+                    var tcs = new System.Threading.Tasks.TaskCompletionSource<int>();
+                    try
+                    {
+                        social.AllAttachmentsFromDialog(dlg._id, msgs =>
+                        {
+                            int cnt = 0;
+                            if (msgs != null)
+                            {
+                                foreach (var m in msgs)
+                                {
+                                    var list = m?.Items?.Stash?.Grid?.Items;
+                                    if (list != null) cnt += list.Count(x => x != null);
+                                }
+                            }
+                            tcs.TrySetResult(cnt);
+                        });
+                    }
+                    catch { tcs.TrySetResult(0); }
+
+                    var completed = await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(3000));
+                    if (completed == tcs.Task)
+                        total += tcs.Task.Result;
+                }
+                _cachedTotalRewardItems = total;
+            }
+            finally
+            {
+                _isScanningRewards = false;
+            }
+        }
+
+        public static (int Unread, int Rewards) GetTotalUnreadAndRewardCounts(SocialNetwork? social)
+        {
+            if (social?.Dialogues == null) return (0, 0);
+            var readSet = EnsureReadMessagesLoaded();
+            int unread = 0;
+            foreach (var dlg in social.Dialogues)
+            {
+                if (dlg == null) continue;
+                if (!dlg.MessagesLoaded && !dlg.Updating && _preloadedDialogIds.Add(dlg._id))
+                {
+                    try { social.UpdateDialogMessages(dlg, 0); } catch { }
+                }
+                if (dlg.ChatMessages != null && dlg.ChatMessages.Count > 0)
+                {
+                    foreach (var msg in dlg.ChatMessages)
+                    {
+                        if (msg != null && !string.IsNullOrEmpty(msg._id) && !readSet.Contains(msg._id))
+                            unread++;
+                    }
+                }
+                else
+                {
+                    unread += Math.Max(0, dlg.New);
+                }
+            }
+
+            if (Time.unscaledTime >= _nextRewardScanAt && !_isScanningRewards)
+            {
+                _nextRewardScanAt = Time.unscaledTime + 12f;
+                _ = ScanAllRewardItemsAsync(social);
+            }
+
+            return (unread, _cachedTotalRewardItems);
+        }
+
         private bool _requestedDialogueListUpdate;
 
         public void Refresh()
         {
             if (_listContent == null || _social?.Dialogues == null) return;
-            if (!_requestedDialogueListUpdate)
+            if (!_requestedDialogueListUpdate || !_social.Dialogues.Any())
             {
                 _requestedDialogueListUpdate = true;
                 try { _social.UpdateDialogueList(() => { if (this != null && gameObject != null) Refresh(); }); } catch { }
@@ -190,7 +284,7 @@ namespace FastMenu
             CollectTraders(CustomDragState.TradingSession?.DisplayableTraders);
             CollectTraders(CustomDragState.EftSession?.Traders);
 
-            foreach (var dlg in _social.Dialogues)
+            foreach (var dlg in _social.Dialogues.Where(d => d != null).OrderByDescending(d => d.Pinned))
             {
                 if (dlg == null) continue;
                 var captured = dlg;
@@ -205,6 +299,14 @@ namespace FastMenu
                 var cle = card.AddComponent<LayoutElement>();
                 cle.preferredHeight = 110f;
                 cle.minHeight = 110f;
+
+                if (dlg.Pinned)
+                {
+                    var pinTxt = FastMenuWidgets.CreateText(card.transform, _font, Loc.T("ЗАКР.", "PIN"), 8f,
+                        new Vector2(0.05f, 0.80f), new Vector2(0.45f, 0.96f),
+                        TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGold);
+                    pinTxt.raycastTarget = false;
+                }
 
                 var matchedTrader = traders.FirstOrDefault(t =>
                     string.Equals(t.Id, dlg._id, StringComparison.OrdinalIgnoreCase) ||
@@ -225,8 +327,151 @@ namespace FastMenu
                     new Vector2(0.03f, 0.02f), new Vector2(0.97f, matchedTrader != null ? 0.24f : 0.96f),
                     TextAlignmentOptions.Center, dlg.HasMessagesWithRewards ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige);
 
-                card.AddComponent<Button>().onClick.AddListener(() => SelectDialogue(captured, title));
+                string capturedTitle = title;
+                card.AddComponent<Button>().onClick.AddListener(() => SelectDialogue(captured, capturedTitle));
+                var rClick = card.AddComponent<DialogueRightClickHandler>();
+                rClick.OnRightClick = pos => ShowDialogueContextMenu(captured, capturedTitle, pos);
             }
+        }
+
+        private sealed class DialogueRightClickHandler : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
+        {
+            public Action<Vector2>? OnRightClick;
+            public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right)
+                    OnRightClick?.Invoke(eventData.position);
+            }
+        }
+
+        private void ShowDialogueContextMenu(ChatShared.UpdatableChatDialogue dlg, string title, Vector2 screenPos)
+        {
+            if (_social == null || dlg == null) return;
+            Transform canvasRoot = GetComponentInParent<Canvas>()?.transform ?? transform;
+
+            var blocker = FastMenuWidgets.CreateContextMenuBlocker(canvasRoot);
+
+            var menu = FastMenuWidgets.CreatePanel("DialogueContextMenu", blocker.transform, Vector2.zero, Vector2.zero,
+                new Color(0.06f, 0.065f, 0.075f, 0.99f), FastMenuWidgets.BorderOlive);
+            var mrt = menu.GetComponent<RectTransform>();
+            mrt.pivot = new Vector2(0f, 1f);
+            mrt.anchorMin = new Vector2(0f, 0f);
+            mrt.anchorMax = new Vector2(0f, 0f);
+            mrt.position = new Vector2(
+                Mathf.Clamp(screenPos.x, 8f, Math.Max(8f, Screen.width - 210f)),
+                Mathf.Clamp(screenPos.y, 140f, Math.Max(140f, Screen.height - 8f)));
+            mrt.sizeDelta = new Vector2(204f, 10f);
+
+            var vlg = menu.AddComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(4, 4, 4, 4);
+            vlg.spacing = 3f;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+            menu.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            void AddOption(string label, Color textColor, Action action)
+            {
+                var btn = FastMenuWidgets.CreateButton(menu.transform, _font, label, 11.5f,
+                    FastMenuWidgets.BtnNormal, textColor, () =>
+                    {
+                        FastMenuWidgets.CloseContextMenu();
+                        action();
+                    });
+                btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
+            }
+
+            // 1. PinDialog / UnpinDialog
+            if (dlg.Pinned)
+            {
+                AddOption(Loc.T("ОТКРЕПИТЬ ДИАЛОГ", "UNPIN DIALOGUE"), FastMenuWidgets.TextGold, () =>
+                {
+                    try { _social.UnpinDialog(dlg); } catch { }
+                    Refresh();
+                });
+            }
+            else
+            {
+                AddOption(Loc.T("ЗАКРЕПИТЬ ДИАЛОГ", "PIN DIALOGUE"), FastMenuWidgets.TextGold, () =>
+                {
+                    try { _social.PinDialog(dlg); } catch { }
+                    Refresh();
+                });
+            }
+
+            // 2. DeleteDialogMessages
+            AddOption(Loc.T("ОЧИСТИТЬ СООБЩЕНИЯ", "CLEAR MESSAGES"), FastMenuWidgets.TextBeige, () =>
+            {
+                ShowDialogueConfirmDialog(
+                    Loc.T($"Очистить сообщения в «{title}»?", $"Clear messages in \"{title}\"?"),
+                    () =>
+                    {
+                        try { _social.DeleteDialogMessages(dlg); } catch { }
+                        Refresh();
+                        if (_selectedDialogue == dlg) SelectDialogue(dlg, title);
+                    });
+            });
+
+            // 3. DeleteDialog (только для ЧВК / игроков / групповых чатов)
+            if (dlg.Type == ChatShared.EMessageType.UserMessage || dlg.Type == ChatShared.EMessageType.GroupChatMessage)
+            {
+                AddOption(Loc.T("УДАЛИТЬ ДИАЛОГ", "DELETE DIALOGUE"), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
+                {
+                    ShowDialogueConfirmDialog(
+                        Loc.T($"Удалить диалог с «{title}»?", $"Delete dialogue with \"{title}\"?"),
+                        () =>
+                        {
+                            try { _social.DeleteDialog(dlg); } catch { }
+                            if (_selectedDialogue == dlg)
+                            {
+                                _selectedDialogue = null;
+                                _selectedTitle = "";
+                                if (_chatHeader != null)
+                                    _chatHeader.text = Loc.T("Выберите диалог слева", "Select a dialogue on the left");
+                                if (_chatContent != null)
+                                {
+                                    for (int i = _chatContent.childCount - 1; i >= 0; i--)
+                                        Destroy(_chatContent.GetChild(i).gameObject);
+                                }
+                            }
+                            Refresh();
+                        });
+                });
+            }
+        }
+
+        private void ShowDialogueConfirmDialog(string question, Action onConfirm)
+        {
+            Transform root = GetComponentInParent<Canvas>()?.transform ?? transform;
+            var oldConfirm = root.Find("DialogueActionConfirmDialog");
+            if (oldConfirm != null) Destroy(oldConfirm.gameObject);
+
+            var dlg = FastMenuWidgets.CreatePanel("DialogueActionConfirmDialog", root,
+                new Vector2(0.37f, 0.40f), new Vector2(0.63f, 0.58f),
+                new Color(0.06f, 0.065f, 0.07f, 0.99f), FastMenuWidgets.TextGold);
+
+            var qTxt = FastMenuWidgets.CreateText(dlg.transform, _font, question, 13.5f,
+                new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f), TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+            qTxt.enableWordWrapping = true;
+
+            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("ДА", "YES"), 12.5f,
+                FastMenuWidgets.BtnActive, Color.white, () =>
+                {
+                    Destroy(dlg);
+                    onConfirm();
+                });
+            var yrt = yesBtn.GetComponent<RectTransform>();
+            yrt.anchorMin = new Vector2(0.08f, 0.12f);
+            yrt.anchorMax = new Vector2(0.46f, 0.38f);
+            yrt.offsetMin = Vector2.zero;
+            yrt.offsetMax = Vector2.zero;
+
+            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("НЕТ", "NO"), 12.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(dlg));
+            var nrt = noBtn.GetComponent<RectTransform>();
+            nrt.anchorMin = new Vector2(0.54f, 0.12f);
+            nrt.anchorMax = new Vector2(0.92f, 0.38f);
+            nrt.offsetMin = Vector2.zero;
+            nrt.offsetMax = Vector2.zero;
         }
 
         private void SelectDialogue(ChatShared.UpdatableChatDialogue dlg, string title)
@@ -239,14 +484,13 @@ namespace FastMenu
             if (_social != null)
             {
                 try { _social.SetSelectedStatus(dlg, true); } catch { }
-                if (!dlg.MessagesLoaded && !dlg.Updating)
+                if (!dlg.MessagesLoaded)
                 {
-                    try
+                    if (!dlg.Updating)
                     {
-                        _social.UpdateDialogMessages(dlg, 0);
-                        _ = WaitAndReloadDialogueAsync(dlg, title);
+                        try { _social.UpdateDialogMessages(dlg, 0); } catch { }
                     }
-                    catch { }
+                    _ = WaitAndReloadDialogueAsync(dlg, title);
                 }
             }
 
@@ -258,8 +502,22 @@ namespace FastMenu
                 var msgs = dlg.ChatMessages.Where(m => m != null).Reverse().Take(40).ToList();
                 if (msgs.Count == 0 && !dlg.MessagesLoaded)
                 {
-                    FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Загрузка сообщений с сервера...", "Loading messages from server..."), 11.5f,
+                    var loadBox = FastMenuWidgets.CreateRect("MsgLoadingBox", _chatContent, Vector2.zero, Vector2.one, Color.clear);
+                    loadBox.AddComponent<LayoutElement>().preferredHeight = 56f;
+                    FastMenuWidgets.CreateText(loadBox.transform, _font, Loc.T("Загрузка сообщений с сервера...", "Loading messages from server..."), 11.5f,
+                        new Vector2(0.05f, 0.45f), new Vector2(0.95f, 0.95f), TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                    var barBg = FastMenuWidgets.CreatePanel("MsgLoadBarBg", loadBox.transform,
+                        new Vector2(0.18f, 0.16f), new Vector2(0.82f, 0.36f),
+                        new Color(0.06f, 0.065f, 0.075f, 1f), FastMenuWidgets.BorderOlive);
+                    var barFill = FastMenuWidgets.CreateRect("MsgLoadBarFill", barBg.transform,
+                        Vector2.zero, new Vector2(0.2f, 1f), FastMenuWidgets.TextGold);
+                    barFill.AddComponent<MsgLoadBarAnimator>();
+                }
+                else if (msgs.Count == 0)
+                {
+                    var emptyTxt = FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Сообщений нет", "No messages"), 11.5f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                    emptyTxt.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
                 }
                 foreach (var msg in msgs)
                 {
@@ -294,6 +552,21 @@ namespace FastMenu
             }
             _claimBtn.gameObject.SetActive(dlg.HasMessagesWithRewards && _invController != null);
             RefreshAttachmentsGrid(dlg);
+        }
+
+        private sealed class MsgLoadBarAnimator : MonoBehaviour
+        {
+            private RectTransform? _rt;
+            private void Awake() => _rt = GetComponent<RectTransform>();
+            private void Update()
+            {
+                if (_rt == null) return;
+                float t = Mathf.Repeat(Time.unscaledTime * 1.1f, 1f);
+                float x0 = Mathf.Clamp01(t - 0.28f);
+                float x1 = Mathf.Clamp01(t + 0.06f);
+                _rt.anchorMin = new Vector2(x0, 0f);
+                _rt.anchorMax = new Vector2(x1, 1f);
+            }
         }
 
         private async System.Threading.Tasks.Task WaitAndReloadDialogueAsync(ChatShared.UpdatableChatDialogue dlg, string title)
@@ -365,8 +638,10 @@ namespace FastMenu
             {
                 if (_attachGridHost != null) _attachGridHost.SetActive(false);
                 _attachContent.sizeDelta = new Vector2(_attachContent.sizeDelta.x, 300f);
+                InvalidateRewardCountCache();
                 return;
             }
+            InvalidateRewardCountCache();
 
             if (_attachGridHost != null) _attachGridHost.SetActive(true);
 
@@ -397,6 +672,76 @@ namespace FastMenu
                     if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
                 };
             }
+        }
+
+        private void OnMarkAllReadClicked()
+        {
+            Transform root = GetComponentInParent<Canvas>()?.transform ?? transform;
+            var oldConfirm = root.Find("MarkAllReadConfirmDialog");
+            if (oldConfirm != null) Destroy(oldConfirm.gameObject);
+
+            var dlg = FastMenuWidgets.CreatePanel("MarkAllReadConfirmDialog", root,
+                new Vector2(0.38f, 0.40f), new Vector2(0.62f, 0.58f),
+                new Color(0.06f, 0.065f, 0.07f, 0.99f), FastMenuWidgets.TextGold);
+
+            FastMenuWidgets.CreateText(dlg.transform, _font, Loc.T("Прочитать все сообщения?", "Mark all messages as read?"), 14f,
+                new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f), TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+
+            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("ДА", "YES"), 12.5f,
+                FastMenuWidgets.BtnActive, Color.white, () =>
+                {
+                    Destroy(dlg);
+                    MarkAllMessagesRead();
+                });
+            var yrt = yesBtn.GetComponent<RectTransform>();
+            yrt.anchorMin = new Vector2(0.08f, 0.12f);
+            yrt.anchorMax = new Vector2(0.46f, 0.38f);
+            yrt.offsetMin = Vector2.zero;
+            yrt.offsetMax = Vector2.zero;
+
+            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("НЕТ", "NO"), 12.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(dlg));
+            var nrt = noBtn.GetComponent<RectTransform>();
+            nrt.anchorMin = new Vector2(0.54f, 0.12f);
+            nrt.anchorMax = new Vector2(0.92f, 0.38f);
+            nrt.offsetMin = Vector2.zero;
+            nrt.offsetMax = Vector2.zero;
+        }
+
+        private void MarkAllMessagesRead()
+        {
+            if (_social?.Dialogues == null) return;
+            var set = EnsureReadMessagesLoaded();
+            int added = 0;
+            foreach (var dlg in _social.Dialogues)
+            {
+                if (dlg == null) continue;
+                if (dlg.ChatMessages != null)
+                {
+                    foreach (var m in dlg.ChatMessages)
+                    {
+                        if (m != null && !string.IsNullOrEmpty(m._id) && set.Add(m._id))
+                            added++;
+                    }
+                }
+                if (!dlg.MessagesLoaded && !dlg.Updating)
+                {
+                    try { _social.UpdateDialogMessages(dlg, 0); } catch { }
+                }
+            }
+            if (set.Count > 2000)
+            {
+                var trimmed = set.Skip(set.Count - 1800).ToList();
+                set.Clear();
+                foreach (var t in trimmed) set.Add(t);
+            }
+            PlayerPrefs.SetString("FastMenu_ReadMsgIds", string.Join("|", set));
+            PlayerPrefs.Save();
+
+            if (_chatHeader != null)
+                _chatHeader.text = Loc.T($"Отмечено прочитанными: {added}", $"Marked as read: {added}");
+            Refresh();
+            if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
         }
 
         private async void OnClaimAllDialoguesClicked()

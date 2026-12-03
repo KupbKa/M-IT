@@ -1,5 +1,32 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.0.2] — 2026-12-03
+
+### New Features & Improvements
+- **Navigation Counters & Reduced Blinking:**
+  - Removed green blinking from `TASKS`, `FLEA MARKET`, `HIDEOUT`, `SELL JUNK`, and quest sub-tabs (`Available`, `Active`, `Completed`); slowed `SORT TABLE` blinking by 3x.
+  - Added corner counters: `TASKS` (available / partial handover / ready to complete), `FLEA MARKET` (occupied/max offer slots + claimable returns), `HIDEOUT` (ready crafts), `SELL JUNK` (marked items), and `MESSAGES` (unread count + total claimable items).
+  - Highlighted quests with partial handover items ready in cyan.
+- **Daily/Weekly Operational Quest Timers:** Added remaining-time countdown after operational quest names and full expiration details (`expires in` + local end time) in the quest info panel.
+- **Messages Management:**
+  - Replaced bottom-left `COLLECT ALL` button with `MARK ALL READ` (with Yes/No confirmation) and removed the left dialogue list scrollbar.
+  - Added right-click context menu on dialogue cards (`Pin / Unpin`, `Clear Messages`, and `Delete Dialogue` for PMC/player/group chats) with seamless right-click switching between cards.
+  - Added loading progress bar while fetching messages from server.
+- **Container Sort Button:** Added `SORT` button in container window headers for all sortable stash containers (`InventoryController.IsAllowedToSort`), matching vanilla EFT.
+- **Controls & Quick Slots Overhaul (Menu & In-Raid):**
+  - Unlocked all rebindable `EGameKey` controls including Quick Slots `4–0`, and synced companion key groups (`PressSlot*`, `PressThrowGrenade`, `ReleaseTactical`).
+  - Displayed numeric binds cleanly as `0–9` / `Num0–Num9` instead of `Alpha0–Alpha9`.
+  - Quick-slot binding on hover and slot labels now support `Press`, `Release`, `Continuous`, and `DoubleClick` in both Menu and In-Raid inventories, showing `-p.`/`-r.` (`-н.`/`-о.`) suffixes when two slots share the same key.
+
+### Fixes
+- **Daily/Weekly Quest Localization:** Fixed English localization for repeatable quest descriptions and dynamic objectives (`ConditionHandoverItem`, `ConditionFindItem`, `SurviveOnLocation`, `Elimination`) when the base game language is Russian.
+- **Flea Market Currency & Returns:** Fixed Flea Market cards, buy confirmation, and quantity popup to show the actual currency (`$`, `€`, `₽`) instead of always `₽`; returned money stacks in `My Offers` now display the exact amount instead of `TAKE`; `Shift + Drag` opens the quantity selector.
+- **Armor Plate Slots & Localization:** Empty plate slots now display the localized slot name (`FRONT PLATE`, `BACK PLATE`, etc.) instead of `EMPTY`, and inserted plates hide the overlapping slot header.
+- **In-Raid Live Weapon Icons & Magazine Check:** Weapon icons in character/enemy equipment slots and grids now update immediately when attaching/detaching mods or magazines without rebuilding the inventory; synchronized the in-icon magazine check progress bar with EFT's `InventoryCheckMagazine` timing; fixed red raid timer remaining over `EXIT` after leaving a raid.
+- **Equipped Weapon Preset Safety & Side Selector:** Disabled `EDIT PRESET` in the context menu for weapons equipped in character slots; positioned the `PMC / SCAV` dropdown directly under its button with compact sizing.
+
+---
+
 ## [2.0.1] — 2026-12-02
 
 ### New Features & Improvements

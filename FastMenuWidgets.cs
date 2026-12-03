@@ -270,14 +270,61 @@ namespace FastMenu
         }
 
 
+        public static bool CanRepairItemOrChildren(Item? item)
+        {
+            if (item == null) return false;
+            if (item is CompoundItem ci)
+            {
+                foreach (var sub in ci.GetAllItems())
+                {
+                    var rep = sub?.GetItemComponent<RepairableComponent>();
+                    if (rep != null && rep.MaxDurability - rep.Durability > 0.05f)
+                        return true;
+                }
+                return false;
+            }
+            var direct = item.GetItemComponent<RepairableComponent>();
+            return direct != null && direct.MaxDurability - direct.Durability > 0.05f;
+        }
+
+        private sealed class ContextMenuBlockerHandler : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler
+        {
+            public void OnPointerDown(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                gameObject.SetActive(false);
+                CloseContextMenu();
+
+                if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right &&
+                    UnityEngine.EventSystems.EventSystem.current != null)
+                {
+                    var results = new List<UnityEngine.EventSystems.RaycastResult>();
+                    UnityEngine.EventSystems.EventSystem.current.RaycastAll(eventData, results);
+                    foreach (var r in results)
+                    {
+                        if (r.gameObject == null) continue;
+                        var handled = UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(
+                            r.gameObject, eventData, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
+                        if (handled != null) break;
+                    }
+                }
+            }
+        }
+
+        public static GameObject CreateContextMenuBlocker(Transform canvasRoot)
+        {
+            CloseContextMenu();
+            var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.01f));
+            blocker.AddComponent<ContextMenuBlockerHandler>();
+            _activeContextMenu = blocker;
+            return blocker;
+        }
+
         public static void ShowItemContextMenu(Transform canvasRoot, TMP_FontAsset? font, InventoryController invController, Item item, Vector2 screenPos, bool isCharacterView = false, bool hideManageOptions = false)
         {
             CloseContextMenu();
             if (canvasRoot == null || invController == null || item == null) return;
 
-            var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.01f));
-            blocker.AddComponent<Button>().onClick.AddListener(CloseContextMenu);
-            _activeContextMenu = blocker;
+            var blocker = CreateContextMenuBlocker(canvasRoot);
 
             var menu = CreatePanel("ItemContextMenu", blocker.transform, Vector2.zero, Vector2.zero,
                 new Color(0.06f, 0.065f, 0.075f, 0.99f), BorderOlive);
@@ -325,8 +372,16 @@ namespace FastMenu
             {
                 if (inRaid && (item is FoodDrink || item is Meds))
                     AddOption(Loc.T("ИНФО", "INSPECT"), TextBeige, () => CustomInspectWindow.Open(item, canvasRoot, font, invController));
-                if (!inRaid && item is Weapon w)
+                if (!inRaid && !isEquipped && item is Weapon w)
                     AddOption(Loc.T("СБОРКА", "EDIT PRESET"), TextGold, () => FastMenuUI.OpenGuidedBuildForWeapon(w));
+                if (!inRaid && CustomDragState.OnRepairItemsRequested != null &&
+                    ReferenceEquals(item.Owner, invController) && CanRepairItemOrChildren(item))
+                {
+                    AddOption(Loc.Eft("REPAIR", "ПОЧИНИТЬ", "REPAIR").ToUpperInvariant(), TextGold, () =>
+                    {
+                        _ = CustomDragState.OnRepairItemsRequested(new List<Item> { item });
+                    });
+                }
             }
 
             bool isStackableRefill = (item is Ammo
@@ -368,14 +423,70 @@ namespace FastMenu
 
             if (!hideManageOptions && item is Magazine mag)
             {
-                if (inRaid)
+                if (inRaid && !invController.CheckedMagazine(mag))
                 {
                     AddOption(Loc.T("ПРОВЕРИТЬ МАГАЗИН", "CHECK MAGAZINE"), TextGold, () =>
                     {
-                        InRaidInventoryHUD.NotifyMagazineCheckStarted(mag);
-                        invController.InventoryCheckMagazine(mag, true);
-                        CustomDragState.OnRefreshRequested?.Invoke();
+                        InRaidInventoryHUD.StartMagazineCheck(invController, mag);
                     });
+                }
+                if (mag.Count < mag.MaxCount && ReferenceEquals(item.Owner, invController))
+                {
+                    var compatStacks = new Dictionary<string, Ammo>();
+                    void ScanContainerAmmo(CompoundItem? root)
+                    {
+                        if (root == null) return;
+                        foreach (var it in root.GetAllItems())
+                        {
+                            if (it is Ammo am && am.StackObjectsCount > 0 && am.Parent?.Container != null &&
+                                !CustomDragState.IsItemLockedOrInLockedContainer(am) &&
+                                mag.CheckCompatibility(am))
+                            {
+                                compatStacks[am.Id] = am;
+                            }
+                        }
+                    }
+                    ScanContainerAmmo(invController.Inventory?.Equipment);
+                    if (!inRaid) ScanContainerAmmo(invController.Inventory?.Stash);
+
+                    var ammoGroups = compatStacks.Values
+                        .GroupBy(a => a.StringTemplateId)
+                        .Select(g => (
+                            Name: Loc.ItemShortName(g.First()),
+                            Total: g.Sum(a => a.StackObjectsCount),
+                            Stacks: g.OrderByDescending(a => a.StackObjectsCount).ToList()
+                        ))
+                        .OrderByDescending(g => g.Total)
+                        .Take(6)
+                        .ToList();
+
+                    foreach (var ag in ammoGroups)
+                    {
+                        var capturedStacks = ag.Stacks;
+                        AddOption(Loc.T($"ЗАРЯДИТЬ: {ag.Name} ({ag.Total})", $"LOAD: {ag.Name} ({ag.Total})"), TextGold, async () =>
+                        {
+                            if (inRaid)
+                            {
+                                var st0 = capturedStacks.FirstOrDefault(s => s != null && s.StackObjectsCount > 0 && s.Parent?.Container != null);
+                                if (st0 != null) InRaidMagLoader.StartLoading(invController, st0, mag);
+                            }
+                            else
+                            {
+                                foreach (var st in capturedStacks)
+                                {
+                                    if (mag.Count >= mag.MaxCount) break;
+                                    if (st == null || st.StackObjectsCount <= 0 || st.Parent?.Container == null) continue;
+                                    int need = Math.Min(st.StackObjectsCount, mag.MaxCount - mag.Count);
+                                    if (need <= 0) break;
+                                    var loadRes = mag.Apply(invController, st, need, true);
+                                    if (loadRes.Succeeded)
+                                        await invController.TryRunNetworkTransaction(loadRes, null);
+                                }
+                                CustomDragState.OnStashRefreshRequested?.Invoke();
+                                CustomDragState.OnRefreshRequested?.Invoke();
+                            }
+                        });
+                    }
                 }
                 if (mag.Count > 0)
                 {
@@ -396,11 +507,14 @@ namespace FastMenu
             else if (!hideManageOptions && item is Weapon wep)
             {
                 var wepMag = wep.GetCurrentMagazine();
+                var wepMagSlot = wep.GetMagazineSlot();
+                bool canRemoveWepMag = wepMag != null && (!inRaid || (wep.ReloadMode != Weapon.EReloadMode.InternalMagazine && !(wepMagSlot?.Locked ?? false)));
                 var chamberAmmo = wep.Chambers?.Select(c => c?.ContainedItem).FirstOrDefault(ci => ci != null);
                 if (wepMag != null)
                 {
-                    AddOption(Loc.Eft("UNLOAD", "РАЗРЯДИТЬ", "UNLOAD").ToUpperInvariant(), TextBeige, () => CustomDragState.UnloadItemSmart(invController, wepMag, wep));
-                    if (inRaid)
+                    if (canRemoveWepMag)
+                        AddOption(Loc.Eft("UNLOAD", "РАЗРЯДИТЬ", "UNLOAD").ToUpperInvariant(), TextBeige, () => CustomDragState.UnloadItemSmart(invController, wepMag, wep));
+                    if (inRaid && !invController.CheckedMagazine(wepMag))
                     {
                         AddOption(Loc.T("ПРОВЕРИТЬ МАГАЗИН", "CHECK MAGAZINE"), TextGold, () =>
                         {
@@ -412,9 +526,7 @@ namespace FastMenu
                             }
                             else
                             {
-                                InRaidInventoryHUD.NotifyMagazineCheckStarted(wepMag);
-                                invController.InventoryCheckMagazine(wepMag, true);
-                                CustomDragState.OnRefreshRequested?.Invoke();
+                                InRaidInventoryHUD.StartMagazineCheck(invController, wepMag);
                             }
                         });
                     }
@@ -589,7 +701,7 @@ namespace FastMenu
             if (items.Count == 0) return;
 
             var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.01f));
-            blocker.AddComponent<Button>().onClick.AddListener(CloseContextMenu);
+            blocker.AddComponent<ContextMenuBlockerHandler>();
             _activeContextMenu = blocker;
 
             var menu = CreatePanel("MultiItemContextMenu", blocker.transform, Vector2.zero, Vector2.zero,
@@ -655,6 +767,20 @@ namespace FastMenu
                     {
                         CustomTradersView.EnqueueSellBestPrice(sellable, invController);
                         CustomDragState.ClearSelection();
+                    });
+                }
+            }
+
+            // 2b. Починить выделенные предметы (только в инвентаре / схроне / на персонаже)
+            if (!inRaid && CustomDragState.OnRepairItemsRequested != null)
+            {
+                var repairableGroup = items.Where(it => ReferenceEquals(it.Owner, invController) && CanRepairItemOrChildren(it)).ToList();
+                if (repairableGroup.Count > 0)
+                {
+                    AddOption(Loc.T($"ПОЧИНИТЬ ({repairableGroup.Count})", $"REPAIR ({repairableGroup.Count})"), TextGold, () =>
+                    {
+                        CustomDragState.ClearSelection();
+                        _ = CustomDragState.OnRepairItemsRequested(repairableGroup);
                     });
                 }
             }
@@ -919,6 +1045,8 @@ namespace FastMenu
                 var rep = tipWep.GetItemComponent<RepairableComponent>();
                 if (rep != null)
                     body += $"\n{Loc.T("Прочность:", "Durability:")} <color=#7CC850>{rep.Durability:0.#} / {rep.MaxDurability:0.#}</color>";
+                foreach (var bLine in GetRepairBuffLines(item))
+                    body += $"\n{bLine}";
                 if (!string.IsNullOrEmpty(tipWep.AmmoCaliber))
                     body += $"\n{Loc.T("Калибр:", "Caliber:")} <color=#E0C060>{tipWep.AmmoCaliber}</color>  |  {Loc.T("Скорострельность:", "Fire rate:")} {tipWep.Template?.bFirerate ?? 0} {Loc.T("выстр/мин", "rpm")}";
                 float moa = tipWep.GetTotalCenterOfImpact(true) * 34.3775f;
@@ -928,9 +1056,34 @@ namespace FastMenu
                 body += Loc.T(
                     $"\nОтдача: верт. <color=#E0C060>{vertRecoil:0}</color>  |  гориз. <color=#E0C060>{horizRecoil:0}</color>  |  нач. скор.: {tipWep.TotalVelocity:0} м/с",
                     $"\nRecoil: vert. <color=#E0C060>{vertRecoil:0}</color>  |  horiz. <color=#E0C060>{horizRecoil:0}</color>  |  muzzle vel.: {tipWep.TotalVelocity:0} m/s");
+
+                var invCtrlTip = CustomDragState.InvController;
+                if (invCtrlTip != null && ReferenceEquals(item.Owner, invCtrlTip))
+                {
+                    if (tipWep.Chambers != null && RaidMagAmmoKnowledge.IsChamberKnown(tipWep, invCtrlTip))
+                    {
+                        var chRounds = tipWep.Chambers
+                            .Select(c => c?.ContainedItem)
+                            .Where(r => r != null)
+                            .Select(r => r is Ammo ca
+                                ? $"{Loc.ItemShortName(ca)} (<color=#E0C060>{ca.Damage}</color>/<color=#7CC850>{ca.PenetrationPower}</color>)"
+                                : Loc.ItemShortName(r!))
+                            .ToList();
+                        if (chRounds.Count > 0)
+                            body += $"\n<color=#E0C060>{Loc.T("Патронник:", "Chamber:")}</color> <color=#D8D4C8>{string.Join(", ", chRounds)}</color>";
+                    }
+                    var wepMag = tipWep.GetCurrentMagazine();
+                    if (wepMag != null)
+                    {
+                        int knownWepMag = RaidMagAmmoKnowledge.GetKnownTopCount(wepMag, invCtrlTip);
+                        AppendMagazineAmmoLines(ref body, wepMag, knownWepMag, Loc.T("Магазин:", "Magazine:"));
+                    }
+                }
             }
             else
             {
+                foreach (var bLine in GetRepairBuffLines(item))
+                    body += $"\n{bLine}";
                 Ammo? tipAmmo = item as Ammo ?? (item is AmmoBox tipBox ? tipBox.Cartridges?.Items?.FirstOrDefault() as Ammo : null);
                 if (tipAmmo != null)
                 {
@@ -942,6 +1095,13 @@ namespace FastMenu
                         body += Loc.T(
                             $"\nКровотечение: тяж. +{tipAmmo.HeavyBleedingDelta * 100f:0}%, лёгк. +{tipAmmo.LightBleedingDelta * 100f:0}%",
                             $"\nBleeding: heavy +{tipAmmo.HeavyBleedingDelta * 100f:0}%, light +{tipAmmo.LightBleedingDelta * 100f:0}%");
+                }
+                else if (item is Magazine tipMag &&
+                         CustomDragState.InvController != null &&
+                         ReferenceEquals(item.Owner, CustomDragState.InvController))
+                {
+                    int knownCnt = RaidMagAmmoKnowledge.GetKnownTopCount(tipMag, CustomDragState.InvController);
+                    AppendMagazineAmmoLines(ref body, tipMag, knownCnt, Loc.T("Патроны:", "Loaded:"));
                 }
             }
 
@@ -1326,30 +1486,27 @@ namespace FastMenu
             return EnsureMarkedForSaleLoaded().Contains(itemId);
         }
 
-        public static bool HasAnyMarkedForSaleInInventory(InventoryController? invController)
+        public static int CountMarkedForSaleInInventory(InventoryController? invController)
         {
             var set = EnsureMarkedForSaleLoaded();
-            if (set.Count == 0 || invController?.Inventory == null) return false;
-            var stash = invController.Inventory.Stash;
-            if (stash != null)
+            if (set.Count == 0 || invController?.Inventory == null) return 0;
+            var seen = new HashSet<string>();
+            void Scan(CompoundItem? root)
             {
-                foreach (var it in stash.GetAllItems())
+                if (root == null) return;
+                foreach (var it in root.GetAllItems())
                 {
-                    if (it != null && it != stash && !(it is Money) && set.Contains(it.Id))
-                        return true;
+                    if (it != null && it != root && !(it is Money) && set.Contains(it.Id))
+                        seen.Add(it.Id);
                 }
             }
-            var equip = invController.Inventory.Equipment;
-            if (equip != null)
-            {
-                foreach (var it in equip.GetAllItems())
-                {
-                    if (it != null && it != equip && !(it is Money) && set.Contains(it.Id))
-                        return true;
-                }
-            }
-            return false;
+            Scan(invController.Inventory.Stash);
+            Scan(invController.Inventory.Equipment);
+            return seen.Count;
         }
+
+        public static bool HasAnyMarkedForSaleInInventory(InventoryController? invController) =>
+            CountMarkedForSaleInInventory(invController) > 0;
 
         public static void ToggleMarkForSale(string? itemId, Item? item = null)
         {
@@ -1922,13 +2079,13 @@ namespace FastMenu
                 if (kv.Value?.Id != item.Id) continue;
                 return kv.Key switch
                 {
-                    EBoundItem.Item4 => "4",
-                    EBoundItem.Item5 => "5",
-                    EBoundItem.Item6 => "6",
-                    EBoundItem.Item7 => "7",
-                    EBoundItem.Item8 => "8",
-                    EBoundItem.Item9 => "9",
-                    EBoundItem.Item10 => "0",
+                    EBoundItem.Item4 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item4, "4"),
+                    EBoundItem.Item5 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item5, "5"),
+                    EBoundItem.Item6 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item6, "6"),
+                    EBoundItem.Item7 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item7, "7"),
+                    EBoundItem.Item8 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item8, "8"),
+                    EBoundItem.Item9 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item9, "9"),
+                    EBoundItem.Item10 => CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item10, "0"),
                     _ => null
                 };
             }
@@ -1947,11 +2104,11 @@ namespace FastMenu
             var rt = qBadge.GetComponent<RectTransform>();
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(2f, -2f);
-            rt.sizeDelta = new Vector2(14f, 14f);
             qBadge.GetComponent<Image>().raycastTarget = false;
             var qTxt = CreateText(qBadge.transform, font, bindLbl, 9.5f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.Center, TextGold);
             qTxt.raycastTarget = false;
+            rt.sizeDelta = new Vector2(Mathf.Max(15f, qTxt.preferredWidth + 6f), 14f);
         }
 
         private static Sprite? _firCheckSprite;
@@ -2271,6 +2428,96 @@ namespace FastMenu
                 TextAlignmentOptions.TopRight, new Color(0.90f, 0.74f, 0.28f, 1f));
             lbl.enableWordWrapping = false;
             lbl.overflowMode = TextOverflowModes.Ellipsis;
+        }
+
+        private static void AppendMagazineAmmoLines(ref string body, Magazine mag, int maxTakeCount, string header)
+        {
+            if (mag == null || maxTakeCount <= 0 || mag.Count <= 0 || mag.Cartridges?.Items == null) return;
+            var runs = new List<(string Name, int Count, int Damage, int Pen)>();
+            int remaining = maxTakeCount;
+            foreach (var round in mag.Cartridges.Items.Reverse())
+            {
+                if (round == null || round.StackObjectsCount <= 0) continue;
+                int take = Math.Min(remaining, round.StackObjectsCount);
+                if (take <= 0) break;
+                string rName = Loc.ItemShortName(round);
+                int dmg = round is Ammo ra ? ra.Damage : 0;
+                int pen = round is Ammo rp ? rp.PenetrationPower : 0;
+                if (runs.Count > 0 && runs[runs.Count - 1].Name == rName)
+                {
+                    var prev = runs[runs.Count - 1];
+                    runs[runs.Count - 1] = (rName, prev.Count + take, prev.Damage, prev.Pen);
+                }
+                else
+                {
+                    runs.Add((rName, take, dmg, pen));
+                }
+                remaining -= take;
+                if (remaining <= 0) break;
+            }
+            if (runs.Count == 0) return;
+
+            body += $"\n<color=#E0C060>{header}</color>";
+            foreach (var (rName, rCnt, dmg, pen) in runs.Take(12))
+            {
+                string stats = (dmg > 0 || pen > 0)
+                    ? $"  <color=#E0C060>{dmg}</color>/<color=#7CC850>{pen}</color>"
+                    : "";
+                body += $"\n  <color=#D8D4C8>{rName} x{rCnt}</color>{stats}";
+            }
+            if (runs.Count > 12)
+                body += $"\n  <color=#909090>+{runs.Count - 12}...</color>";
+        }
+
+        private static bool IsValidRepairBuff(BuffComponent? b) =>
+            b != null &&
+            Enum.IsDefined(typeof(EFT.ERepairBuffType), b.BuffType) &&
+            b.Value > 0.0001 &&
+            b.ThresholdDurability >= 0;
+
+        public static List<string> GetRepairBuffLines(Item? item)
+        {
+            var res = new List<string>();
+            if (item == null) return res;
+
+            var seen = new HashSet<BuffComponent>();
+            var direct = item.GetItemComponent<BuffComponent>();
+            if (IsValidRepairBuff(direct)) seen.Add(direct!);
+            if (item is CompoundItem ci)
+            {
+                foreach (var b in ci.GetItemComponentsInChildren<BuffComponent>())
+                    if (IsValidRepairBuff(b)) seen.Add(b);
+            }
+
+            foreach (var b in seen)
+                res.Add(FormatRepairBuffLine(b));
+            return res;
+        }
+
+        public static string FormatRepairBuffLine(BuffComponent b)
+        {
+            double rawVal = b.Value;
+            double pct = Math.Abs(rawVal) <= 1.0 ? Math.Abs(rawVal) * 100.0 : Math.Abs(rawVal);
+            bool isRare = b.Rarity == EFT.EBuffRarity.Rare;
+            string col = isRare ? "#50D8FF" : "#50E8A0";
+            string prefix = isRare ? Loc.T("★ Редкое улучшение", "★ Rare enhancement") : Loc.T("✦ Улучшение", "✦ Enhancement");
+
+            string effect = b.BuffType switch
+            {
+                EFT.ERepairBuffType.WeaponSpread => Loc.T($"Разброс -{pct:0.#}%", $"Spread -{pct:0.#}%"),
+                EFT.ERepairBuffType.DamageReduction => Loc.T($"Снижение урона +{pct:0.#}%", $"Damage reduction +{pct:0.#}%"),
+                EFT.ERepairBuffType.MalfunctionProtections => Loc.T($"Защита от клинов +{pct:0.#}%", $"Malfunction protection +{pct:0.#}%"),
+                EFT.ERepairBuffType.WeaponDamage => Loc.T($"Урон +{pct:0.#}%", $"Damage +{pct:0.#}%"),
+                EFT.ERepairBuffType.ArmorEfficiency => Loc.T($"Эффективность брони +{pct:0.#}%", $"Armor efficiency +{pct:0.#}%"),
+                EFT.ERepairBuffType.DurabilityImprovement => Loc.T($"Снижение износа +{pct:0.#}%", $"Wear reduction +{pct:0.#}%"),
+                _ => $"{b.BuffType} +{pct:0.#}%"
+            };
+
+            string activeNote = b.IsActive
+                ? ""
+                : $" <color=#909090>({Loc.T($"неактивно < {b.ThresholdDurability:0.#}", $"inactive < {b.ThresholdDurability:0.#}")})</color>";
+
+            return $"<color={col}>{prefix}: {effect}</color>{activeNote}";
         }
 
         public static bool TryGetEffectiveDurability(Item? item, out float cur, out float max)

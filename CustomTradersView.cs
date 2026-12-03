@@ -213,6 +213,18 @@ namespace FastMenu
             }
         }
 
+        private async void OnEnable()
+        {
+            if (_selectedTrader != null && _selectedTrader.Id == FenceTraderId &&
+                Time.realtimeSinceStartup - _lastFenceRefreshRealtime >= 5.0f)
+            {
+                _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
+                try { await _selectedTrader.RefreshAssortment(true, true); } catch { }
+                if (this != null && gameObject.activeInHierarchy)
+                    RefreshAssortmentGrid();
+            }
+        }
+
         private void OnDestroy()
         {
             _traderColumn?.Dispose();
@@ -427,7 +439,7 @@ namespace FastMenu
             if (trader.CurrentAssortment == null || (isFence && fenceCooldownElapsed))
             {
                 if (isFence) _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
-                await trader.RefreshAssortment(true, false);
+                await trader.RefreshAssortment(true, true);
                 if (_selectedTrader != trader) return;
                 CustomDragState.OnRefreshRequested?.Invoke();
             }
@@ -591,14 +603,23 @@ namespace FastMenu
             rt.sizeDelta = new Vector2(w * cell - 2f, h * cell - 2f);
             rt.anchoredPosition = new Vector2(gx * cell + 1f, -gy * cell - 1f);
 
-            Color tileBg = locked
-                ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
-                : (isBarter && !canBarter)
-                    ? new Color(0.24f, 0.06f, 0.06f, 0.94f)
-                    : new Color(0.10f, 0.11f, 0.12f, 0.95f);
+            bool examined = _invController == null || _invController.Examined(item);
+            bool inoperableWep = examined && FastMenuWidgets.IsWeaponInoperable(item, out _);
+
+            Color tileBg = inoperableWep
+                ? new Color(0.42f, 0.08f, 0.08f, 0.96f)
+                : locked
+                    ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
+                    : (isBarter && !canBarter)
+                        ? new Color(0.24f, 0.06f, 0.06f, 0.94f)
+                        : new Color(0.10f, 0.11f, 0.12f, 0.95f);
             tile.GetComponent<Image>().color = tileBg;
             var outl = tile.GetComponent<Outline>();
-            outl.effectColor = (isBarter && !canBarter && !locked) ? new Color(0.75f, 0.22f, 0.22f, 0.92f) : new Color(0.30f, 0.28f, 0.23f, 0.85f);
+            outl.effectColor = inoperableWep
+                ? new Color(0.88f, 0.20f, 0.20f, 1f)
+                : (isBarter && !canBarter && !locked)
+                    ? new Color(0.75f, 0.22f, 0.22f, 0.92f)
+                    : new Color(0.30f, 0.28f, 0.23f, 0.85f);
             outl.effectDistance = new Vector2(1f, -1f);
 
             var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
@@ -611,7 +632,6 @@ namespace FastMenu
             var iconImg = iconGo.GetComponent<Image>();
             iconImg.preserveAspect = true;
             iconImg.raycastTarget = false;
-            bool examined = _invController == null || _invController.Examined(item);
             iconImg.color = !examined
                 ? new Color(0.05f, 0.05f, 0.05f, 0.92f)
                 : (locked ? new Color(1f, 1f, 1f, 0.45f) : Color.white);
@@ -640,6 +660,19 @@ namespace FastMenu
                 TextAlignmentOptions.TopRight, new Color(0.85f, 0.83f, 0.76f, 1f));
             trNameTmp.enableWordWrapping = false;
             trNameTmp.overflowMode = TextOverflowModes.Ellipsis;
+
+            if (examined)
+            {
+                string stockStr = (item.UnlimitedCount && item.BuyRestrictionMax <= 0)
+                    ? "∞"
+                    : (item.BuyRestrictionMax > 0
+                        ? Math.Max(0, item.BuyRestrictionMax - item.BuyRestrictionCurrent).ToString()
+                        : Math.Max(0, item.StackObjectsCount).ToString());
+                var stockTmp = CreateText(tile.transform, stockStr, 9.5f,
+                    new Vector2(0.05f, 0.52f), new Vector2(0.95f, 0.72f),
+                    TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
+                stockTmp.raycastTarget = false;
+            }
 
             string priceStr = FormatSchemePrice(scheme, isBarter);
             if (examined && item is Weapon wepTrader)
@@ -804,11 +837,13 @@ namespace FastMenu
 
             assortment.SelectItem(item);
             assortment.CurrentQuantity = buyQty;
+            ModTrace.Log("TRADER_BUY", $"Start trader={owner?.Id} item={item.LocalizedShortName()} ({item.Id}) qty={buyQty} isBarter={isBarter}");
 
             // Prepare money / barter requisites from player's stash so Purchase() deducts exact cost
             var stashItems = _invController?.Inventory?.Stash?.GetAllItems().Where(i => i != null && !CustomDragState.IsItemLockedOrInLockedContainer(i)).ToList();
             if (!CustomDragState.PrepareTraderRequisites(assortment, stashItems))
             {
+                ModTrace.Log("TRADER_BUY", $"PrepareTraderRequisites FAILED trader={owner?.Id} item={item.Id}");
                 if (isBarter && scheme != null && scheme.Count > 0 && stashItems != null)
                 {
                     var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
@@ -832,6 +867,7 @@ namespace FastMenu
             try
             {
                 var res = await assortment.Purchase();
+                ModTrace.Log("TRADER_BUY", $"Purchase result trader={owner?.Id} item={item.Id} succeed={res.Succeed} err={res.Error}");
                 if (res.Succeed)
                 {
                     if (CustomDragState.EftSession != null)
@@ -850,12 +886,35 @@ namespace FastMenu
 
                         await CustomDragState.PlaceItemsAroundCellAsync(_invController, stashGrid, boughtList, targetX, targetY, rot);
                     }
+                    if (owner != null && owner.Id == FenceTraderId)
+                    {
+                        _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
+                        try { await owner.RefreshAssortment(true, true); } catch { }
+                    }
                     RefreshAssortmentGrid();
                     CustomDragState.OnRefreshRequested?.Invoke();
                 }
                 else
                 {
                     FastMenuUI.ShowBottomRightToast(Loc.T($"Ошибка покупки: {res.Error}", $"Purchase error: {res.Error}"));
+                    if (CustomDragState.EftSession != null)
+                    {
+                        try { await CustomDragState.EftSession.FlushOperationQueue(); } catch { }
+                    }
+                    if (owner != null)
+                    {
+                        try { await owner.RefreshAssortment(true, true); } catch { }
+                        RefreshAssortmentGrid();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ModTrace.Log("TRADER_BUY", $"Purchase EXCEPTION trader={owner?.Id} item={item.Id}: {ex.Message}");
+                if (owner != null)
+                {
+                    try { await owner.RefreshAssortment(true, true); } catch { }
+                    RefreshAssortmentGrid();
                 }
             }
             finally
@@ -876,6 +935,32 @@ namespace FastMenu
         }
 
         private static GameObject? _sharedQtyPopup;
+
+        public static void CloseSharedQuantityPopup()
+        {
+            if (_sharedQtyPopup != null)
+            {
+                UnityEngine.Object.Destroy(_sharedQtyPopup);
+                _sharedQtyPopup = null;
+            }
+        }
+
+        private sealed class QtyAutoFocusHelper : MonoBehaviour
+        {
+            public TMP_InputField? TargetInput;
+            private bool _done;
+            private void LateUpdate()
+            {
+                if (_done || TargetInput == null) return;
+                _done = true;
+                var es = UnityEngine.EventSystems.EventSystem.current;
+                if (es != null) es.SetSelectedGameObject(TargetInput.gameObject);
+                TargetInput.Select();
+                TargetInput.ActivateInputField();
+                TargetInput.selectionAnchorPosition = 0;
+                TargetInput.selectionFocusPosition = TargetInput.text?.Length ?? 0;
+            }
+        }
 
         public static GameObject? OpenQuantityPopup(Transform? canvasRoot, TMP_FontAsset? font, Item item, int maxCount, long unitPrice, string currency, Action<int> onConfirm, bool isSplit = false)
         {
@@ -920,16 +1005,13 @@ namespace FastMenu
                 new Vector2(0.04f, 0.25f), new Vector2(0.96f, 0.43f), TextAlignmentOptions.Center,
                 new Color(0.86f, 0.83f, 0.74f, 1f));
 
-            var inputGo = FastMenuWidgets.CreatePanel("QtyInput", popup.transform,
-                new Vector2(0.68f, 0.47f), new Vector2(0.95f, 0.72f),
-                new Color(0.08f, 0.09f, 0.10f, 1f), new Color(0.36f, 0.34f, 0.27f, 1f));
-            var inp = inputGo.AddComponent<TMP_InputField>();
+            var inp = FastMenuWidgets.CreateInputField(popup.transform, font, "", 14f,
+                new Vector2(0.68f, 0.47f), new Vector2(0.95f, 0.72f));
             inp.contentType = TMP_InputField.ContentType.IntegerNumber;
-            var inpTxt = FastMenuWidgets.CreateText(inputGo.transform, font, initQty.ToString(), 14f,
-                new Vector2(0.06f, 0.05f), new Vector2(0.94f, 0.95f), TextAlignmentOptions.Center,
-                new Color(0.92f, 0.90f, 0.82f, 1f));
-            inp.textComponent = inpTxt;
+            if (inp.textComponent != null)
+                inp.textComponent.alignment = TextAlignmentOptions.Center;
             inp.text = initQty.ToString();
+            popup.AddComponent<QtyAutoFocusHelper>().TargetInput = inp;
 
             var sliderGo = new GameObject("QtySlider", typeof(RectTransform), typeof(Slider));
             sliderGo.transform.SetParent(popup.transform, false);
@@ -971,7 +1053,16 @@ namespace FastMenu
                 if (int.TryParse(s, out int q))
                 {
                     syncing = true;
-                    q = Mathf.Clamp(q, 1, maxCount);
+                    if (q > maxCount)
+                    {
+                        q = maxCount;
+                        inp.SetTextWithoutNotify(q.ToString());
+                        inp.caretPosition = inp.text.Length;
+                    }
+                    else if (q < 1)
+                    {
+                        q = 1;
+                    }
                     slider.value = q;
                     totalTxt.text = FormatTotal(q);
                     syncing = false;

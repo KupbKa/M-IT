@@ -83,6 +83,37 @@ namespace FastMenu
 
         private static readonly Dictionary<string, Dictionary<string, string>> _diskLocales = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> _attemptedDiskLocales = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, Dictionary<string, string>> _diskReverseLocales = new(StringComparer.OrdinalIgnoreCase);
+
+        private static Dictionary<string, string>? GetDiskReverseLocale(string culture)
+        {
+            if (_diskReverseLocales.TryGetValue(culture, out var cached)) return cached;
+            var dict = GetDiskLocale(culture);
+            if (dict == null) return null;
+            var rev = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var kv in dict)
+            {
+                if (!string.IsNullOrEmpty(kv.Value) && !string.IsNullOrEmpty(kv.Key) && !rev.ContainsKey(kv.Value))
+                    rev[kv.Value] = kv.Key;
+            }
+            _diskReverseLocales[culture] = rev;
+            return rev;
+        }
+
+        public static bool TryTranslateViaDiskLocale(string? textInGameCulture, out string translated)
+        {
+            translated = "";
+            if (string.IsNullOrEmpty(textInGameCulture) || MatchesGameCulture) return false;
+            var rev = GetDiskReverseLocale(GameCulture);
+            if (rev == null || !rev.TryGetValue(textInGameCulture, out var key)) return false;
+            var target = GetDiskLocale(TargetCulture);
+            if (target != null && target.TryGetValue(key, out var val) && !string.IsNullOrEmpty(val))
+            {
+                translated = val;
+                return true;
+            }
+            return false;
+        }
 
         private static Dictionary<string, string>? GetDiskLocale(string culture)
         {
@@ -266,6 +297,8 @@ namespace FastMenu
                     return n1;
                 if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} name", out var n2))
                     return n2;
+                if (!string.IsNullOrEmpty(q.Template?.Name) && TryTranslateViaDiskLocale(q.Template.Name, out var n3))
+                    return n3;
             }
             return q.Template?.Name ?? q.Id;
         }
@@ -279,6 +312,8 @@ namespace FastMenu
                     return d1;
                 if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} description", out var d2))
                     return d2;
+                if (!string.IsNullOrEmpty(q.Description) && TryTranslateViaDiskLocale(q.Description, out var d3))
+                    return d3;
             }
             return q.Description ?? "";
         }
@@ -312,6 +347,8 @@ namespace FastMenu
                     return m2;
             }
             string raw = q.Template?.SuccessMessageText?.Localized() ?? "";
+            if (!MatchesGameCulture && !string.IsNullOrEmpty(raw) && TryTranslateViaDiskLocale(raw, out var m3))
+                return m3;
             return !string.IsNullOrEmpty(raw) ? raw : "";
         }
 
@@ -323,10 +360,151 @@ namespace FastMenu
                 string cid = cond.id.ToString();
                 if (!string.IsNullOrEmpty(cid) && TryEftRaw(cid, out var v))
                     return v;
+                if (!string.IsNullOrEmpty(cond.FormattedDescription) && TryTranslateViaDiskLocale(cond.FormattedDescription, out var tv))
+                    return tv;
+                if (TryFormatDynamicCondition(cond, out var dyn))
+                    return dyn;
             }
             return !string.IsNullOrEmpty(cond.FormattedDescription)
                 ? cond.FormattedDescription
                 : Key(cond.id.ToString());
+        }
+
+        private static bool TryFormatDynamicCondition(Condition cond, out string text)
+        {
+            text = "";
+            if (cond is ConditionHandoverItem ho && ho.target != null && ho.target.Length > 0)
+            {
+                var names = new List<string>();
+                foreach (var tpl in ho.target)
+                {
+                    string n = TplName(tpl);
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                }
+                if (names.Count == 0) return false;
+                string itemStr = string.Join(" / ", names);
+                string fir = ho.onlyFoundInRaid
+                    ? (TryEftRaw("QuestCondition/HandoverItem/OnlyFoundInRaid", out var firLoc) ? firLoc : T(" найденный в рейде", " found in raid"))
+                    : "";
+                string dur = "";
+                string durStrict = "";
+                if (ho.minDurability > 0 || (ho.maxDurability > 0 && ho.maxDurability < 100))
+                {
+                    if (ho.minDurability == ho.maxDurability)
+                        durStrict = TryEftRaw("QuestCondition/HandoverItem/DurabilityStrict", out var dsLoc)
+                            ? string.Format(dsLoc, ho.minDurability)
+                            : T($" (состояние {ho.minDurability}%)", $" ({ho.minDurability}% durability)");
+                    else
+                        dur = TryEftRaw("QuestCondition/HandoverItem/Durability", out var dLoc)
+                            ? string.Format(dLoc, ho.minDurability, ho.maxDurability)
+                            : T($" (состояние от {ho.minDurability}% до {ho.maxDurability}%)", $" ({ho.minDurability}% to {ho.maxDurability}% durability)");
+                }
+                if (TryEftRaw("QuestCondition/HandoverItem", out var hoTpl))
+                {
+                    text = hoTpl
+                        .Replace("{onlyfoundinraid}", fir)
+                        .Replace("{item}", itemStr)
+                        .Replace("{durability}", dur)
+                        .Replace("{durabilitystrict}", durStrict);
+                    return true;
+                }
+                text = T($"Передать{fir} товар: \"{itemStr}\"{dur}{durStrict}", $"Hand over the{fir} item: \"{itemStr}\"{dur}{durStrict}");
+                return true;
+            }
+            if (cond is ConditionFindItem fi && fi.target != null && fi.target.Length > 0)
+            {
+                var names = new List<string>();
+                foreach (var tpl in fi.target)
+                {
+                    string n = TplName(tpl);
+                    if (!string.IsNullOrEmpty(n)) names.Add(n);
+                }
+                if (names.Count == 0) return false;
+                string itemStr = string.Join(" / ", names);
+                text = fi.onlyFoundInRaid
+                    ? T($"Найти в рейде: \"{itemStr}\"", $"Find in raid: \"{itemStr}\"")
+                    : T($"Найти: \"{itemStr}\"", $"Find: \"{itemStr}\"");
+                return true;
+            }
+            if (cond is ConditionCounterCreator ccc && ccc.Conditions != null)
+            {
+                ConditionKills? killsCond = null;
+                ConditionLocation? locCond = null;
+                ConditionExitName? exitCond = null;
+                bool hasExitStatus = false;
+                foreach (var sub in ccc.Conditions)
+                {
+                    if (sub is ConditionKills ck) killsCond = ck;
+                    else if (sub is ConditionLocation cl) locCond = cl;
+                    else if (sub is ConditionExitName ce) exitCond = ce;
+                    else if (sub is ConditionExitStatus) hasExitStatus = true;
+                }
+                if (hasExitStatus && killsCond == null)
+                {
+                    string locStr = TryEftRaw("QuestCondition/SurviveOnLocation/Any", out var anyLoc) ? anyLoc : T("любой локации", "any location");
+                    if (locCond?.target != null && locCond.target.Length > 0 && !string.Equals(locCond.target[0], "any", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var lNames = new List<string>();
+                        foreach (var lid in locCond.target)
+                        {
+                            if (TryEftRaw($"{lid} Name", out var ln) || TryEftRaw(lid, out ln))
+                                lNames.Add(ln);
+                        }
+                        if (lNames.Count > 0) locStr = string.Join(" / ", lNames);
+                    }
+                    string exitStr = "";
+                    if (exitCond != null && !string.IsNullOrEmpty(exitCond.exitName))
+                    {
+                        string exLocName = TryEftRaw(exitCond.exitName, out var exn) ? exn : exitCond.exitName;
+                        exitStr = TryEftRaw("QuestCondition/SurviveOnLocation/ExitName", out var exTpl)
+                            ? string.Format(exTpl, exLocName)
+                            : T($", выйдя через \"{exLocName}\"", $" by extracting through the \"{exLocName}\"");
+                    }
+                    if (TryEftRaw("QuestCondition/SurviveOnLocation", out var survTpl))
+                    {
+                        text = survTpl.Replace("{location}", locStr).Replace("{exitName}", exitStr);
+                        return true;
+                    }
+                }
+                if (killsCond != null)
+                {
+                    string targetStr = TryEftRaw($"QuestCondition/Elimination/Kill/Target/{killsCond.target}", out var tLoc)
+                        ? tLoc
+                        : killsCond.target.ToString();
+                    string oneSess = "";
+                    string bodyPart = "";
+                    if (killsCond.bodyPart != null && killsCond.bodyPart.Length > 0)
+                    {
+                        string bpKey = $"QuestCondition/Elimination/Kill/BodyPart/{killsCond.bodyPart[0]}";
+                        string bpName = TryEftRaw(bpKey, out var bpLoc) ? bpLoc : killsCond.bodyPart[0].ToString();
+                        bodyPart = TryEftRaw("QuestCondition/Elimination/Kill/BodyPart", out var bpTpl) ? string.Format(bpTpl, bpName) : $" ({bpName})";
+                    }
+                    string distStr = "";
+                    if (killsCond.distance != null && killsCond.distance.value > 0 && TryEftRaw("QuestCondition/Elimination/Kill/Distance", out var dTpl))
+                    {
+                        distStr = string.Format(dTpl, "", killsCond.distance.value);
+                    }
+                    if (TryEftRaw("QuestCondition/Elimination/Kill", out var killTpl) && TryEftRaw("QuestCondition/Elimination", out var elimTpl))
+                    {
+                        string killPart = killTpl
+                            .Replace("{target}", targetStr)
+                            .Replace("{botrole}", "")
+                            .Replace("{bodypart}", bodyPart)
+                            .Replace("{distance}", distStr)
+                            .Replace("{weapon}", "")
+                            .Replace("{weapontype}", "")
+                            .Replace("{onesession}", oneSess);
+                        text = elimTpl
+                            .Replace("{kill}", killPart)
+                            .Replace("{zone}", "")
+                            .Replace("{enemyPreset}", "")
+                            .Replace("{playerPreset}", "")
+                            .Replace("{resetOnSessionEnd}", "");
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         public static string T(string ru, string en) => IsRu ? ru : en;

@@ -13,6 +13,111 @@ using UnityEngine.UI;
 
 namespace FastMenu
 {
+    internal static class RaidMagAmmoKnowledge
+    {
+        private static object? _raidWorldRef;
+        private static readonly Dictionary<string, int> _knownTopCountByMagId = new();
+        private static readonly Dictionary<string, int> _lastObservedMagCount = new();
+        private static readonly HashSet<string> _knownChamberWepIds = new();
+
+        public static void EnsureRaidSnapshot(InventoryController? invCtrl)
+        {
+            if (!CustomDragState.IsActuallyInRaid)
+            {
+                if (_raidWorldRef != null) Reset();
+                return;
+            }
+            var gw = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated
+                ? Comfort.Common.Singleton<EFT.GameWorld>.Instance
+                : null;
+            if (gw == null) return;
+            if (ReferenceEquals(_raidWorldRef, gw)) return;
+
+            Reset();
+            _raidWorldRef = gw;
+
+            var equip = invCtrl?.Inventory?.Equipment;
+            if (equip == null) return;
+            foreach (var it in equip.GetAllItems())
+            {
+                if (it is Magazine m)
+                {
+                    _knownTopCountByMagId[m.Id] = m.Count;
+                    _lastObservedMagCount[m.Id] = m.Count;
+                }
+                else if (it is Weapon w && w.Chambers != null && w.Chambers.Any(c => c?.ContainedItem != null))
+                {
+                    _knownChamberWepIds.Add(w.Id);
+                }
+            }
+        }
+
+        public static void Reset()
+        {
+            _raidWorldRef = null;
+            _knownTopCountByMagId.Clear();
+            _lastObservedMagCount.Clear();
+            _knownChamberWepIds.Clear();
+        }
+
+        private static int SyncAndGetKnown(Magazine mag)
+        {
+            int curCount = mag.Count;
+            _knownTopCountByMagId.TryGetValue(mag.Id, out int known);
+            if (_lastObservedMagCount.TryGetValue(mag.Id, out int prevCount) && curCount < prevCount)
+                known = Math.Max(0, known - (prevCount - curCount));
+            known = Math.Clamp(known, 0, curCount);
+            _knownTopCountByMagId[mag.Id] = known;
+            _lastObservedMagCount[mag.Id] = curCount;
+            return known;
+        }
+
+        public static int GetKnownTopCount(Magazine? mag, InventoryController? invCtrl)
+        {
+            if (mag == null) return 0;
+            if (!CustomDragState.IsActuallyInRaid) return mag.Count;
+            EnsureRaidSnapshot(invCtrl);
+            return SyncAndGetKnown(mag);
+        }
+
+        public static void RecordLoadedRound(Magazine? mag, int count = 1)
+        {
+            if (mag == null || count <= 0 || !CustomDragState.IsActuallyInRaid) return;
+            EnsureRaidSnapshot(CustomDragState.InvController);
+            int curCount = mag.Count;
+            _knownTopCountByMagId.TryGetValue(mag.Id, out int known);
+            int prevExpected = curCount - count;
+            if (_lastObservedMagCount.TryGetValue(mag.Id, out int prevObs) && prevExpected < prevObs)
+                known = Math.Max(0, known - (prevObs - prevExpected));
+            known = Math.Clamp(known + count, 0, curCount);
+            _knownTopCountByMagId[mag.Id] = known;
+            _lastObservedMagCount[mag.Id] = curCount;
+        }
+
+        public static void RecordUnloadedRound(Magazine? mag, int count = 1)
+        {
+            if (mag == null || count <= 0 || !CustomDragState.IsActuallyInRaid) return;
+            EnsureRaidSnapshot(CustomDragState.InvController);
+            _knownTopCountByMagId.TryGetValue(mag.Id, out int known);
+            _knownTopCountByMagId[mag.Id] = Math.Clamp(known - count, 0, mag.Count);
+            _lastObservedMagCount[mag.Id] = mag.Count;
+        }
+
+        public static void RecordKnownChamber(Weapon? wep)
+        {
+            if (wep != null && CustomDragState.IsActuallyInRaid)
+                _knownChamberWepIds.Add(wep.Id);
+        }
+
+        public static bool IsChamberKnown(Weapon? wep, InventoryController? invCtrl)
+        {
+            if (wep == null) return false;
+            if (!CustomDragState.IsActuallyInRaid) return true;
+            EnsureRaidSnapshot(invCtrl);
+            return _knownChamberWepIds.Contains(wep.Id);
+        }
+    }
+
     internal static class CustomDragState
     {
         public static Item? DraggedItem;
@@ -40,6 +145,7 @@ namespace FastMenu
         public static Action? OnRefreshRequested;
         public static Action<Item>? OnItemMoved;
         public static Action? OnStashRefreshRequested;
+        public static event Action? OnSelectionChanged;
         public static readonly HashSet<Item> SelectedItems = new();
         public static readonly List<Item> SelectedOrder = new();
         public static readonly List<Item> DraggedGroup = new();
@@ -54,6 +160,7 @@ namespace FastMenu
             if (SelectedItems.Add(item))
             {
                 SelectedOrder.Add(item);
+                OnSelectionChanged?.Invoke();
             }
         }
 
@@ -63,6 +170,7 @@ namespace FastMenu
             if (SelectedItems.Remove(item))
             {
                 SelectedOrder.Remove(item);
+                OnSelectionChanged?.Invoke();
             }
         }
 
@@ -78,6 +186,7 @@ namespace FastMenu
             if (SelectedItems.Count == 0 && SelectedOrder.Count == 0) return;
             SelectedItems.Clear();
             SelectedOrder.Clear();
+            OnSelectionChanged?.Invoke();
         }
 
         public static List<Item> GetValidSelectedItems(InventoryController? invController = null)
@@ -156,6 +265,9 @@ namespace FastMenu
         public static Action<Item>? OnQuickSellToTrader;
         public static Action<Item>? OnQuickInsureItem;
         public static Action<Item>? OnQuickRepairItem;
+        public static string? SelectedRepairerId;
+        public static bool UseRepairKits;
+        public static Func<List<Item>, System.Threading.Tasks.Task>? OnRepairItemsRequested;
         public static Action<string>? OnShowCharacterNotice;
         public static Action? OnFullscreen3DClosed;
         public static IEftSession? EftSession;
@@ -193,6 +305,7 @@ namespace FastMenu
         public static void BeginDrag(Item item, ItemRotation initialRot, Sprite? sprite, Transform canvasRoot, bool isTraderItem = false, bool isSplit = false)
         {
             EndDrag();
+            CustomTradersView.CloseSharedQuantityPopup();
             CustomInspectWindow.CloseForItem(item);
             if (item == null) return;
             if (isTraderItem) DraggedTraderItem = item;
@@ -532,6 +645,9 @@ namespace FastMenu
         {
             if (IsRaidLoadingLocked && (IsInEquipment(invController, dragged) || IsAddrInEquipment(invController, targetAddr)))
                 return false;
+            if (IsActuallyInRaid && dragged is Magazine && dragged.Parent?.Container is Slot pSlot &&
+                pSlot.ParentItem is Weapon pw && (pw.ReloadMode == Weapon.EReloadMode.InternalMagazine || pSlot.Locked))
+                return false;
 
             if (IsSplitDrag && dragged.StackObjectsCount > 1)
             {
@@ -624,9 +740,12 @@ namespace FastMenu
         public static void UnloadItemSmart(InventoryController invController, Item itemToMove, Item sourceOwner)
         {
             if (invController == null || itemToMove == null || sourceOwner == null) return;
+            bool inRaid = IsActuallyInRaid;
+            if (inRaid && itemToMove is Magazine && sourceOwner is Weapon sw &&
+                (sw.ReloadMode == Weapon.EReloadMode.InternalMagazine || (sw.GetMagazineSlot()?.Locked ?? false)))
+                return;
             var equip = invController.Inventory?.Equipment;
             var stash = invController.Inventory?.Stash;
-            bool inRaid = IsActuallyInRaid;
 
             bool TryPlaceInContainer(CompoundItem? c)
             {
@@ -771,13 +890,17 @@ namespace FastMenu
                     if (chAmmo.StackObjectsCount <= 1)
                     {
                         if (TryMove(invController, chAmmo, ch.CreateItemAddress()))
+                        {
+                            RaidMagAmmoKnowledge.RecordKnownChamber(chWep);
                             return true;
+                        }
                     }
                     else
                     {
                         var spRes = ItemManipulator.SplitExact(chAmmo, 1, ch.CreateItemAddress(), invController, invController, true);
                         if (spRes.Succeeded)
                         {
+                            RaidMagAmmoKnowledge.RecordKnownChamber(chWep);
                             EndDrag();
                             _ = invController.TryRunNetworkTransaction(spRes, null);
                             if (!IsInEquipment(invController, chWep) && !IsInEquipment(invController, chAmmo) && OnStashRefreshRequested != null)
@@ -2474,6 +2597,7 @@ namespace FastMenu
             public ItemRotation Rot;
             public bool Examined, HasChildren, SellMode, QuestNeed, Folded, Insured;
             public string SellTraderId = "";
+            public string DurKey = "";
             public EItemPinLockState PinLock;
         }
         private readonly Dictionary<string, RectTransform> _tileById = new();
@@ -2709,6 +2833,14 @@ namespace FastMenu
             int magCount = (examined && item is Weapon w) ? (w.GetCurrentMagazine()?.Count ?? -1) : -1;
             var sz = item.CalculateCellSize();
             bool folded = ItemManipulator.CanFold(item, out var foldComp) && foldComp.Folded;
+            string durKey = "";
+            if (examined)
+            {
+                if (FastMenuWidgets.TryGetEffectiveDurability(item, out float dc, out float dm))
+                    durKey = $"{dc:0}/{dm:0}";
+                else
+                    durKey = FastMenuWidgets.GetItemBottomRightBadge(_invController, item)?.Text ?? "";
+            }
             return new StashTileMeta
             {
                 X = loc.x,
@@ -2723,6 +2855,7 @@ namespace FastMenu
                 MagCount = magCount,
                 QuestNeed = FastMenuWidgets.IsItemNeededForQuest(item),
                 SellTraderId = CustomDragState.ActiveSellTrader?.Id ?? (CustomDragState.BestSellPriceProvider != null ? "__ALL__" : ""),
+                DurKey = durKey,
                 PinLock = item.PinLockState,
                 Folded = folded,
                 Insured = CustomDragState.TradingSession?.InsuranceCompany?.Insured(item.Id) == true
@@ -2796,6 +2929,7 @@ namespace FastMenu
                                             prev.MagCount != meta.MagCount ||
                                             prev.QuestNeed != meta.QuestNeed ||
                                             prev.SellTraderId != meta.SellTraderId ||
+                                            prev.DurKey != meta.DurKey ||
                                             prev.PinLock != meta.PinLock ||
                                             prev.W != meta.W ||
                                             prev.H != meta.H ||

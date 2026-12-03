@@ -1257,6 +1257,8 @@ namespace FastMenu
             KeyCode.RightControl => "RCtrl",
             KeyCode.LeftAlt => "LAlt",
             KeyCode.RightAlt => "RAlt",
+            >= KeyCode.Alpha0 and <= KeyCode.Alpha9 => ((int)(kc - KeyCode.Alpha0)).ToString(),
+            >= KeyCode.Keypad0 and <= KeyCode.Keypad9 => $"Num{(int)(kc - KeyCode.Keypad0)}",
             _ => kc.ToString()
         };
 
@@ -1281,6 +1283,34 @@ namespace FastMenu
                     parts.Add($"{ax}{(isrc.positiveAxis ? "+" : "-")}");
             }
             return parts.Count == 0 ? emptyText : string.Join("+", parts);
+        }
+
+        private static void SyncCompanionKeyGroups(System.Collections.IEnumerable keyControls, EFT.InputSystem.KeyGroup source)
+        {
+            if (keyControls == null || source?.variants == null) return;
+            EFT.InputSystem.EGameKey? companion = source.keyName switch
+            {
+                EFT.InputSystem.EGameKey.Slot4 => EFT.InputSystem.EGameKey.PressSlot4,
+                EFT.InputSystem.EGameKey.Slot5 => EFT.InputSystem.EGameKey.PressSlot5,
+                EFT.InputSystem.EGameKey.Slot6 => EFT.InputSystem.EGameKey.PressSlot6,
+                EFT.InputSystem.EGameKey.Slot7 => EFT.InputSystem.EGameKey.PressSlot7,
+                EFT.InputSystem.EGameKey.Slot8 => EFT.InputSystem.EGameKey.PressSlot8,
+                EFT.InputSystem.EGameKey.Slot9 => EFT.InputSystem.EGameKey.PressSlot9,
+                EFT.InputSystem.EGameKey.Slot0 => EFT.InputSystem.EGameKey.PressSlot0,
+                EFT.InputSystem.EGameKey.ThrowGrenade => EFT.InputSystem.EGameKey.PressThrowGrenade,
+                EFT.InputSystem.EGameKey.Tactical => EFT.InputSystem.EGameKey.ReleaseTactical,
+                _ => null
+            };
+            if (!companion.HasValue) return;
+            foreach (var raw in keyControls)
+            {
+                if (raw is not EFT.InputSystem.KeyGroup kg || kg.keyName != companion.Value || kg.variants == null) continue;
+                kg.pressType = source.pressType;
+                while (kg.variants.Count < source.variants.Count)
+                    kg.variants.Add(new EFT.InputSystem.InputSource());
+                for (int i = 0; i < source.variants.Count; i++)
+                    kg.variants[i] = source.variants[i]?.Clone() ?? new EFT.InputSystem.InputSource();
+            }
         }
 
         private static void ClearInputSource(EFT.InputSystem.InputSource? isrc)
@@ -1340,19 +1370,11 @@ namespace FastMenu
                 EFT.InputSystem.EGameKey.PressSlot0, EFT.InputSystem.EGameKey.PressThrowGrenade,
                 EFT.InputSystem.EGameKey.ReleaseTactical, EFT.InputSystem.EGameKey.ChangePointOfView
             };
-            var nonInteractableKeys = new HashSet<EFT.InputSystem.EGameKey>();
-            try
+            var nonInteractableKeys = new HashSet<EFT.InputSystem.EGameKey>
             {
-                var cst = Resources.FindObjectsOfTypeAll<EFT.UI.Settings.ControlSettingsTab>().FirstOrDefault();
-                if (cst != null)
-                {
-                    if (HarmonyLib.AccessTools.Field(typeof(EFT.UI.Settings.ControlSettingsTab), "_forbiddenKeys")?.GetValue(cst) is EFT.InputSystem.EGameKey[] fk)
-                        foreach (var k in fk) forbiddenKeys.Add(k);
-                    if (HarmonyLib.AccessTools.Field(typeof(EFT.UI.Settings.ControlSettingsTab), "_notInteractableKeys")?.GetValue(cst) is EFT.InputSystem.EGameKey[] nik)
-                        foreach (var k in nik) nonInteractableKeys.Add(k);
-                }
-            }
-            catch { }
+                EFT.InputSystem.EGameKey.Escape,
+                EFT.InputSystem.EGameKey.Enter
+            };
 
             var conflictOwners = new Dictionary<string, HashSet<EFT.InputSystem.KeyGroup>>();
             var kgList = new List<EFT.InputSystem.KeyGroup>();
@@ -1361,7 +1383,8 @@ namespace FastMenu
                 if (rawKg is not EFT.InputSystem.KeyGroup kg) continue;
                 if (forbiddenKeys.Contains(kg.keyName)) continue;
 
-                if (EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(kg.keyName))
+                bool isQuickSlot = kg.keyName >= EFT.InputSystem.EGameKey.Slot4 && kg.keyName <= EFT.InputSystem.EGameKey.Slot0;
+                if (!isQuickSlot && EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(kg.keyName))
                     kg.pressType = EFT.InputSystem.ECommandExtension.GetSpecificPressType(kg.keyName);
                 else if (kg.variants != null && kg.variants.Any(v => v != null && v.isAxis))
                     kg.pressType = EFT.InputSystem.EPressType.Press;
@@ -1447,11 +1470,13 @@ namespace FastMenu
                     }
 
                     // Axis binds (mouse wheel) only work with EPressType.Press in EFT's InputManager
-                    if (EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(capturedKg.keyName))
+                    bool isQs = capturedKg.keyName >= EFT.InputSystem.EGameKey.Slot4 && capturedKg.keyName <= EFT.InputSystem.EGameKey.Slot0;
+                    if (!isQs && EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(capturedKg.keyName))
                         capturedKg.pressType = EFT.InputSystem.ECommandExtension.GetSpecificPressType(capturedKg.keyName);
                     else if (capturedKg.variants.Any(v => v != null && v.isAxis))
                         capturedKg.pressType = EFT.InputSystem.EPressType.Press;
 
+                    SyncCompanionKeyGroups(keyControls, capturedKg);
                     ApplyAndSaveControls(ukbObj, null);
                     RebuildList();
                 }
@@ -1488,6 +1513,7 @@ namespace FastMenu
                     {
                         foreach (var v in capturedKg.variants)
                             ClearInputSource(v);
+                        SyncCompanionKeyGroups(keyControls, capturedKg);
                         ApplyAndSaveControls(ukbObj, null);
                         RebuildList();
                     } : null);
@@ -1501,13 +1527,14 @@ namespace FastMenu
                 // PressType button (respects EFT's IsPressTypeSelectionAllowed, IsPressTypeSpecific, empty state, and axis binds)
                 bool isRowEmpty = capturedKg.variants.All(v => v == null || v.IsEmpty);
                 bool hasAxisBind = capturedKg.variants.Any(v => v != null && v.isAxis);
-                bool isSpecificPress = EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(capturedKg.keyName);
+                bool isQuickSlotRow = capturedKg.keyName >= EFT.InputSystem.EGameKey.Slot4 && capturedKg.keyName <= EFT.InputSystem.EGameKey.Slot0;
+                bool isSpecificPress = !isQuickSlotRow && EFT.InputSystem.ECommandExtension.IsPressTypeSpecific(capturedKg.keyName);
                 bool canChangePress = isEditable &&
                                       !isRowEmpty &&
                                       !hasAxisBind &&
-                                      !isSpecificPress &&
-                                      capturedKg.PressTypeAvailable &&
-                                      EFT.InputSystem.ECommandExtension.IsPressTypeSelectionAllowed(capturedKg.keyName);
+                                      (isQuickSlotRow || (!isSpecificPress &&
+                                                          capturedKg.PressTypeAvailable &&
+                                                          EFT.InputSystem.ECommandExtension.IsPressTypeSelectionAllowed(capturedKg.keyName)));
 
                 string pressBtnLabel = isRowEmpty ? "—" : FormatPressType(capturedKg.pressType);
                 TextMeshProUGUI? pressTxt = null;
@@ -1525,6 +1552,7 @@ namespace FastMenu
                         int idx = Array.IndexOf(allowedPress, capturedKg.pressType);
                         var next = allowedPress[(idx + 1 + allowedPress.Length) % allowedPress.Length];
                         capturedKg.pressType = next;
+                        SyncCompanionKeyGroups(keyControls, capturedKg);
                         ApplyAndSaveControls(ukbObj, null);
                         if (pressTxt != null) pressTxt.text = FormatPressType(next);
                         RebuildList();

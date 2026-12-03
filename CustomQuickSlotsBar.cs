@@ -32,7 +32,41 @@ namespace FastMenu
             ("0", EBoundItem.Item10, true)
         };
 
-        internal static string GetGameKeyShortLabel(EFT.InputSystem.EGameKey gameKey, string fallback)
+        internal static string GetPressTypeShortLetter(EFT.InputSystem.EPressType pt) => pt switch
+        {
+            EFT.InputSystem.EPressType.Press => Loc.T("-н.", "-p."),
+            EFT.InputSystem.EPressType.Release => Loc.T("-о.", "-r."),
+            EFT.InputSystem.EPressType.Continuous => Loc.T("-з.", "-c."),
+            EFT.InputSystem.EPressType.DoubleClick => Loc.T("-д.", "-d."),
+            _ => ""
+        };
+
+        private static string FormatVariantsFirstKey(EFT.InputSystem.KeyGroup? kg)
+        {
+            if (kg?.variants == null || kg.variants.Count == 0) return "";
+            var v = kg.variants[0];
+            if (v?.keyCode == null || v.keyCode.Count == 0) return "";
+            var nonEmpty = new List<string>();
+            foreach (var k in v.keyCode)
+            {
+                if (k != KeyCode.None)
+                {
+                    string s = k switch
+                    {
+                        KeyCode.Mouse0 => "LMB",
+                        KeyCode.Mouse1 => "RMB",
+                        KeyCode.Mouse2 => "MMB",
+                        >= KeyCode.Alpha0 and <= KeyCode.Alpha9 => ((int)(k - KeyCode.Alpha0)).ToString(),
+                        >= KeyCode.Keypad0 and <= KeyCode.Keypad9 => $"N{(int)(k - KeyCode.Keypad0)}",
+                        _ => k.ToString()
+                    };
+                    nonEmpty.Add(s);
+                }
+            }
+            return nonEmpty.Count > 0 ? string.Join("+", nonEmpty) : "";
+        }
+
+        internal static string GetGameKeyShortLabel(EFT.InputSystem.EGameKey gameKey, string fallback, bool includePressLetter = false)
         {
             try
             {
@@ -42,17 +76,21 @@ namespace FastMenu
                 {
                     foreach (var kg in list)
                     {
-                        if (kg == null || kg.keyName != gameKey || kg.variants == null || kg.variants.Count == 0) continue;
-                        var v = kg.variants[0];
-                        if (v?.keyCode == null || v.keyCode.Count == 0) continue;
-                        var nonEmpty = new List<string>();
-                        foreach (var k in v.keyCode)
+                        if (kg == null || kg.keyName != gameKey) continue;
+                        string baseKey = FormatVariantsFirstKey(kg);
+                        if (!string.IsNullOrEmpty(baseKey))
                         {
-                            if (k != KeyCode.None)
-                                nonEmpty.Add(k.ToString().Replace("Alpha", "").Replace("Keypad", ""));
+                            if (!includePressLetter) return baseKey;
+                            int sameKeyCount = 0;
+                            foreach (var other in list)
+                            {
+                                if (other == null) continue;
+                                if (other.keyName < EFT.InputSystem.EGameKey.Slot4 || other.keyName > EFT.InputSystem.EGameKey.Slot0) continue;
+                                if (string.Equals(FormatVariantsFirstKey(other), baseKey, StringComparison.Ordinal))
+                                    sameKeyCount++;
+                            }
+                            return sameKeyCount > 1 ? baseKey + GetPressTypeShortLetter(kg.pressType) : baseKey;
                         }
-                        if (nonEmpty.Count > 0)
-                            return string.Join("+", nonEmpty);
                     }
                 }
             }
@@ -64,6 +102,10 @@ namespace FastMenu
         private TMP_FontAsset? _font;
         private readonly Dictionary<EBoundItem, Image> _slotIcons = new();
         private readonly Dictionary<EBoundItem, TextMeshProUGUI> _slotCounts = new();
+        private readonly Dictionary<EBoundItem, (TextMeshProUGUI Label, string Fallback)> _slotLabels = new();
+        private static readonly Dictionary<EFT.InputSystem.EGameKey, float> _lastTapTime = new();
+        private static readonly Dictionary<EFT.InputSystem.EGameKey, float> _holdStartTime = new();
+        private static readonly HashSet<EFT.InputSystem.EGameKey> _holdTriggered = new();
         internal static readonly Dictionary<EBoundItem, string> SharedMemoryTemplateIds = new();
         internal static readonly Dictionary<EBoundItem, Item> SharedMemoryItems = new();
         private readonly HashSet<InventoryController> _subscribedControllers = new();
@@ -139,19 +181,13 @@ namespace FastMenu
                 lblGo.transform.SetParent(slotGo.transform, false);
                 var lrt = lblGo.GetComponent<RectTransform>();
                 lrt.anchorMin = new Vector2(0.08f, 0.60f);
-                lrt.anchorMax = new Vector2(0.55f, 0.96f);
+                lrt.anchorMax = new Vector2(0.85f, 0.96f);
                 lrt.offsetMin = Vector2.zero;
                 lrt.offsetMax = Vector2.zero;
                 var ltmp = lblGo.GetComponent<TextMeshProUGUI>();
                 if (_font != null) ltmp.font = _font;
-                ltmp.text = key switch
-                {
-                    EBoundItem.ItemV => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Knife, label),
-                    EBoundItem.Item1 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.SecondaryWeapon, label),
-                    EBoundItem.Item2 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponFirst, label),
-                    EBoundItem.Item3 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponSecond, label),
-                    _ => label
-                };
+                _slotLabels[key] = (ltmp, label);
+                ltmp.text = ResolveSlotLabel(key, label);
                 ltmp.fontSize = 11f;
                 ltmp.alignment = TextAlignmentOptions.TopLeft;
                 ltmp.color = new Color(0.68f, 0.65f, 0.56f, 1f);
@@ -198,10 +234,118 @@ namespace FastMenu
                             ForgetBind(capturedKey);
                             _invController.UnbindItem(capturedKey, null);
                             Refresh();
+                CustomDragState.OnRefreshRequested?.Invoke();
                         }
                     };
                 }
             }
+        }
+
+        internal static string ResolveSlotLabel(EBoundItem key, string fallback) => key switch
+        {
+            EBoundItem.ItemV => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Knife, fallback),
+            EBoundItem.Item1 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.SecondaryWeapon, fallback),
+            EBoundItem.Item2 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponFirst, fallback),
+            EBoundItem.Item3 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponSecond, fallback),
+            EBoundItem.Item4 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot4, fallback, true),
+            EBoundItem.Item5 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot5, fallback, true),
+            EBoundItem.Item6 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot6, fallback, true),
+            EBoundItem.Item7 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot7, fallback, true),
+            EBoundItem.Item8 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot8, fallback, true),
+            EBoundItem.Item9 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot9, fallback, true),
+            EBoundItem.Item10 => GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Slot0, fallback, true),
+            _ => fallback
+        };
+
+        internal static bool IsGameKeyTriggered(EFT.InputSystem.EGameKey gameKey, KeyCode fallback1, KeyCode fallback2)
+        {
+            try
+            {
+                var sm = Comfort.Common.Singleton<EFT.Settings.SettingsManager>.Instance;
+                var list = sm?.Control?.Settings?.UserKeyBindings?.Value;
+                if (list != null)
+                {
+                    foreach (var kg in list)
+                    {
+                        if (kg == null || kg.keyName != gameKey || kg.variants == null) continue;
+                        bool anyBound = false;
+                        foreach (var v in kg.variants)
+                        {
+                            if (v?.keyCode == null || v.keyCode.Count == 0) continue;
+                            var nonNone = new List<KeyCode>();
+                            foreach (var k in v.keyCode)
+                            {
+                                if (k != KeyCode.None) nonNone.Add(k);
+                            }
+                            if (nonNone.Count == 0) continue;
+                            anyBound = true;
+
+                            bool CheckChord(EFT.InputSystem.EPressType pt)
+                            {
+                                if (nonNone.Count == 1)
+                                {
+                                    KeyCode k = nonNone[0];
+                                    switch (pt)
+                                    {
+                                        case EFT.InputSystem.EPressType.Release:
+                                            return Input.GetKeyUp(k);
+                                        case EFT.InputSystem.EPressType.DoubleClick:
+                                            if (Input.GetKeyDown(k))
+                                            {
+                                                float now = Time.unscaledTime;
+                                                if (_lastTapTime.TryGetValue(gameKey, out float prev) && (now - prev) <= 0.35f)
+                                                {
+                                                    _lastTapTime.Remove(gameKey);
+                                                    return true;
+                                                }
+                                                _lastTapTime[gameKey] = now;
+                                            }
+                                            return false;
+                                        case EFT.InputSystem.EPressType.Continuous:
+                                            if (Input.GetKeyDown(k))
+                                            {
+                                                _holdStartTime[gameKey] = Time.unscaledTime;
+                                                _holdTriggered.Remove(gameKey);
+                                            }
+                                            if (Input.GetKey(k) && !_holdTriggered.Contains(gameKey) &&
+                                                _holdStartTime.TryGetValue(gameKey, out float hs) && (Time.unscaledTime - hs) >= 0.25f)
+                                            {
+                                                _holdTriggered.Add(gameKey);
+                                                return true;
+                                            }
+                                            if (Input.GetKeyUp(k))
+                                            {
+                                                _holdStartTime.Remove(gameKey);
+                                                _holdTriggered.Remove(gameKey);
+                                            }
+                                            return false;
+                                        default:
+                                            return Input.GetKeyDown(k);
+                                    }
+                                }
+                                else
+                                {
+                                    bool allHeld = true;
+                                    bool anyDown = false;
+                                    bool anyUp = false;
+                                    foreach (var k in nonNone)
+                                    {
+                                        if (Input.GetKeyDown(k)) anyDown = true;
+                                        if (Input.GetKeyUp(k)) anyUp = true;
+                                        if (!Input.GetKey(k) && !Input.GetKeyUp(k)) { allHeld = false; }
+                                    }
+                                    return pt == EFT.InputSystem.EPressType.Release ? (anyUp && allHeld) : (allHeld && anyDown);
+                                }
+                            }
+
+                            if (CheckChord(kg.pressType)) return true;
+                        }
+                        if (anyBound) return false;
+                    }
+                }
+            }
+            catch { }
+            return Input.GetKeyDown(fallback1) || Input.GetKeyDown(fallback2);
         }
 
         private void Update()
@@ -214,13 +358,13 @@ namespace FastMenu
             if (selGo != null && selGo.GetComponent<TMP_InputField>() != null) return;
 
             EBoundItem? pressedKey = null;
-            if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) pressedKey = EBoundItem.Item4;
-            else if (Input.GetKeyDown(KeyCode.Alpha5) || Input.GetKeyDown(KeyCode.Keypad5)) pressedKey = EBoundItem.Item5;
-            else if (Input.GetKeyDown(KeyCode.Alpha6) || Input.GetKeyDown(KeyCode.Keypad6)) pressedKey = EBoundItem.Item6;
-            else if (Input.GetKeyDown(KeyCode.Alpha7) || Input.GetKeyDown(KeyCode.Keypad7)) pressedKey = EBoundItem.Item7;
-            else if (Input.GetKeyDown(KeyCode.Alpha8) || Input.GetKeyDown(KeyCode.Keypad8)) pressedKey = EBoundItem.Item8;
-            else if (Input.GetKeyDown(KeyCode.Alpha9) || Input.GetKeyDown(KeyCode.Keypad9)) pressedKey = EBoundItem.Item9;
-            else if (Input.GetKeyDown(KeyCode.Alpha0) || Input.GetKeyDown(KeyCode.Keypad0)) pressedKey = EBoundItem.Item10;
+            if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot4, KeyCode.Alpha4, KeyCode.Keypad4)) pressedKey = EBoundItem.Item4;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot5, KeyCode.Alpha5, KeyCode.Keypad5)) pressedKey = EBoundItem.Item5;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot6, KeyCode.Alpha6, KeyCode.Keypad6)) pressedKey = EBoundItem.Item6;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot7, KeyCode.Alpha7, KeyCode.Keypad7)) pressedKey = EBoundItem.Item7;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot8, KeyCode.Alpha8, KeyCode.Keypad8)) pressedKey = EBoundItem.Item8;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot9, KeyCode.Alpha9, KeyCode.Keypad9)) pressedKey = EBoundItem.Item9;
+            else if (IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot0, KeyCode.Alpha0, KeyCode.Keypad0)) pressedKey = EBoundItem.Item10;
 
             if (pressedKey.HasValue)
             {
@@ -258,6 +402,7 @@ namespace FastMenu
                 RememberBind(key, item);
                 _ = _invController.TryRunNetworkTransaction(res, null);
                 Refresh();
+                CustomDragState.OnRefreshRequested?.Invoke();
             }
         }
 
@@ -307,7 +452,17 @@ namespace FastMenu
                 {
                     cnt.text = item != null && item.StackObjectsCount > 1 ? item.StackObjectsCount.ToString() : "";
                 }
+                if (_slotLabels.TryGetValue(key, out var lblPair) && lblPair.Label != null)
+                {
+                    string nextLbl = ResolveSlotLabel(key, lblPair.Fallback);
+                    if (lblPair.Label.text != nextLbl) lblPair.Label.text = nextLbl;
+                }
             }
+        }
+
+        private void OnEnable()
+        {
+            if (_invController != null) Refresh();
         }
 
         private Item? GetDisplayItemForSlot(EBoundItem key)

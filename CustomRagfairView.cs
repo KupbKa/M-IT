@@ -132,29 +132,17 @@ namespace FastMenu
                 var bg = _myOffersBtn.GetComponent<Image>();
                 if (bg != null)
                 {
-                    if (FastMenuUI.IsRagfairBlinkActive)
-                    {
-                        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.8f);
-                        bg.color = Color.Lerp(FastMenuWidgets.BtnNormal, new Color(0.16f, 0.44f, 0.16f, 1f), pulse);
-                    }
-                    else
-                    {
-                        var rfSlot = _session?.RagFair;
-                        int myCount = rfSlot?.MyOffersCount ?? 0;
-                        int maxCount = rfSlot?.MaxOffersCount ?? 0;
-                        bool isMax = maxCount > 0 && myCount >= maxCount;
-                        bg.color = isMax ? new Color(0.55f, 0.14f, 0.12f, 1f) : FastMenuWidgets.BtnNormal;
-                    }
+                    var rfSlot = _session?.RagFair;
+                    int myCount = rfSlot?.MyOffersCount ?? 0;
+                    int maxCount = rfSlot?.MaxOffersCount ?? 0;
+                    bool isMax = maxCount > 0 && myCount >= maxCount;
+                    bg.color = isMax ? new Color(0.55f, 0.14f, 0.12f, 1f) : FastMenuWidgets.BtnNormal;
                 }
             }
-            if (_collectAllBtn != null && _collectAllBtn.gameObject.activeSelf && _lastReturnedItems.Count > 0)
+            if (_collectAllBtn != null)
             {
                 var cImg = _collectAllBtn.GetComponent<Image>();
-                if (cImg != null)
-                {
-                    float pulse = Mathf.PingPong(Time.unscaledTime * 2.4f, 1f);
-                    cImg.color = Color.Lerp(FastMenuWidgets.BtnActive, new Color(0.55f, 0.45f, 0.14f, 1f), pulse);
-                }
+                if (cImg != null) cImg.color = FastMenuWidgets.BtnActive;
             }
             if (_pendingSearchAt > 0f && Time.unscaledTime >= _pendingSearchAt)
             {
@@ -1485,8 +1473,11 @@ namespace FastMenu
             foreach (var p in packed)
             {
                 var captured = p.Entry;
+                string retLbl = IsMoneyTemplate(captured.StringTemplateId)
+                    ? $"{captured.StackObjectsCount:N0}"
+                    : Loc.Eft("TAKE", "ЗАБРАТЬ", "TAKE");
                 var tile = FastMenuWidgets.SpawnStashStyleTile(_offersContent, captured, p.X, p.Y + startRow, p.W, p.H, cell, _font,
-                    Loc.Eft("TAKE", "ЗАБРАТЬ", "TAKE"), FastMenuWidgets.TextGreen, async () =>
+                    retLbl, FastMenuWidgets.TextGreen, async () =>
                     {
                         if (await CustomMessagesView.ClaimAttachmentItemAsync(invCtrl, captured))
                         {
@@ -2062,11 +2053,17 @@ namespace FastMenu
             {
                 var captured = p.Entry;
                 bool isBarterOffer = IsBarterOffer(captured);
-                string cardLbl = isBarterOffer ? Loc.T("⇄ ОБМЕН", "⇄ BARTER") : $"{captured.RequirementsCost:N0} ₽";
+                string cardLbl = isBarterOffer ? Loc.T("⇄ ОБМЕН", "⇄ BARTER") : FormatOfferPrice(captured);
                 Color cardBorder = isBarterOffer ? new Color(0.32f, 0.76f, 0.92f, 0.95f) : FastMenuWidgets.BorderOlive;
                 var tile = FastMenuWidgets.SpawnStashStyleTile(
                     _offersContent, captured.Item, p.X, p.Y, p.W, p.H, cell, _font,
                     cardLbl, cardBorder, () => ShowBuyConfirm(captured));
+                int availCnt = GetMaxOfferBuyCount(captured);
+                string stockStr = captured.UnlimitedCount ? "∞" : availCnt.ToString();
+                var stockTmp = FastMenuWidgets.CreateText(tile.transform, _font, stockStr, 9.5f,
+                    new Vector2(0.05f, 0.52f), new Vector2(0.95f, 0.72f),
+                    TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
+                stockTmp.raycastTarget = false;
                 var hover = tile.AddComponent<RagfairOfferHover>();
                 hover.Item = captured.Item;
                 hover.Offer = captured;
@@ -2536,6 +2533,30 @@ namespace FastMenu
             }
         }
 
+        private static void GetOfferUnitPriceAndSymbol(EFT.UI.Ragfair.Offer? offer, out long unitAmt, out string sym)
+        {
+            unitAmt = offer?.RequirementsCost ?? 0;
+            sym = "₽";
+            if (offer?.Requirements == null || offer.Requirements.Length == 0) return;
+            var req = offer.Requirements[0];
+            if (req != null && IsMoneyTemplate(req.TemplateId))
+            {
+                sym = req.TemplateId switch
+                {
+                    "5696686a4bdc2da3298b456a" => "$",
+                    "569668774bdc2da2298b4568" => "€",
+                    _ => "₽"
+                };
+                if (req.IntCount > 0) unitAmt = req.IntCount;
+            }
+        }
+
+        private static string FormatOfferPrice(EFT.UI.Ragfair.Offer? offer)
+        {
+            GetOfferUnitPriceAndSymbol(offer, out long unitAmt, out string sym);
+            return $"{unitAmt:N0} {sym}";
+        }
+
         private static bool IsMoneyTemplate(string? tplId) =>
             tplId == "5449016a4bdc2d6f028b456f"
             || tplId == "5696686a4bdc2da3298b456a"
@@ -2604,8 +2625,9 @@ namespace FastMenu
                 new Vector2(0.28f, 0.35f), new Vector2(0.72f, 0.65f),
                 new Color(0.05f, 0.055f, 0.065f, 0.99f), FastMenuWidgets.BorderOlive);
 
+            string priceStr = FormatOfferPrice(offer);
             FastMenuWidgets.CreateText(_confirmPopup.transform, _font,
-                Loc.T($"<size=15><color=#E0C060>ПОДТВЕРЖДЕНИЕ ПОКУПКИ</color></size>\n\n{offer.Item?.LocalizedName()}\nЦена: {offer.RequirementsCost:N0} ₽", $"<size=15><color=#E0C060>PURCHASE CONFIRMATION</color></size>\n\n{offer.Item?.LocalizedName()}\nPrice: {offer.RequirementsCost:N0} ₽"),
+                Loc.T($"<size=15><color=#E0C060>ПОДТВЕРЖДЕНИЕ ПОКУПКИ</color></size>\n\n{offer.Item?.LocalizedName()}\nЦена: {priceStr}", $"<size=15><color=#E0C060>PURCHASE CONFIRMATION</color></size>\n\n{offer.Item?.LocalizedName()}\nPrice: {priceStr}"),
                 13f, new Vector2(0.05f, 0.35f), new Vector2(0.95f, 0.92f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
@@ -2649,9 +2671,9 @@ namespace FastMenu
             clrt.offsetMin = Vector2.zero;
             clrt.offsetMax = Vector2.zero;
 
-            long unitPrice = offer.RequirementsCost;
+            GetOfferUnitPriceAndSymbol(offer, out long unitPrice, out string curSym);
             var totalLbl = FastMenuWidgets.CreateText(_qtyPopup.transform, _font,
-                Loc.T($"Итого: {unitPrice:N0} ₽ (макс. {maxCount})", $"Total: {unitPrice:N0} ₽ (max {maxCount})"), 12.5f,
+                Loc.T($"Итого: {unitPrice:N0} {curSym} (макс. {maxCount})", $"Total: {unitPrice:N0} {curSym} (max {maxCount})"), 12.5f,
                 new Vector2(0.05f, 0.62f), new Vector2(0.95f, 0.78f), TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
             var inpBox = FastMenuWidgets.CreatePanel("QtyInputBox", _qtyPopup.transform,
@@ -2692,7 +2714,7 @@ namespace FastMenu
             bool sync = false;
             void UpdateTotal(int q)
             {
-                totalLbl.text = Loc.T($"Итого: {(unitPrice * q):N0} ₽ (макс. {maxCount})", $"Total: {(unitPrice * q):N0} ₽ (max {maxCount})");
+                totalLbl.text = Loc.T($"Итого: {(unitPrice * q):N0} {curSym} (макс. {maxCount})", $"Total: {(unitPrice * q):N0} {curSym} (max {maxCount})");
             }
 
             int initQty = Math.Min(maxCount, Math.Max(1, offer.Item?.StackMaxSize ?? 60));
@@ -2786,12 +2808,14 @@ namespace FastMenu
                 }
             }
 
-            if (offer.Item is Ammo && quantity < 0)
+            bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (quantity < 0 && !IsBarterOffer(offer) && (offer.Item is Ammo || shiftHeld))
             {
                 int maxAvail = GetMaxOfferBuyCount(offer);
-                if (maxAvail > 1)
+                if (maxAvail > 1 && offer.Item != null)
                 {
-                    ShowRagfairQuantityPopup(offer, maxAvail, qty => PurchaseOffer(offer, targetX, targetY, rot, qty));
+                    CustomTradersView.OpenQuantityPopup(transform.root, _font, offer.Item, maxAvail, offer.RequirementsCost, "₽",
+                        qty => PurchaseOffer(offer, targetX, targetY, rot, qty));
                     return;
                 }
             }
@@ -2836,8 +2860,10 @@ namespace FastMenu
             };
 
             FastMenuPlugin.Log.LogInfo($"[FastMenu] RagfairPurchase: item={offer.Item?.LocalizedShortName()} x{buyQty}, cost={offer.RequirementsCost * buyQty}");
+            ModTrace.Log("RAGFAIR_BUY", $"Start offer={offer.Id} item={offer.Item?.LocalizedShortName()} x{buyQty} cost={offer.RequirementsCost * buyQty}");
             _statusText.text = Loc.T("Покупка...", "Purchasing...");
             var res = await _session.RagFair.Purchase(toPurchase);
+            ModTrace.Log("RAGFAIR_BUY", $"Result offer={offer.Id} succeed={res.Succeed} err={res.Error}");
             if (res.Failed && CustomDragState.PurgeDeadPaymentStackFromError(res.Error, invController))
             {
                 itemRefs = await CustomDragState.BuildExactRagfairRefsAsync(invController, offer, buyQty);

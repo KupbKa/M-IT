@@ -242,19 +242,21 @@ namespace FastMenu
             return Loc.T($"Готово! Крафт в «{GetSelectedAreaTitle()}» завершён ({finishedCount}) — можно забирать.", $"Done! Craft in \"{GetSelectedAreaTitle()}\" finished ({finishedCount}) — ready to collect.");
         }
 
-        internal static bool HasReadyProduction(IEftSession? session)
+        internal static int GetReadyProductionCount(IEftSession? session)
         {
             var prodDict = session?.Profile?.Hideout?.Production;
-            if (prodDict == null) return false;
+            if (prodDict == null) return 0;
+            int cnt = 0;
             foreach (var kv in prodDict)
             {
                 var pd = kv.Value;
-                if (pd == null) continue;
-                if (IsProductionProgressDone(pd, kv.Key))
-                    return true;
+                if (pd != null && IsProductionProgressDone(pd, kv.Key))
+                    cnt++;
             }
-            return false;
+            return cnt;
         }
+
+        internal static bool HasReadyProduction(IEftSession? session) => GetReadyProductionCount(session) > 0;
 
         internal static string GetReadyProductionTooltip(IEftSession? session)
         {

@@ -320,13 +320,15 @@ namespace FastMenu
                 {
                     var captured = q;
                     string qTitle = Loc.QuestName(q);
+                    if (TryGetQuestRemainingSeconds(q, out long remSec, out _))
+                        qTitle = $"{qTitle}  <color=#9E9888>{FormatQuestRemainingShort(remSec)}</color>";
                     Color textColor = FastMenuWidgets.TextBeige;
                     if (mode == 0)
                     {
                         if (q.QuestStatus == EQuestStatus.AvailableForFinish)
                             textColor = FastMenuWidgets.TextGreen;
                         else if (q.QuestStatus == EQuestStatus.Started && HasHandoverItemsInStash(q, stashItems))
-                            textColor = FastMenuWidgets.TextGold;
+                            textColor = new Color(0.22f, 0.82f, 0.94f, 1f);
                     }
 
                     var btn = FastMenuWidgets.CreateButton(_listContent, _font, qTitle, 12f,
@@ -536,27 +538,36 @@ namespace FastMenu
             return (avail, active, done);
         }
 
-        private float _nextSubtabBlinkCheck;
-        private bool _blinkAvail, _blinkActive;
-
         private void Update()
         {
-            if (Time.unscaledTime >= _nextSubtabBlinkCheck)
-            {
-                _nextSubtabBlinkCheck = Time.unscaledTime + 0.35f;
-                (_blinkAvail, _blinkActive, _) = GetSubtabBlinkFlags(_questController, CustomDragState.InvController);
-            }
-            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.8f);
-            var blinkColor = new Color(0.16f, 0.44f, 0.16f, 1f);
             var hdrBase = new Color(0.11f, 0.12f, 0.13f, 1f);
-            void ApplyBlink(int mode, bool blink)
+            foreach (var mode in new[] { 1, 0, 2 })
             {
-                if (!_sectionHeaderImages.TryGetValue(mode, out var img) || img == null) return;
-                img.color = blink ? Color.Lerp(hdrBase, blinkColor, pulse) : hdrBase;
+                if (_sectionHeaderImages.TryGetValue(mode, out var img) && img != null && img.color != hdrBase)
+                    img.color = hdrBase;
             }
-            ApplyBlink(1, _blinkAvail);
-            ApplyBlink(0, _blinkActive);
-            ApplyBlink(2, false);
+        }
+
+        internal static (int Available, int Handover, int Finish) GetNavCounts(QuestController? qc, InventoryController? inv)
+        {
+            if (qc?.Quests == null) return (0, 0, 0);
+            int avail = 0, handover = 0, finish = 0;
+            var stash = inv?.Inventory?.Stash;
+            List<Item>? stashItems = null;
+            foreach (var q in qc.Quests)
+            {
+                if (q == null) continue;
+                if (IsInRaidOnlyTrader(q.Template?.TraderId)) continue;
+                if (q.QuestStatus == EQuestStatus.AvailableForStart) avail++;
+                else if (q.QuestStatus == EQuestStatus.AvailableForFinish) finish++;
+                else if (q.QuestStatus == EQuestStatus.Started)
+                {
+                    stashItems ??= stash != null ? stash.GetAllItems().Where(it => it != null && it != stash).ToList() : new List<Item>();
+                    if (HasHandoverItemsInStash(q, stashItems))
+                        handover++;
+                }
+            }
+            return (avail, handover, finish);
         }
 
         internal static bool HasBlinkCondition(QuestController? qc, InventoryController? inv)
@@ -629,6 +640,32 @@ namespace FastMenu
             }
         }
 
+        private static bool TryGetQuestRemainingSeconds(Quest? q, out long remSec, out long expUnix)
+        {
+            remSec = 0;
+            expUnix = 0;
+            if (q == null || q.QuestStatus == EQuestStatus.Success || q.QuestStatus == EQuestStatus.Fail)
+                return false;
+            long rawExp = q is EFT.Quests.DailyQuest dq && dq.ExpirationDate > 0 ? dq.ExpirationDate : q.FailTime;
+            if (rawExp <= 1_000_000_000L) return false;
+            expUnix = rawExp;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            remSec = Math.Max(0L, expUnix - now);
+            return true;
+        }
+
+        private static string FormatQuestRemainingShort(long remSec)
+        {
+            if (remSec <= 0) return Loc.T("0м", "0m");
+            long days = remSec / 86400;
+            long hours = (remSec % 86400) / 3600;
+            long mins = (remSec % 3600) / 60;
+            if (days > 0) return Loc.T($"{days}д {hours}ч", $"{days}d {hours}h");
+            if (hours > 0) return Loc.T($"{hours}ч {mins}м", $"{hours}h {mins}m");
+            if (mins > 0) return Loc.T($"{mins}м", $"{mins}m");
+            return Loc.T("<1м", "<1m");
+        }
+
         private void SelectQuest(Quest q)
         {
             _selectedQuest = q;
@@ -643,7 +680,16 @@ namespace FastMenu
                 EQuestStatus.Fail => Loc.T("Провален", "Failed"),
                 _ => q.QuestStatus.ToString()
             };
-            _detailBody.text = $"<color=#9E9888>{Loc.T("Статус:", "Status:")}</color> {statusRu}\n<color=#E0C060>{Loc.T("ЗАДАЧИ:", "TASKS:")}</color>";
+            string expLine = "";
+            if (TryGetQuestRemainingSeconds(q, out long remSec, out long expUnix))
+            {
+                var expLocal = DateTimeOffset.FromUnixTimeSeconds(expUnix).LocalDateTime;
+                string remShort = FormatQuestRemainingShort(remSec);
+                expLine = remSec > 0
+                    ? $"\n<color=#E0A850>{Loc.T("Оперативное задание — закончится через:", "Operational task — expires in:")} {remShort} ({expLocal:dd.MM HH:mm})</color>"
+                    : $"\n<color=#E05050>{Loc.T("Оперативное задание — время на выполнение истекло", "Operational task — expired")}</color>";
+            }
+            _detailBody.text = $"<color=#9E9888>{Loc.T("Статус:", "Status:")}</color> {statusRu}{expLine}\n<color=#E0C060>{Loc.T("ЗАДАЧИ:", "TASKS:")}</color>";
 
             for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
                 Destroy(_conditionsContainer.GetChild(i).gameObject);

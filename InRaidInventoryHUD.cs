@@ -45,9 +45,11 @@ namespace FastMenu
         private struct InRaidTileMeta
         {
             public GameObject TileGo;
-            public int X, Y, Stack, MagCount;
+            public int X, Y, Stack, MagCount, BoundKey;
             public ItemRotation Rot;
-            public bool Examined, Unknown, Searching, HasChildren;
+            public bool Examined, Unknown, Searching, HasChildren, CheckingMag, CheckedMag;
+            public string DurKey;
+            public string IconKey;
         }
 
         private bool _enemyRigOpen;
@@ -57,7 +59,7 @@ namespace FastMenu
         private readonly List<(EFT.InventoryLogic.Grid Grid, RectTransform Rt, RectTransform PrevRt, Image PrevImg)> _gridPreviews = new();
         private readonly Dictionary<string, (RectTransform Trt, RectTransform GridRt)> _gridTileById = new();
         private readonly List<(EFT.InventoryLogic.Grid Grid, RectTransform GridRt, Dictionary<string, InRaidTileMeta> Tiles)> _renderedGrids = new();
-        private readonly List<(Slot? Slot, string? ItemId)> _trackedSlots = new();
+        private readonly List<(Slot? Slot, string? ItemId, string IconKey, Image? IconImg)> _trackedSlots = new();
         private readonly List<(EBodyPart Part, string Label, Image Fill, TextMeshProUGUI Text)> _liveHpBars = new();
         private TextMeshProUGUI? _liveSummaryHpTxt;
         private float _nextHpEffectRefreshAt;
@@ -205,21 +207,62 @@ namespace FastMenu
         private static Item? _activeSearchItem;
         private static CompoundItem? _activeSearchContainer;
         private static string? _checkingMagId;
+        private static Magazine? _checkingMagObj;
+        private static InventoryController? _checkingMagCtrl;
         private static float _checkingMagElapsed;
-        private const float CheckingMagDuration = 1.8f;
+        private static float _checkingMagDuration = 1.8f;
 
         public static float GetItemElapsedProgress(string? itemId) =>
             !string.IsNullOrEmpty(itemId) && _searchElapsedByItemId.TryGetValue(itemId, out float el) ? el : 0f;
 
         public static float GetMagCheckProgress(string? magId) =>
-            !string.IsNullOrEmpty(magId) && _checkingMagId == magId ? Mathf.Clamp01(_checkingMagElapsed / CheckingMagDuration) : 0f;
+            !string.IsNullOrEmpty(magId) && _checkingMagId == magId
+                ? Mathf.Min(0.98f, Mathf.Clamp01(_checkingMagElapsed / Mathf.Max(0.2f, _checkingMagDuration)))
+                : 0f;
 
-        public static void NotifyMagazineCheckStarted(Magazine? mag)
+        public static (string? MagId, string? MagName, float Ratio) GetActiveMagCheckHudInfo()
         {
-            if (mag == null) return;
+            if (string.IsNullOrEmpty(_checkingMagId)) return (null, null, 0f);
+            float ratio = Mathf.Min(0.98f, Mathf.Clamp01(_checkingMagElapsed / Mathf.Max(0.2f, _checkingMagDuration)));
+            string name = _checkingMagObj != null ? Loc.ItemShortName(_checkingMagObj) : Loc.T("Магазин", "Magazine");
+            return (_checkingMagId, name, ratio);
+        }
+
+        public static void TickExternalMagazineCheck(float dt)
+        {
+            if (string.IsNullOrEmpty(_checkingMagId) || IsOpen) return;
+            _checkingMagElapsed += dt;
+            bool eftDone = _checkingMagObj != null && _checkingMagCtrl != null && _checkingMagCtrl.CheckedMagazine(_checkingMagObj);
+            if (eftDone || _checkingMagElapsed >= _checkingMagDuration + 3.0f)
+            {
+                var doneMag = _checkingMagObj;
+                var doneCtrl = _checkingMagCtrl;
+                _checkingMagId = null;
+                _checkingMagObj = null;
+                _checkingMagCtrl = null;
+                _checkingMagElapsed = 0f;
+                if (doneMag != null && doneCtrl != null && !doneCtrl.CheckedMagazine(doneMag))
+                {
+                    try { doneCtrl.InventoryCheckMagazine(doneMag, true); } catch { }
+                }
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+        }
+
+        public static void StartMagazineCheck(InventoryController? ctrl, Magazine? mag)
+        {
+            if (mag == null || ctrl == null) return;
             _checkingMagId = mag.Id;
+            _checkingMagObj = mag;
+            _checkingMagCtrl = ctrl;
             _checkingMagElapsed = 0f;
+            _checkingMagDuration = Mathf.Max(0.5f, 2.2f * (1f + mag.CheckTimeModifier / 100f));
+            if (!ctrl.CheckedMagazine(mag))
+            {
+                try { ctrl.InventoryCheckMagazine(mag, true); } catch { }
+            }
             if (_instance != null) _instance._dirty = true;
+            CustomDragState.OnRefreshRequested?.Invoke();
         }
 
         private static bool IsItemKnownOrFound(PlayerSearchController? sc, Item? item)
@@ -564,6 +607,8 @@ namespace FastMenu
         private void OnMagChecked()
         {
             _checkingMagId = null;
+            _checkingMagObj = null;
+            _checkingMagCtrl = null;
             _checkingMagElapsed = 0f;
             _dirty = true;
         }
@@ -597,13 +642,13 @@ namespace FastMenu
                 (selGo == null || selGo.GetComponent<TMP_InputField>() == null))
             {
                 EBoundItem? bindKey = null;
-                if (Input.GetKeyDown(KeyCode.Alpha4) || Input.GetKeyDown(KeyCode.Keypad4)) bindKey = EBoundItem.Item4;
-                else if (Input.GetKeyDown(KeyCode.Alpha5) || Input.GetKeyDown(KeyCode.Keypad5)) bindKey = EBoundItem.Item5;
-                else if (Input.GetKeyDown(KeyCode.Alpha6) || Input.GetKeyDown(KeyCode.Keypad6)) bindKey = EBoundItem.Item6;
-                else if (Input.GetKeyDown(KeyCode.Alpha7) || Input.GetKeyDown(KeyCode.Keypad7)) bindKey = EBoundItem.Item7;
-                else if (Input.GetKeyDown(KeyCode.Alpha8) || Input.GetKeyDown(KeyCode.Keypad8)) bindKey = EBoundItem.Item8;
-                else if (Input.GetKeyDown(KeyCode.Alpha9) || Input.GetKeyDown(KeyCode.Keypad9)) bindKey = EBoundItem.Item9;
-                else if (Input.GetKeyDown(KeyCode.Alpha0) || Input.GetKeyDown(KeyCode.Keypad0)) bindKey = EBoundItem.Item10;
+                if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot4, KeyCode.Alpha4, KeyCode.Keypad4)) bindKey = EBoundItem.Item4;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot5, KeyCode.Alpha5, KeyCode.Keypad5)) bindKey = EBoundItem.Item5;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot6, KeyCode.Alpha6, KeyCode.Keypad6)) bindKey = EBoundItem.Item6;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot7, KeyCode.Alpha7, KeyCode.Keypad7)) bindKey = EBoundItem.Item7;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot8, KeyCode.Alpha8, KeyCode.Keypad8)) bindKey = EBoundItem.Item8;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot9, KeyCode.Alpha9, KeyCode.Keypad9)) bindKey = EBoundItem.Item9;
+                else if (CustomQuickSlotsBar.IsGameKeyTriggered(EFT.InputSystem.EGameKey.Slot0, KeyCode.Alpha0, KeyCode.Keypad0)) bindKey = EBoundItem.Item10;
 
                 if (bindKey.HasValue && _invController.IsAtBindablePlace(targetBindItem))
                 {
@@ -628,7 +673,8 @@ namespace FastMenu
                                 _dirty = true;
                             CustomDragState.OnRefreshRequested?.Invoke();
                         });
-                        _dirty = true;
+                        RebuildAll();
+                        CustomDragState.OnRefreshRequested?.Invoke();
                     }
                 }
             }
@@ -677,11 +723,21 @@ namespace FastMenu
             if (!string.IsNullOrEmpty(_checkingMagId))
             {
                 _checkingMagElapsed += Time.unscaledDeltaTime;
-                if (_checkingMagElapsed >= CheckingMagDuration + 1.5f)
+                var chkCtrl = _checkingMagCtrl ?? _invController;
+                bool eftDone = _checkingMagObj != null && chkCtrl != null && chkCtrl.CheckedMagazine(_checkingMagObj);
+                if (eftDone || _checkingMagElapsed >= _checkingMagDuration + 3.0f)
                 {
+                    var doneMag = _checkingMagObj;
                     _checkingMagId = null;
+                    _checkingMagObj = null;
+                    _checkingMagCtrl = null;
                     _checkingMagElapsed = 0f;
+                    if (doneMag != null && chkCtrl != null && !chkCtrl.CheckedMagazine(doneMag))
+                    {
+                        try { chkCtrl.InventoryCheckMagazine(doneMag, true); } catch { }
+                    }
                     _dirty = true;
+                    CustomDragState.OnRefreshRequested?.Invoke();
                 }
             }
 
@@ -851,9 +907,26 @@ namespace FastMenu
             _dirty = false;
         }
 
+        private static string GetItemIconSignature(Item? it)
+        {
+            if (it is not CompoundItem comp) return "";
+            var foldComp = it.GetItemComponent<FoldableComponent>();
+            string foldTag = foldComp != null && foldComp.Folded ? ":F" : "";
+            return $"{it.StringTemplateId}{foldTag}:{string.Join(",", comp.GetAllItems().Where(c => c != null && c != it).Select(c => c.StringTemplateId).OrderBy(s => s))}";
+        }
+
         private InRaidTileMeta BuildInRaidTileMeta(Item it, LocationInGrid loc, GameObject tileGo)
         {
             bool unknown = _searchCtrl != null && it.CurrentAddress != null && !IsItemKnownOrFound(_searchCtrl, it);
+            bool examined = _invController == null || _invController.Examined(it);
+            string durKey = "";
+            if (!unknown && examined)
+            {
+                if (FastMenuWidgets.TryGetEffectiveDurability(it, out float dc, out float dm))
+                    durKey = $"{dc:0}/{dm:0}";
+                else
+                    durKey = FastMenuWidgets.GetItemBottomRightBadge(_invController, it)?.Text ?? "";
+            }
             return new InRaidTileMeta
             {
                 TileGo = tileGo,
@@ -861,23 +934,50 @@ namespace FastMenu
                 Y = loc.y,
                 Rot = loc.r,
                 Stack = it.StackObjectsCount,
-                Examined = _invController == null || _invController.Examined(it),
+                Examined = examined,
                 Unknown = unknown,
                 Searching = unknown && IsItemActivelySearching(it.Id),
                 HasChildren = it is CompoundItem ci && ci.Grids != null && ci.Grids.Any(g => g != null && g.Items.Any()),
-                MagCount = it is Magazine mg ? mg.Count : -1
+                MagCount = it is Magazine mg ? mg.Count : -1,
+                BoundKey = GetQuickSlotBoundNum(_invController, it),
+                CheckingMag = _checkingMagId == it.Id,
+                CheckedMag = it is Magazine mgc && _invController != null && _invController.CheckedMagazine(mgc),
+                DurKey = durKey,
+                IconKey = GetItemIconSignature(it)
             };
+        }
+
+        private static int GetQuickSlotBoundNum(InventoryController? invCtrl, Item? it)
+        {
+            var bound = invCtrl?.Inventory?.FastAccess?.BoundItems;
+            if (bound == null || it == null) return 0;
+            foreach (var kv in bound)
+            {
+                if (kv.Value != null && kv.Value.Id == it.Id)
+                    return (int)kv.Key;
+            }
+            return 0;
         }
 
         private bool TryDifferentialRefresh()
         {
             if (_renderedGrids.Count == 0) return false;
 
-            foreach (var (slot, prevId) in _trackedSlots)
+            for (int i = 0; i < _trackedSlots.Count; i++)
             {
+                var (slot, prevId, prevIconKey, prevIconImg) = _trackedSlots[i];
                 string curId = slot?.ContainedItem?.Id ?? "";
                 if (curId != (prevId ?? ""))
                     return false;
+                if (!string.IsNullOrEmpty(curId) && prevIconImg != null && slot?.ContainedItem != null)
+                {
+                    string curIconKey = GetItemIconSignature(slot.ContainedItem);
+                    if (curIconKey != prevIconKey)
+                    {
+                        CustomDragState.BindItemIcon(prevIconImg, slot.ContainedItem);
+                        _trackedSlots[i] = (slot, prevId, curIconKey, prevIconImg);
+                    }
+                }
             }
 
             foreach (var (grid, grt, tiles) in _renderedGrids)
@@ -921,9 +1021,22 @@ namespace FastMenu
                                            prev.Unknown == meta.Unknown &&
                                            prev.Searching == meta.Searching &&
                                            prev.HasChildren == meta.HasChildren &&
-                                           prev.MagCount == meta.MagCount;
+                                           prev.MagCount == meta.MagCount &&
+                                           prev.BoundKey == meta.BoundKey &&
+                                           prev.CheckingMag == meta.CheckingMag &&
+                                           prev.CheckedMag == meta.CheckedMag &&
+                                           prev.DurKey == meta.DurKey;
                         if (contentSame && prev.X == meta.X && prev.Y == meta.Y && prev.Rot == meta.Rot)
+                        {
+                            if (prev.IconKey != meta.IconKey && !meta.Unknown)
+                            {
+                                var iconImgOnly = prev.TileGo.transform.Find("Icon")?.GetComponent<Image>();
+                                if (iconImgOnly != null) CustomDragState.BindItemIcon(iconImgOnly, it);
+                                meta.TileGo = prev.TileGo;
+                                tiles[it.Id] = meta;
+                            }
                             continue;
+                        }
 
                         if (contentSame && !meta.Unknown)
                         {
@@ -937,7 +1050,14 @@ namespace FastMenu
                                 trt.sizeDelta = new Vector2(cw * SubCell, ch * SubCell);
                                 var iconChild = trt.Find("Icon")?.GetComponent<RectTransform>();
                                 if (iconChild != null)
+                                {
                                     FastMenuWidgets.ApplyIconRotation(iconChild, loc.r, cw, ch, SubCell);
+                                    if (prev.IconKey != meta.IconKey)
+                                    {
+                                        var icImg = iconChild.GetComponent<Image>();
+                                        if (icImg != null) CustomDragState.BindItemIcon(icImg, it);
+                                    }
+                                }
                                 var dragComp = trt.GetComponent<CustomDraggableItem>();
                                 if (dragComp != null) dragComp.Rotation = loc.r;
                                 meta.TileGo = prev.TileGo;
@@ -1541,7 +1661,8 @@ namespace FastMenu
             itemHost.GetComponent<Image>().raycastTarget = false;
 
             var slot = equip.GetSlot(slotType);
-            _trackedSlots.Add((slot, slot?.ContainedItem?.Id));
+            int trackedIdx = _trackedSlots.Count;
+            _trackedSlots.Add((slot, slot?.ContainedItem?.Id, GetItemIconSignature(slot?.ContainedItem), null));
             if (slotType != EquipmentSlot.Dogtag)
             {
                 if (slot != null)
@@ -1621,6 +1742,7 @@ namespace FastMenu
             {
                 var tileGo = SpawnTileItem(itemHost.transform, slot.ContainedItem);
                 var contained = slot.ContainedItem;
+                _trackedSlots[trackedIdx] = (slot, contained.Id, GetItemIconSignature(contained), tileGo.GetComponent<Image>());
                 if (equip == _lootItem && (slotType == EquipmentSlot.TacticalVest || slotType == EquipmentSlot.Backpack))
                 {
                     var btn = tileGo.AddComponent<Button>();
@@ -3488,9 +3610,10 @@ namespace FastMenu
         private void Start()
         {
             var bg = FastMenuWidgets.CreateRect("MagCheckBarBg", transform,
-                new Vector2(0.06f, 0.04f), new Vector2(0.94f, 0.14f),
-                new Color(0.03f, 0.035f, 0.04f, 0.92f));
+                new Vector2(0.06f, 0.28f), new Vector2(0.94f, 0.39f),
+                new Color(0.03f, 0.035f, 0.04f, 0.94f));
             bg.GetComponent<Image>().raycastTarget = false;
+            bg.transform.SetAsLastSibling();
             var fill = FastMenuWidgets.CreateRect("MagCheckBarFill", bg.transform,
                 Vector2.zero, new Vector2(0f, 1f), FastMenuWidgets.TextGold);
             fill.GetComponent<Image>().raycastTarget = false;
@@ -3515,6 +3638,7 @@ namespace FastMenu
         private Item? _lastHeldItem;
         private bool _isUnloading;
         private float _holsterWait;
+        private float _holsterSafetyTimer;
         private float _timer;
         private const float LoadStepSeconds = 0.55f;
         private const float VanillaBaseUnloadSeconds = 0.30f;
@@ -3553,6 +3677,7 @@ namespace FastMenu
             if (IsLoading) return;
             if (invController == null || ammo == null || mag == null) return;
             if (mag.Count >= mag.MaxCount || ammo.StackObjectsCount <= 0 || !mag.CheckCompatibility(ammo)) return;
+            CustomTradersView.CloseSharedQuantityPopup();
 
             EnsureInstance();
             _instance!._invController = invController;
@@ -3911,6 +4036,7 @@ namespace FastMenu
                             if (tr.Succeeded)
                             {
                                 _ = _invController.TryRunNetworkTransaction(tr, null);
+                                RaidMagAmmoKnowledge.RecordUnloadedRound(_mag, 1);
                                 InRaidInventoryHUD.MarkDirtyIfOpen();
                                 return true;
                             }
@@ -3921,6 +4047,7 @@ namespace FastMenu
                             if (mr.Succeeded)
                             {
                                 _ = _invController.TryRunNetworkTransaction(mr, null);
+                                RaidMagAmmoKnowledge.RecordUnloadedRound(_mag, 1);
                                 InRaidInventoryHUD.MarkDirtyIfOpen();
                                 return true;
                             }
@@ -3938,6 +4065,7 @@ namespace FastMenu
                     if (sp.Succeeded)
                     {
                         _ = _invController.TryRunNetworkTransaction(sp, null);
+                        RaidMagAmmoKnowledge.RecordUnloadedRound(_mag, 1);
                         InRaidInventoryHUD.MarkDirtyIfOpen();
                         return true;
                     }
@@ -3948,6 +4076,7 @@ namespace FastMenu
                     if (mv.Succeeded)
                     {
                         _ = _invController.TryRunNetworkTransaction(mv, null);
+                        RaidMagAmmoKnowledge.RecordUnloadedRound(_mag, 1);
                         InRaidInventoryHUD.MarkDirtyIfOpen();
                         return true;
                     }
@@ -4010,6 +4139,15 @@ namespace FastMenu
             if (_holsterWait > 0f || _isHolstering)
             {
                 if (_holsterWait > 0f) _holsterWait -= Time.unscaledDeltaTime;
+                if (_isHolstering)
+                {
+                    _holsterSafetyTimer += Time.unscaledDeltaTime;
+                    if (_holsterSafetyTimer >= 1.5f)
+                    {
+                        _isHolstering = false;
+                        _holsterSafetyTimer = 0f;
+                    }
+                }
                 if (mp.MovementContext != null && mp.MovementContext.IsSprintEnabled)
                 {
                     try { mp.MovementContext.EnableSprint(false); } catch { }
@@ -4038,12 +4176,20 @@ namespace FastMenu
                 }
                 else
                 {
+                    int beforeMagCount = _mag.Count;
+                    int beforeAmmoCount = _ammo != null ? _ammo.StackObjectsCount : 0;
                     var res = _mag.Apply(_invController, _ammo!, 1, true);
                     if (res.Succeeded)
                     {
-                        _ = _invController.TryRunNetworkTransaction(res, null);
+                        var capMag = _mag;
+                        _ = _invController.TryRunNetworkTransaction(res, _ =>
+                        {
+                            RaidMagAmmoKnowledge.RecordLoadedRound(capMag, 1);
+                            InRaidInventoryHUD.MarkDirtyIfOpen();
+                        });
                         InRaidInventoryHUD.MarkDirtyIfOpen();
-                        if (_mag.Count >= _mag.MaxCount || _ammo == null || _ammo.StackObjectsCount <= 0 || _ammo.Parent == null || _ammo.CurrentAddress == null)
+                        if (beforeMagCount + 1 >= _mag.MaxCount || beforeAmmoCount - 1 <= 0 ||
+                            _ammo == null || _ammo.Parent == null || _ammo.CurrentAddress == null)
                         {
                             if (_autoQueueWeapon != null && mp.InventoryController?.Inventory?.Equipment != null)
                             {
@@ -4107,6 +4253,8 @@ namespace FastMenu
         private RectTransform? _speedFill;
         private GameObject? _extractsGo;
         private TextMeshProUGUI? _extractsTxt;
+        private GameObject? _redTimerGo;
+        private TextMeshProUGUI? _redTimerTxt;
         private bool _extractsVisible;
         private float _nextExtractsTick;
         private EFT.Interactive.ExfiltrationPoint[]? _cachedExfilPoints;
@@ -4201,6 +4349,7 @@ namespace FastMenu
             if (_instance._actionGo != null) _instance._actionGo.SetActive(false);
             if (_instance._healthGo != null) _instance._healthGo.SetActive(false);
             if (_instance._centerDotGo != null) _instance._centerDotGo.SetActive(false);
+            if (_instance._redTimerGo != null) _instance._redTimerGo.SetActive(false);
             _instance._dotAlpha = 0f;
             _instance._dotTargetAlpha = 0f;
             _instance._extractsVisible = false;
@@ -4253,6 +4402,19 @@ namespace FastMenu
             _extractsTxt.enableWordWrapping = true;
             _extractsTxt.raycastTarget = false;
             _extractsGo.SetActive(false);
+
+            _redTimerGo = FastMenuWidgets.CreateRect("RedRaidTimerHud", transform,
+                new Vector2(0.99f, 0.985f), new Vector2(0.99f, 0.985f), Color.clear);
+            var rtrt = _redTimerGo.GetComponent<RectTransform>();
+            rtrt.pivot = new Vector2(1f, 1f);
+            rtrt.anchoredPosition = Vector2.zero;
+            rtrt.sizeDelta = new Vector2(130f, 34f);
+            _redTimerGo.GetComponent<Image>().raycastTarget = false;
+            _redTimerTxt = FastMenuWidgets.CreateText(_redTimerGo.transform, font, "", 22f,
+                Vector2.zero, Vector2.one, TextAlignmentOptions.TopRight, new Color(1f, 0.24f, 0.24f, 1f));
+            _redTimerTxt.fontStyle = FontStyles.Bold;
+            _redTimerTxt.raycastTarget = false;
+            _redTimerGo.SetActive(false);
 
             // Bottom-right fire mode indicator toast
             _fireModeGo = FastMenuWidgets.CreatePanel("FireModeToast", transform,
@@ -4437,6 +4599,32 @@ namespace FastMenu
                 _fireModeCg.alpha = rem < 0.5f ? Mathf.Clamp01(rem / 0.5f) : 1f;
         }
 
+        private static string FormatInteractionActionLabel(string rawName)
+        {
+            if (string.IsNullOrEmpty(rawName)) return "";
+            if (Loc.IsRu) return rawName.Localized();
+            return rawName switch
+            {
+                "Take" => "Take",
+                "Search" => "Search",
+                "Open" => "Open",
+                "Close" => "Close",
+                "Examine" => "Examine",
+                "Breach" => "Breach",
+                "Unlock" => "Unlock",
+                "Kick" => "Kick",
+                "Turn on" or "TurnOn" => "Turn on",
+                "Turn off" or "TurnOff" => "Turn off",
+                "Check" => "Check",
+                "Plant" => "Plant",
+                "Place" => "Place",
+                "Repair" => "Repair",
+                "Loot" => "Loot",
+                "Exit" => "Exit",
+                _ => rawName
+            };
+        }
+
         private void TickActionPrompt()
         {
             if (_actionGo == null || _actionTxt == null) return;
@@ -4489,7 +4677,7 @@ namespace FastMenu
             {
                 var act = visible[i];
                 bool isSel = ReferenceEquals(act, state.SelectedAction) || (state.SelectedAction == null && i == 0);
-                string actLabel = act.Name.Localized();
+                string actLabel = FormatInteractionActionLabel(act.Name);
                 if (isSel)
                     sb.AppendLine($"<color=#E0C060>[F] {actLabel}</color>");
                 else
@@ -4499,8 +4687,11 @@ namespace FastMenu
             if (!string.IsNullOrEmpty(state.Error))
             {
                 string errText = state.Error.Localized();
-                if (Loc.IsRu && errText.StartsWith("No Space", StringComparison.OrdinalIgnoreCase))
-                    errText = "Нет места" + errText.Substring(8);
+                if (errText.StartsWith("No Space", StringComparison.OrdinalIgnoreCase) ||
+                    errText.StartsWith("Нет места", StringComparison.OrdinalIgnoreCase))
+                {
+                    errText = Loc.T("Нет места", "No space");
+                }
                 sb.AppendLine($"<color=#E05050>{errText}</color>");
             }
 
@@ -4606,10 +4797,21 @@ namespace FastMenu
                 _lastMainCam = Camera.main;
                 FastMenuColorGradeHelper.AttachToCamera(_lastMainCam);
             }
-            if (CustomDragState.IsActuallyInRaid && mp != null && Input.GetKeyDown(KeyCode.F10) && !FastMenuSelfTest.IsRunning)
+            if (CustomDragState.IsActuallyInRaid && mp != null)
+            {
+                RaidMagAmmoKnowledge.EnsureRaidSnapshot(mp.InventoryController);
+                InRaidInventoryHUD.TickExternalMagazineCheck(Time.unscaledDeltaTime);
+            }
+#if !PUBLIC_RELEASE
+            if (CustomDragState.IsActuallyInRaid && mp != null &&
+                Input.GetKeyDown(KeyCode.F10) &&
+                (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
+                (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
+                !FastMenuSelfTest.IsRunning)
             {
                 FastMenuSelfTest.TriggerRaidTest(this, mp);
             }
+#endif
             bool showBars = CustomDragState.IsActuallyInRaid
                             && mp != null && mp.HealthController != null && mp.HealthController.IsAlive
                             && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen;
@@ -4648,20 +4850,41 @@ namespace FastMenu
                 if (_speedFill != null) _speedFill.anchorMax = new Vector2(spd, 1f);
             }
 
+            TimeSpan? raidRem = null;
+            if (Singleton<AbstractGame>.Instantiated && Singleton<AbstractGame>.Instance?.GameTimer != null)
+            {
+                var gt = Singleton<AbstractGame>.Instance.GameTimer;
+                TimeSpan rem = TimeSpan.Zero;
+                if (gt.EscapeDateTime.HasValue)
+                    rem = gt.EscapeDateTime.Value - DateTime.UtcNow;
+                else if (gt.SessionTime.HasValue)
+                    rem = gt.SessionTime.Value - gt.PastTime;
+                if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
+                raidRem = rem;
+            }
+
+            bool showRedTimer = CustomDragState.IsActuallyInRaid && mp != null &&
+                                raidRem.HasValue && raidRem.Value.TotalSeconds <= 600.0 &&
+                                !_extractsVisible && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen;
+            if (_redTimerGo != null)
+            {
+                if (_redTimerGo.activeSelf != showRedTimer) _redTimerGo.SetActive(showRedTimer);
+                if (showRedTimer && _redTimerTxt != null && raidRem.HasValue)
+                {
+                    string rtStr = $"{(int)raidRem.Value.TotalMinutes:D2}:{raidRem.Value.Seconds:D2}";
+                    if (_redTimerTxt.text != rtStr) _redTimerTxt.text = rtStr;
+                }
+            }
+
             if (_extractsVisible && _extractsGo != null && _extractsTxt != null && Time.unscaledTime >= _nextExtractsTick)
             {
                 _nextExtractsTick = Time.unscaledTime + 0.5f;
                 var sb = new System.Text.StringBuilder();
-                if (Singleton<AbstractGame>.Instantiated && Singleton<AbstractGame>.Instance?.GameTimer != null)
+                if (raidRem.HasValue)
                 {
-                    var gt = Singleton<AbstractGame>.Instance.GameTimer;
-                    TimeSpan rem = TimeSpan.Zero;
-                    if (gt.EscapeDateTime.HasValue)
-                        rem = gt.EscapeDateTime.Value - DateTime.UtcNow;
-                    else if (gt.SessionTime.HasValue)
-                        rem = gt.SessionTime.Value - gt.PastTime;
-                    if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
-                    sb.AppendLine($"<color=#E0C060>{Loc.T("Время рейда:", "Raid time:")} {(int)rem.TotalMinutes:D2}:{rem.Seconds:D2}</color>");
+                    var rem = raidRem.Value;
+                    string tCol = rem.TotalSeconds <= 600.0 ? "#FF3B3B" : "#E0C060";
+                    sb.AppendLine($"<color={tCol}>{Loc.T("Время рейда:", "Raid time:")} {(int)rem.TotalMinutes:D2}:{rem.Seconds:D2}</color>");
                 }
 
                 _cachedExfilPoints ??= UnityEngine.Object.FindObjectsOfType<EFT.Interactive.ExfiltrationPoint>();
@@ -5672,14 +5895,15 @@ namespace FastMenu
             var bound = inv?.FastAccess?.BoundItems;
             foreach (var (key, label) in BoundOrder)
             {
+                string dispLbl = CustomQuickSlotsBar.ResolveSlotLabel(key, label);
                 if (bound != null && bound.TryGetValue(key, out var item) && item != null)
                 {
                     CustomQuickSlotsBar.RememberBind(key, item);
-                    entries.Add((label, item, false));
+                    entries.Add((dispLbl, item, false));
                 }
                 else if (CustomQuickSlotsBar.TryGetMemoryItem(key, out var memItem) && memItem != null)
                 {
-                    entries.Add((label, memItem, true));
+                    entries.Add((dispLbl, memItem, true));
                 }
             }
 

@@ -32,6 +32,7 @@ namespace FastMenu
         private GameObject? _gearPresetsPopup;
         private GameObject? _insurerPopup;
         private GameObject? _sidePopup;
+        private RectTransform? _sideBtnRt;
         private TextMeshProUGUI? _sideBtnTxt;
         private TextMeshProUGUI? _popupScavBtnTxt;
         private bool _isRegeneratingScav;
@@ -42,18 +43,18 @@ namespace FastMenu
         private RectTransform? _insurerBtnRt;
         private string _selectedInsurerId = "54cb50c76803fa8b248b4571"; // Prapor default
         private bool _insureMode;
-        private string? _selectedRepairerId;
-        private string? _selectedRepairKitId;
         private TextMeshProUGUI? _repairerBtnTxt;
         private RectTransform? _repairerBtnRt;
         private GameObject? _repairerPopup;
         private Button? _repairModeBtn;
         private bool _repairMode;
+        private readonly List<(Item Item, Outline? Outl)> _equipOutlines = new();
         private string _equipNoticeText = "";
         private float _equipNoticeUntil;
         private GameObject? _cursorModeBadge;
         private TextMeshProUGUI? _cursorModeTxt;
         private readonly List<GameObject> _pmcActionButtons = new();
+        private static EFT.Repairing.RepairController? _subscribedRepairCtrl;
         private Button? _scavDumpBtn;
         private Button? _scavSellFenceBtn;
         private RectTransform? _warningsRow;
@@ -84,6 +85,12 @@ namespace FastMenu
         private void Update()
         {
             bool showCursorBadge = (_insureMode || _repairMode) && gameObject.activeInHierarchy;
+            if (showCursorBadge && (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)))
+            {
+                if (_insureMode) ToggleInsureMode();
+                if (_repairMode) ToggleRepairMode();
+                showCursorBadge = false;
+            }
             if (!showCursorBadge)
             {
                 if (_cursorModeBadge != null && _cursorModeBadge.activeSelf)
@@ -143,6 +150,10 @@ namespace FastMenu
             _canvasRoot = canvasRoot;
             _font = font;
 
+            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: false);
+            CustomDragState.OnSelectionChanged -= UpdateEquipSelectionVisuals;
+            CustomDragState.OnSelectionChanged += UpdateEquipSelectionVisuals;
+
             BuildUI();
             Refresh();
             SubscribeController(invController);
@@ -153,9 +164,21 @@ namespace FastMenu
             _invController = invController;
             _healthController = healthController;
             _profile = profile;
+            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: false);
             _subViews?.Rebind(invController, profile);
             SubscribeController(invController);
             Refresh();
+        }
+
+        private void UpdateEquipSelectionVisuals()
+        {
+            var selColor = new Color(0.28f, 0.85f, 1f, 1f);
+            for (int i = 0; i < _equipOutlines.Count; i++)
+            {
+                var (it, outl) = _equipOutlines[i];
+                if (it == null || outl == null) continue;
+                outl.effectColor = CustomDragState.IsSelected(it) ? selColor : FastMenuWidgets.GetItemBorderColor(it);
+            }
         }
 
         private InventoryController? _subscribedController;
@@ -240,13 +263,14 @@ namespace FastMenu
         {
             // Top bar with action buttons above character slots & rig
             var topActions = FastMenuWidgets.CreateRect("CharTopActions", parent,
-                new Vector2(0.005f, 0.946f), new Vector2(0.995f, 0.993f), Color.clear);
+                new Vector2(0.005f, 0.958f), new Vector2(0.995f, 0.993f), Color.clear);
             _pmcActionButtons.Clear();
 
             var sideBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, $"{Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant()} ▼", 10.2f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, ShowSidePopup);
             _sideBtnTxt = sideBtn.GetComponentInChildren<TextMeshProUGUI>();
             var sbrt = sideBtn.GetComponent<RectTransform>();
+            _sideBtnRt = sbrt;
             sbrt.anchorMin = new Vector2(0f, 0.05f);
             sbrt.anchorMax = new Vector2(0.068f, 0.95f);
             sbrt.offsetMin = Vector2.zero;
@@ -363,7 +387,7 @@ namespace FastMenu
 
             // Second action row: Gear Presets, Quest Gear Auto-Equip, and ОБЩЕЕ at right edge (hidden when Scav)
             var topActions2 = FastMenuWidgets.CreateRect("CharTopActions2", parent,
-                new Vector2(0.005f, 0.908f), new Vector2(0.995f, 0.943f), Color.clear);
+                new Vector2(0.005f, 0.920f), new Vector2(0.995f, 0.955f), Color.clear);
             _pmcActionButtons.Add(topActions2);
 
             var presetsBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.T("ПРЕСЕТЫ СНАРЯЖЕНИЯ ▼", "GEAR PRESETS ▼"), 10.2f,
@@ -382,20 +406,21 @@ namespace FastMenu
             qebrt.offsetMin = Vector2.zero;
             qebrt.offsetMax = Vector2.zero;
 
+            LoadSavedRepairerSelection(_profile?.Id);
             var firstRepairer = CustomDragState.EftSession?.Repairers?.FirstOrDefault(t => t != null);
-            if (firstRepairer != null && string.IsNullOrEmpty(_selectedRepairerId))
-                _selectedRepairerId = firstRepairer.Id;
-            string repBtnLabel = firstRepairer != null ? $"{firstRepairer.LocalizedName} ▼" : Loc.T("Прапор ▼", "Prapor ▼");
+            if (firstRepairer != null && string.IsNullOrEmpty(CustomDragState.SelectedRepairerId) && !CustomDragState.UseRepairKits)
+                CustomDragState.SelectedRepairerId = firstRepairer.Id;
 
-            var repairerBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, repBtnLabel, 10.2f,
+            var repairerBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, "", 10.2f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowRepairerPopup);
             _repairerBtnTxt = repairerBtn.GetComponentInChildren<TextMeshProUGUI>();
             var repBtnRt = repairerBtn.GetComponent<RectTransform>();
             _repairerBtnRt = repBtnRt;
-            repBtnRt.anchorMin = new Vector2(0.622f, 0.05f);
+            repBtnRt.anchorMin = new Vector2(0.595f, 0.05f);
             repBtnRt.anchorMax = new Vector2(0.715f, 0.95f);
             repBtnRt.offsetMin = Vector2.zero;
             repBtnRt.offsetMax = Vector2.zero;
+            UpdateRepairerButtonText();
 
             _repairModeBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.Eft("REPAIR", "ПОЧИНИТЬ", "REPAIR"), 10.2f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ToggleRepairMode);
@@ -434,7 +459,7 @@ namespace FastMenu
 
             // Missing gear warning badges row below action buttons
             var warnGo = FastMenuWidgets.CreateRect("CharWarningsRow", parent,
-                new Vector2(0.005f, 0.872f), new Vector2(0.995f, 0.905f), Color.clear);
+                new Vector2(0.005f, 0.882f), new Vector2(0.995f, 0.917f), Color.clear);
             _warningsRow = warnGo.GetComponent<RectTransform>();
             var whlg = warnGo.AddComponent<HorizontalLayoutGroup>();
             whlg.spacing = 4f;
@@ -446,14 +471,14 @@ namespace FastMenu
 
             // Left 3D Character Preview (always loaded, matching vanilla Overall view)
             _char3dPanel = FastMenuWidgets.CreatePanel("Char3DLeftPanel", parent,
-                new Vector2(0.005f, 0.062f), new Vector2(0.255f, 0.870f),
+                new Vector2(0.005f, 0.062f), new Vector2(0.255f, 0.878f),
                 new Color(0.03f, 0.035f, 0.04f, 0.96f), FastMenuWidgets.BorderOlive);
             _char3dPanel.AddComponent<RectMask2D>();
             RefreshCharacter3DModelIfNeeded(force: true);
 
             // Right equipment + containers panel shifted right so everything fits up to the last special slot
             var pageBg = FastMenuWidgets.CreatePanel("GearPageBg", parent,
-                new Vector2(0.260f, 0.062f), new Vector2(0.995f, 0.870f),
+                new Vector2(0.260f, 0.062f), new Vector2(0.995f, 0.878f),
                 new Color(0.04f, 0.045f, 0.05f, 0.96f), FastMenuWidgets.BorderOlive);
 
             // Left equipment slots fixed 345px wide (no scrollbar, no divider line)
@@ -1058,8 +1083,56 @@ namespace FastMenu
         {
             var reps = GetRepairers();
             if (reps.Count == 0) return null;
-            return reps.FirstOrDefault(t => string.Equals(t.Id, _selectedRepairerId, StringComparison.OrdinalIgnoreCase))
+            return reps.FirstOrDefault(t => string.Equals(t.Id, CustomDragState.SelectedRepairerId, StringComparison.OrdinalIgnoreCase))
                    ?? reps[0];
+        }
+
+        private static void LoadSavedRepairerSelection(string? profileId)
+        {
+            if (string.IsNullOrEmpty(profileId)) return;
+            if (PlayerPrefs.HasKey($"MIT_RepUseKits_{profileId}"))
+                CustomDragState.UseRepairKits = PlayerPrefs.GetInt($"MIT_RepUseKits_{profileId}", 0) == 1;
+            string savedId = PlayerPrefs.GetString($"MIT_RepId_{profileId}", "");
+            if (!string.IsNullOrEmpty(savedId))
+                CustomDragState.SelectedRepairerId = savedId;
+        }
+
+        private static void SaveRepairerSelection(string? profileId)
+        {
+            if (string.IsNullOrEmpty(profileId)) return;
+            PlayerPrefs.SetInt($"MIT_RepUseKits_{profileId}", CustomDragState.UseRepairKits ? 1 : 0);
+            PlayerPrefs.SetString($"MIT_RepId_{profileId}", CustomDragState.SelectedRepairerId ?? "");
+            PlayerPrefs.Save();
+        }
+
+        private void UpdateRepairerButtonText()
+        {
+            if (_repairerBtnTxt == null) return;
+            if (CustomDragState.UseRepairKits)
+            {
+                var kits = _invController?.Inventory?.Stash?.GetAllItems()
+                    .OfType<EFT.InventoryLogic.RepairKit>()
+                    .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
+                    .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
+                float weaponKitRes = kits
+                    .Where(k => k.RepairStrategyTypes != null &&
+                                (k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.Firearms) ||
+                                 k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.MeleeWeapon)))
+                    .Sum(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f);
+                float armorKitRes = kits
+                    .Where(k => k.RepairStrategyTypes != null && k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.Armor))
+                    .Sum(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f);
+                _repairerBtnTxt.fontSize = 8.6f;
+                _repairerBtnTxt.lineSpacing = -3f;
+                _repairerBtnTxt.enableWordWrapping = false;
+                _repairerBtnTxt.text = $"{Loc.T("Оруж. рем.", "Weapon Kit")}: {weaponKitRes:0} ▼\n{Loc.T("Брон. рем.", "Armor Kit")}: {armorKitRes:0}";
+            }
+            else
+            {
+                _repairerBtnTxt.fontSize = 10.2f;
+                _repairerBtnTxt.lineSpacing = 0f;
+                _repairerBtnTxt.text = $"{GetSelectedRepairer()?.LocalizedName ?? Loc.T("Прапор", "Prapor")} ▼";
+            }
         }
 
         private void ShowRepairerPopup()
@@ -1079,15 +1152,16 @@ namespace FastMenu
             bBtn.onClick.AddListener(() => { if (_repairerPopup != null) { Destroy(_repairerPopup); _repairerPopup = null; } });
             _repairerPopup = backdrop;
 
-            int totalRows = reps.Count + kits.Count;
+            bool hasKitsRow = kits.Count > 0;
             var panel = FastMenuWidgets.CreatePanel("RepairerDropdown", backdrop.transform,
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 new Color(0.06f, 0.065f, 0.075f, 0.99f), FastMenuWidgets.BorderOlive);
             var prt = panel.GetComponent<RectTransform>();
             float rowH = 28f;
+            float kitsRowH = 40f;
             float baseW = _repairerBtnRt != null ? Math.Max(110f, _repairerBtnRt.rect.width) : 130f;
-            float dropW = kits.Count > 0 ? Math.Max(baseW, 185f) : baseW;
-            float dropH = Math.Min(320f, totalRows * (rowH + 4f) + 4f);
+            float dropW = hasKitsRow ? Math.Max(baseW, 185f) : baseW;
+            float dropH = Math.Min(340f, reps.Count * (rowH + 4f) + (hasKitsRow ? kitsRowH + 4f : 0f) + 4f);
             prt.pivot = new Vector2(0f, 1f);
             prt.sizeDelta = new Vector2(dropW, dropH);
             if (_repairerBtnRt != null)
@@ -1100,43 +1174,61 @@ namespace FastMenu
             vlg.padding = new RectOffset(4, 4, 4, 4);
             vlg.spacing = 4f;
             vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = true;
+            vlg.childForceExpandHeight = false;
 
             foreach (var tr in reps)
             {
                 var captured = tr;
-                bool active = string.IsNullOrEmpty(_selectedRepairKitId) &&
-                              (string.Equals(captured.Id, _selectedRepairerId, StringComparison.OrdinalIgnoreCase)
-                               || (string.IsNullOrEmpty(_selectedRepairerId) && captured == reps[0]));
-                FastMenuWidgets.CreateButton(panel.transform, _font, captured.LocalizedName, 10.5f,
+                bool active = !CustomDragState.UseRepairKits &&
+                              (string.Equals(captured.Id, CustomDragState.SelectedRepairerId, StringComparison.OrdinalIgnoreCase)
+                               || (string.IsNullOrEmpty(CustomDragState.SelectedRepairerId) && captured == reps[0]));
+                var btn = FastMenuWidgets.CreateButton(panel.transform, _font, captured.LocalizedName, 10.5f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
-                        _selectedRepairKitId = null;
-                        _selectedRepairerId = captured.Id;
-                        if (_repairerBtnTxt != null) _repairerBtnTxt.text = $"{captured.LocalizedName} ▼";
+                        CustomDragState.UseRepairKits = false;
+                        CustomDragState.SelectedRepairerId = captured.Id;
+                        SaveRepairerSelection(_profile?.Id);
+                        UpdateRepairerButtonText();
                         if (_repairerPopup != null) { Destroy(_repairerPopup); _repairerPopup = null; }
                         UpdateGearWarnings();
                     });
+                var ble = btn.gameObject.AddComponent<LayoutElement>();
+                ble.preferredHeight = rowH;
+                ble.minHeight = rowH;
             }
 
-            foreach (var kit in kits)
+            if (hasKitsRow)
             {
-                var capturedKit = kit;
-                var rk = capturedKit.GetItemComponent<RepairKitComponent>();
-                float maxRes = (capturedKit.Template as RepairKitTemplate)?.MaxRepairResource ?? 0f;
-                string resStr = maxRes > 0f ? $"{rk?.Resource ?? 0f:0}/{maxRes:0}" : $"{rk?.Resource ?? 0f:0}";
-                bool active = string.Equals(_selectedRepairKitId, capturedKit.Id, StringComparison.OrdinalIgnoreCase);
-                FastMenuWidgets.CreateButton(panel.transform, _font, $"{capturedKit.LocalizedShortName()} ({resStr})", 10f,
+                float weaponKitRes = kits
+                    .Where(k => k.RepairStrategyTypes != null &&
+                                (k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.Firearms) ||
+                                 k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.MeleeWeapon)))
+                    .Sum(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f);
+                float armorKitRes = kits
+                    .Where(k => k.RepairStrategyTypes != null && k.RepairStrategyTypes.Contains(EFT.ERepairStrategyType.Armor))
+                    .Sum(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f);
+                bool active = CustomDragState.UseRepairKits;
+                string label = $"{Loc.T("Рем. оружия", "Weapon Kit")}: {weaponKitRes:0}\n{Loc.T("Рем. брони", "Armor Kit")}: {armorKitRes:0}";
+                var kitsBtn = FastMenuWidgets.CreateButton(panel.transform, _font, label, 9.8f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
-                        _selectedRepairKitId = capturedKit.Id;
-                        _selectedRepairerId = null;
-                        if (_repairerBtnTxt != null) _repairerBtnTxt.text = $"{capturedKit.LocalizedShortName()} ▼";
+                        CustomDragState.UseRepairKits = true;
+                        SaveRepairerSelection(_profile?.Id);
+                        UpdateRepairerButtonText();
                         if (_repairerPopup != null) { Destroy(_repairerPopup); _repairerPopup = null; }
                         UpdateGearWarnings();
                     });
+                var kle = kitsBtn.gameObject.AddComponent<LayoutElement>();
+                kle.preferredHeight = kitsRowH;
+                kle.minHeight = kitsRowH;
+                var ktmp = kitsBtn.GetComponentInChildren<TextMeshProUGUI>();
+                if (ktmp != null)
+                {
+                    ktmp.enableWordWrapping = false;
+                    ktmp.lineSpacing = -2f;
+                }
             }
         }
 
@@ -1155,15 +1247,34 @@ namespace FastMenu
             _sidePopup = backdrop;
 
             var panel = FastMenuWidgets.CreatePanel("SideDropdown", backdrop.transform,
-                new Vector2(0.005f, 0.80f), new Vector2(0.14f, 0.94f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.06f, 0.065f, 0.075f, 0.99f), FastMenuWidgets.BorderOlive);
+            var prt = panel.GetComponent<RectTransform>();
+            prt.pivot = new Vector2(0f, 1f);
+            prt.anchorMin = Vector2.zero;
+            prt.anchorMax = Vector2.zero;
+            if (_sideBtnRt != null)
+            {
+                var corners = new Vector3[4];
+                _sideBtnRt.GetWorldCorners(corners);
+                prt.position = corners[0];
+            }
+            else
+            {
+                prt.anchorMin = new Vector2(0.005f, 0.955f);
+                prt.anchorMax = new Vector2(0.005f, 0.955f);
+                prt.anchoredPosition = Vector2.zero;
+            }
             var vlg = panel.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(4, 4, 4, 4);
-            vlg.spacing = 4f;
+            vlg.spacing = 3f;
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = true;
             vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = true;
+            vlg.childForceExpandHeight = false;
+            panel.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            FastMenuWidgets.CreateButton(panel.transform, _font, Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant(), 12f,
+            var pmcBtn = FastMenuWidgets.CreateButton(panel.transform, _font, Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant(), 11.5f,
                 !CustomDragState.IsScavSelected ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                 !CustomDragState.IsScavSelected ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                 {
@@ -1173,6 +1284,7 @@ namespace FastMenu
                     _popupScavBtnTxt = null;
                     Refresh();
                 });
+            pmcBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
 
             var scavProf = CustomDragState.ActiveScavProfile ?? CustomDragState.EftSession?.ProfileOfPet;
             bool scavLocked = IsScavOnCooldown(out double left);
@@ -1193,7 +1305,13 @@ namespace FastMenu
                     _popupScavBtnTxt = null;
                     Refresh();
                 });
+            scavBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
             _popupScavBtnTxt = scavBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            var pmcTxt = pmcBtn.GetComponentInChildren<TextMeshProUGUI>();
+            float maxTextW = Math.Max(pmcTxt != null ? pmcTxt.preferredWidth : 50f, _popupScavBtnTxt != null ? _popupScavBtnTxt.preferredWidth : 80f);
+            float minBtnW = _sideBtnRt != null ? _sideBtnRt.rect.width : 90f;
+            prt.sizeDelta = new Vector2(Mathf.Max(minBtnW, maxTextW + 22f), 10f);
         }
 
         public static double GetScavCooldownSeconds(IEftSession? session)
@@ -1593,12 +1711,18 @@ namespace FastMenu
                 var eqItem = equip.GetSlot(st)?.ContainedItem;
                 if (eqItem != null) items.Add(eqItem);
             }
-            await RepairItemsListAsync(repTrader, items, prioritizeStashKits: true);
+            await RepairItemsListAsync(repTrader, items, prioritizeStashKits: false);
         }
 
         private async System.Threading.Tasks.Task RepairItemsListAsync(EFT.Trading.Trader? repairer, List<Item> roots, bool prioritizeStashKits = false)
         {
-            var toRepair = new List<(Item Item, float Amount)>();
+            var rc = CustomDragState.EftSession?.RepairController;
+            if (rc != null && !ReferenceEquals(_subscribedRepairCtrl, rc))
+            {
+                _subscribedRepairCtrl = rc;
+                rc.OnSuccessfulRepairChangedEvent += () => { };
+            }
+            var toRepair = new List<(Item Item, RepairableComponent Rep)>();
             var seen = new HashSet<string>();
             foreach (var root in roots)
             {
@@ -1609,122 +1733,146 @@ namespace FastMenu
                     if (!seen.Add(it.Id)) continue;
                     var rep = it.GetItemComponent<RepairableComponent>();
                     if (rep == null) continue;
+                    if (rc != null && !rc.IsRepairUnlocked(it)) continue;
                     float diff = rep.MaxDurability - rep.Durability;
                     if (diff > 0.05f)
-                        toRepair.Add((it, diff));
+                        toRepair.Add((it, rep));
                 }
             }
             if (toRepair.Count == 0) return;
 
-            if (prioritizeStashKits && CustomDragState.EftSession != null)
+            bool useKits = prioritizeStashKits || CustomDragState.UseRepairKits;
+            ModTrace.Log("REPAIR", $"Start roots={roots.Count}, toRepair={toRepair.Count}, useKits={useKits}, UseRepairKits={CustomDragState.UseRepairKits}, trader={repairer?.Id ?? "null"}");
+            var fallbackForTrader = new List<(Item Item, RepairableComponent Rep)>();
+            bool missingKitResource = false;
+
+            if (useKits && rc != null && CustomDragState.EftSession != null)
             {
-                var rc = CustomDragState.EftSession.RepairController;
-                var kits = _invController?.Inventory?.Stash?.GetAllItems()
-                    .OfType<EFT.InventoryLogic.RepairKit>()
-                    .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
-                    .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
-
-                var remaining = new List<(Item Item, float Amount)>(toRepair);
-                foreach (var kit in kits)
+                foreach (var (it, rep) in toRepair)
                 {
-                    var rkComp = kit.GetItemComponent<RepairKitComponent>();
-                    if (rkComp == null || rkComp.Resource <= 0.05f) continue;
+                    var prevBuff = it.GetItemComponent<BuffComponent>();
+                    double prevBuffVal = prevBuff?.Value ?? -1;
+                    var prevBuffType = prevBuff?.BuffType;
 
-                    var batch = new List<(Item Item, float Amount, double Cost)>();
-                    double availRes = rkComp.Resource;
-                    foreach (var entry in remaining.ToList())
+                    for (int pass = 0; pass < 4; pass++)
                     {
-                        if (!kit.CanRepair(entry.Item)) continue;
-                        double cost = rc != null
-                            ? rc.GetRepairPrice((RepairKitTemplate)kit.Template, entry.Amount, entry.Item)
-                            : entry.Amount;
-                        if (cost <= availRes + 0.01)
+                        var matchingKits = _invController?.Inventory?.Stash?.GetAllItems()
+                            .OfType<EFT.InventoryLogic.RepairKit>()
+                            .Where(k => k != null && k.Parent?.Container != null && k.CanRepair(it) &&
+                                        (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
+                            .OrderBy(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? float.MaxValue)
+                            .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
+                        if (matchingKits.Count == 0)
                         {
-                            batch.Add((entry.Item, entry.Amount, cost));
-                            availRes -= cost;
-                            remaining.Remove(entry);
+                            missingKitResource = true;
+                            if (pass == 0 && prioritizeStashKits && !CustomDragState.UseRepairKits) fallbackForTrader.Add((it, rep));
+                            break;
                         }
-                    }
 
-                    if (batch.Count > 0)
-                    {
+                        RepairKitsCollection? kitCol = null;
                         try
                         {
-                            var repArr = batch.Select(b => new EFT.RepairItem(b.Item.Id, b.Amount)).ToArray();
-                            var res = rc != null
-                                ? await rc.RepairItemsByRepairKit(repArr, kit.Id)
-                                : await CustomDragState.EftSession.RepairItemsByRepairKit(repArr, kit.Id);
-                            if (res.Succeed)
-                            {
-                                double totalUsed = batch.Sum(b => b.Cost);
-                                rkComp.Resource = Math.Max(0f, rkComp.Resource - (float)totalUsed);
-                            }
-                            await CustomDragState.EftSession.FlushOperationQueue();
+                            kitCol = rc.CreateRepairKitsCollection(matchingKits[0]);
+                            for (int ki = 1; ki < matchingKits.Count; ki++)
+                                kitCol?.AddRepairKit(matchingKits[ki]);
                         }
                         catch { }
-                    }
-                }
+                        if (kitCol == null)
+                        {
+                            missingKitResource = true;
+                            if (pass == 0 && prioritizeStashKits && !CustomDragState.UseRepairKits) fallbackForTrader.Add((it, rep));
+                            break;
+                        }
 
-                if (remaining.Count > 0 && repairer != null)
-                {
-                    foreach (var (it, amt) in remaining)
-                    {
-                        try { await repairer.RepairItems(new EFT.RepairItem(it.Id, amt), null); }
-                        catch { }
-                    }
-                }
+                        Vector2 deg = kitCol.GetDegradationValues(rep, it);
+                        float maxTarget = Math.Max(rep.Durability, rep.MaxDurability - deg.x);
+                        float durToRestore = maxTarget - rep.Durability;
+                        if (pass == 0 && durToRestore <= 0.05f) durToRestore = rep.MaxDurability - rep.Durability;
+                        if (durToRestore <= 0.1f) break;
 
-                Refresh();
-                CustomDragState.OnRefreshRequested?.Invoke();
-                return;
-            }
+                        double kitCost = kitCol.GetRepairPrice(durToRestore, it);
+                        double totalAvail = matchingKits.Sum(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f);
+                        float spend = (float)Math.Min(totalAvail, kitCost);
+                        if (spend <= 0.05f)
+                        {
+                            missingKitResource = true;
+                            break;
+                        }
 
-            if (!string.IsNullOrEmpty(_selectedRepairKitId) && CustomDragState.EftSession != null)
-            {
-                var kitItem = _invController?.Inventory?.Stash?.GetAllItems()
-                    .OfType<EFT.InventoryLogic.RepairKit>()
-                    .FirstOrDefault(k => k != null && k.Id == _selectedRepairKitId);
-                if (kitItem != null)
-                {
-                    var rc = CustomDragState.EftSession.RepairController;
-                    var rkComp = kitItem.GetItemComponent<RepairKitComponent>();
-                    var repairItems = toRepair
-                        .Where(x => kitItem.CanRepair(x.Item))
-                        .Select(x => new EFT.RepairItem(x.Item.Id, x.Amount))
-                        .ToArray();
-                    if (repairItems.Length > 0)
-                    {
+                        bool stopLoop = false;
                         try
                         {
-                            var res = rc != null
-                                ? await rc.RepairItemsByRepairKit(repairItems, kitItem.Id)
-                                : await CustomDragState.EftSession.RepairItemsByRepairKit(repairItems, kitItem.Id);
-                            if (res.Succeed && rkComp != null && rc != null)
+                            float beforeDur = rep.Durability;
+                            var res = await kitCol.RepairItems(new EFT.RepairItem(it.Id, spend), null);
+                            ModTrace.Log("REPAIR", $"KitRepair pass={pass} item={Loc.ItemShortName(it)} ({it.Id}) dur={durToRestore:0.00} spend={spend:0.00} avail={totalAvail:0.00} nowDur={rep.Durability:0.00}/{rep.MaxDurability:0.00} succeed={res.Succeed} err={res.Error}");
+                            if (res.Failed)
                             {
-                                double used = 0;
-                                foreach (var x in toRepair.Where(x => kitItem.CanRepair(x.Item)))
-                                    used += rc.GetRepairPrice((RepairKitTemplate)kitItem.Template, x.Amount, x.Item);
-                                rkComp.Resource = Math.Max(0f, rkComp.Resource - (float)used);
+                                FastMenuPlugin.Log.LogWarning($"RepairKit repair failed for {it.Id}: {res.Error}");
+                                if (pass == 0 && prioritizeStashKits && !CustomDragState.UseRepairKits) fallbackForTrader.Add((it, rep));
+                                stopLoop = true;
                             }
-                            await CustomDragState.EftSession.FlushOperationQueue();
+                            else if (rep.Durability - beforeDur < 0.05f)
+                            {
+                                stopLoop = true;
+                            }
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            string topStack = ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim() ?? "";
+                            ModTrace.Log("REPAIR", $"KitRepair EXCEPTION item={it.Id}: {ex.Message} @ {topStack}");
+                            FastMenuPlugin.Log.LogWarning($"RepairKit repair exception for {it.Id}: {ex.Message}");
+                            if (pass == 0 && prioritizeStashKits && !CustomDragState.UseRepairKits) fallbackForTrader.Add((it, rep));
+                            stopLoop = true;
+                        }
+                        if (stopLoop) break;
                     }
-                    Refresh();
-                    CustomDragState.OnRefreshRequested?.Invoke();
-                    return;
+
+                    var newBuff = it.GetItemComponent<BuffComponent>();
+                    if (newBuff != null && newBuff.IsActive &&
+                        (prevBuff == null || prevBuffType != newBuff.BuffType || Math.Abs(prevBuffVal - newBuff.Value) > 0.0001))
+                    {
+                        FastMenuUI.ShowBottomRightToast($"{Loc.ItemShortName(it)}: {FastMenuWidgets.FormatRepairBuffLine(newBuff)}");
+                    }
+                }
+                if (missingKitResource)
+                    FastMenuUI.ShowBottomRightToast(Loc.T("Недостаточно ресурса ремкомплекта", "Not enough repair kit resource"));
+            }
+            else
+            {
+                fallbackForTrader.AddRange(toRepair);
+            }
+
+            if (fallbackForTrader.Count > 0 && repairer != null)
+            {
+                foreach (var (it, rep) in fallbackForTrader)
+                {
+                    try
+                    {
+                        Vector2 deg = repairer.GetDegradationValues(rep, it);
+                        float maxTarget = Math.Max(rep.Durability, rep.MaxDurability - deg.x);
+                        float amt = maxTarget - rep.Durability;
+                        if (amt <= 0.05f) amt = rep.MaxDurability - rep.Durability;
+                        if (amt <= 0.05f) continue;
+                        var res = await repairer.RepairItems(new EFT.RepairItem(it.Id, amt), null);
+                        if (res.Failed)
+                            FastMenuPlugin.Log.LogWarning($"Trader repair failed for {it.Id}: {res.Error}");
+                    }
+                    catch (Exception ex)
+                    {
+                        FastMenuPlugin.Log.LogWarning($"Trader repair exception for {it.Id}: {ex.Message}");
+                    }
                 }
             }
 
-            if (repairer != null)
+            try
             {
-                foreach (var (it, amt) in toRepair)
-                {
-                    try { await repairer.RepairItems(new EFT.RepairItem(it.Id, amt), null); }
-                    catch { }
-                }
+                if (CustomDragState.EftSession != null)
+                    await CustomDragState.EftSession.FlushOperationQueue();
             }
+            catch { }
+
             Refresh();
+            CustomInspectWindow.RefreshAllOpen();
             CustomDragState.OnRefreshRequested?.Invoke();
         }
 
@@ -1906,6 +2054,8 @@ namespace FastMenu
             if (missingPlateLines.Count > 0) warnings.Add(wNoPlates);
             if (equip.GetSlot(EquipmentSlot.Backpack)?.ContainedItem == null) warnings.Add(wNoBag);
 
+            UpdateRepairerButtonText();
+
             var containerItems = new List<Item>();
             foreach (var st in new[] { EquipmentSlot.TacticalVest, EquipmentSlot.Pockets, EquipmentSlot.Backpack, EquipmentSlot.SecuredContainer })
             {
@@ -1948,8 +2098,10 @@ namespace FastMenu
             var icWarn = CustomDragState.TradingSession?.InsuranceCompany;
             var repTrader = GetSelectedRepairer();
             var rcWarn = CustomDragState.EftSession?.RepairController;
-            var selKit = !string.IsNullOrEmpty(_selectedRepairKitId)
-                ? _invController?.Inventory?.Stash?.GetAllItems().OfType<EFT.InventoryLogic.RepairKit>().FirstOrDefault(k => k != null && k.Id == _selectedRepairKitId)
+            var allKitsWarn = CustomDragState.UseRepairKits
+                ? (_invController?.Inventory?.Stash?.GetAllItems().OfType<EFT.InventoryLogic.RepairKit>()
+                    .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f).ToList()
+                   ?? new List<EFT.InventoryLogic.RepairKit>())
                 : null;
 
             long EstimateRepairCost(Item item, float diff)
@@ -1957,8 +2109,12 @@ namespace FastMenu
                 if (item == null || diff <= 0.05f) return 0;
                 try
                 {
-                    if (selKit != null && rcWarn != null && selKit.CanRepair(item))
-                        return Math.Max(1L, (long)Math.Ceiling(rcWarn.GetRepairPrice((RepairKitTemplate)selKit.Template, diff, item)));
+                    if (allKitsWarn != null && rcWarn != null)
+                    {
+                        var selKit = allKitsWarn.FirstOrDefault(k => k.CanRepair(item));
+                        if (selKit != null)
+                            return Math.Max(1L, (long)Math.Ceiling(rcWarn.GetRepairPrice((RepairKitTemplate)selKit.Template, diff, item)));
+                    }
                     double baseCost = item.Template?.RepairCost ?? 0;
                     double coeff = repTrader != null ? repTrader.GetRepairPriceCoefficient(item) : 0.0;
                     return Math.Max(1L, (long)Math.Ceiling(baseCost * diff * (1.0 + coeff / 100.0)));
@@ -2023,7 +2179,7 @@ namespace FastMenu
                     if (string.IsNullOrWhiteSpace(sName)) sName = $"{eqIt.LocalizedShortName()} ({Loc.T("броня", "armor")})";
 
                     long itemCost = EstimateRepairCost(subIt, diff);
-                    string unit = selKit != null ? Loc.T("ресурса", "points") : "₽";
+                    string unit = CustomDragState.UseRepairKits ? Loc.T("ресурса", "points") : "₽";
                     string line = $"• {sName} ({pct}%) — <color=#E0C060>{itemCost:N0} {unit}</color>";
                     totalAllRepairCost += itemCost;
                     allRepairLines.Add(line);
@@ -2047,7 +2203,7 @@ namespace FastMenu
 
             if (_repairAllHover != null)
             {
-                string unit = selKit != null ? Loc.T("ресурса", "points") : "₽";
+                string unit = CustomDragState.UseRepairKits ? Loc.T("ресурса", "points") : "₽";
                 _repairAllHover.Text = allRepairLines.Count > 0
                     ? $"<color=#E0C060>{Loc.T("ПОЧИНИТЬ ВСЁ", "REPAIR ALL")} ({totalAllRepairCost:N0} {unit}):</color>\n" + string.Join("\n", allRepairLines.Take(12))
                     : Loc.T("Всё снаряжение в идеальном состоянии (100%)", "All gear is in perfect condition (100%)");
@@ -2115,7 +2271,7 @@ namespace FastMenu
                 }
                 else if (w == wBroken)
                 {
-                    string unit = selKit != null ? Loc.T("ресурса", "points") : "₽";
+                    string unit = CustomDragState.UseRepairKits ? Loc.T("ресурса", "points") : "₽";
                     var h = badge.AddComponent<HideoutReqHover>();
                     h.CanvasRoot = _canvasRoot;
                     h.Font = _font;
@@ -2238,6 +2394,8 @@ namespace FastMenu
             var stash = _invController.Inventory?.Stash;
             if (equip == null || stash == null) return;
             _isLoadoutBusy = true;
+
+            UpdateRepairerButtonText();
 
             var containerItems = new List<Item>();
             foreach (var st in new[] { EquipmentSlot.TacticalVest, EquipmentSlot.Pockets, EquipmentSlot.Backpack, EquipmentSlot.SecuredContainer })
@@ -5432,6 +5590,7 @@ namespace FastMenu
             bool scavHasPostRaidLoot = hasPostRaidFlag;
             bool scavReadOnly = isScav && !scavHasPostRaidLoot;
             _dirty = false;
+            _equipOutlines.Clear();
 
             foreach (var btnGo in _pmcActionButtons)
             {
@@ -5680,7 +5839,13 @@ namespace FastMenu
             FastMenuWidgets.AttachQuickSlotBadge(iconGo.transform, _font, _invController, item);
 
             var hostOutl = host.GetComponent<Outline>() ?? host.parent?.GetComponent<Outline>();
-            if (hostOutl != null) hostOutl.effectColor = FastMenuWidgets.GetItemBorderColor(item);
+            if (hostOutl != null)
+            {
+                hostOutl.effectColor = CustomDragState.IsSelected(item)
+                    ? new Color(0.28f, 0.85f, 1f, 1f)
+                    : FastMenuWidgets.GetItemBorderColor(item);
+                _equipOutlines.Add((item, hostOutl));
+            }
 
             if (item is Weapon wepSlot)
             {

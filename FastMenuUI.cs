@@ -832,6 +832,16 @@ namespace FastMenu
         private CustomQuickSlotsBar? _customQuickSlots;
         private Image? _questsNavBtnImg;
         private Image? _ragfairNavBtnImg;
+        private TextMeshProUGUI? _questsAvailTxt;
+        private TextMeshProUGUI? _questsHandoverTxt;
+        private TextMeshProUGUI? _questsFinishTxt;
+        private TextMeshProUGUI? _ragfairSlotsTxt;
+        private TextMeshProUGUI? _ragfairClaimTxt;
+        private TextMeshProUGUI? _hideoutReadyTxt;
+        private TextMeshProUGUI? _sellJunkCntTxt;
+        private int _ragfairReturnCount;
+        private TextMeshProUGUI? _msgUnreadTxt;
+        private TextMeshProUGUI? _msgRewardTxt;
         private Image? _hideoutNavBtnImg;
         private Image? _sortingTableNavBtnImg;
         private Image? _sellJunkNavBtnImg;
@@ -2030,10 +2040,12 @@ namespace FastMenu
             try
             {
                 var items = await CustomMessagesView.GetDialogueUnclaimedItemsAsync(social, "579dc571d53a0658a154fbec", "Барахольщик");
-                _blinkRagfair = items.Count > 0;
+                _ragfairReturnCount = items.Count;
+                _blinkRagfair = _ragfairReturnCount > 0;
             }
             catch
             {
+                _ragfairReturnCount = 0;
                 _blinkRagfair = false;
             }
             finally
@@ -2471,10 +2483,15 @@ namespace FastMenu
                     CommonUI.Instance.HideoutScreenOverlay.gameObject.SetActive(false);
                 }
 
-                if (Input.GetKeyDown(KeyCode.F10) && !CustomSettingsView.IsListeningForKey && !FastMenuSelfTest.IsRunning)
+#if !PUBLIC_RELEASE
+                if (Input.GetKeyDown(KeyCode.F10) &&
+                    (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
+                    (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
+                    !CustomSettingsView.IsListeningForKey && !FastMenuSelfTest.IsRunning)
                 {
                     FastMenuSelfTest.TriggerMenuTest(this);
                 }
+#endif
 
                 if (Input.GetKeyDown(KeyCode.Escape) && !CustomSettingsView.IsListeningForKey)
                 {
@@ -2616,6 +2633,58 @@ namespace FastMenu
                         _sortBlinkHover.Text = _blinkSortingTable ? Loc.T("<color=#E0C060>Сорт. стол:</color>\nНа сортировочном столе лежат предметы", "<color=#E0C060>Sorting Table:</color>\nSorting table contains items") : "";
                     if (_sellJunkBlinkHover != null)
                         _sellJunkBlinkHover.Text = _blinkSellJunk ? Loc.T("<color=#E0C060>Продать мусор:</color>\nВ схроне есть отмеченные на продажу предметы (F)", "<color=#E0C060>Sell Junk:</color>\nStash has items marked for sale (F)") : "";
+                    if (_msgUnreadTxt != null || _msgRewardTxt != null)
+                    {
+                        var socialNet = HarmonyLib.AccessTools.Property(CustomDragState.EftSession?.GetType(), "SocialNetwork")?.GetValue(CustomDragState.EftSession) as SocialNetwork;
+                        var (unreadCnt, rewardCnt) = CustomMessagesView.GetTotalUnreadAndRewardCounts(socialNet);
+                        if (_msgUnreadTxt != null)
+                        {
+                            _msgUnreadTxt.text = unreadCnt > 0 ? unreadCnt.ToString() : "";
+                            _msgUnreadTxt.gameObject.SetActive(unreadCnt > 0);
+                        }
+                        if (_msgRewardTxt != null)
+                        {
+                            _msgRewardTxt.text = rewardCnt > 0 ? rewardCnt.ToString() : "";
+                            _msgRewardTxt.gameObject.SetActive(rewardCnt > 0);
+                        }
+                    }
+                    if (_questsAvailTxt != null || _questsHandoverTxt != null || _questsFinishTxt != null)
+                    {
+                        var (qAvail, qHand, qFin) = CustomQuestsView.GetNavCounts(CustomDragState.QuestController, CustomDragState.InvController);
+                        if (_questsAvailTxt != null) { _questsAvailTxt.text = qAvail > 0 ? qAvail.ToString() : ""; _questsAvailTxt.gameObject.SetActive(qAvail > 0); }
+                        if (_questsHandoverTxt != null) { _questsHandoverTxt.text = qHand > 0 ? qHand.ToString() : ""; _questsHandoverTxt.gameObject.SetActive(qHand > 0); }
+                        if (_questsFinishTxt != null) { _questsFinishTxt.text = qFin > 0 ? qFin.ToString() : ""; _questsFinishTxt.gameObject.SetActive(qFin > 0); }
+                    }
+                    if (_ragfairSlotsTxt != null)
+                    {
+                        var rf = CustomDragState.EftSession?.RagFair;
+                        if (rf != null && rf.MaxOffersCount > 0)
+                        {
+                            _ragfairSlotsTxt.text = $"{rf.MyOffersCount}/{rf.MaxOffersCount}";
+                            _ragfairSlotsTxt.gameObject.SetActive(true);
+                        }
+                        else
+                        {
+                            _ragfairSlotsTxt.gameObject.SetActive(false);
+                        }
+                    }
+                    if (_ragfairClaimTxt != null)
+                    {
+                        _ragfairClaimTxt.text = _ragfairReturnCount > 0 ? _ragfairReturnCount.ToString() : "";
+                        _ragfairClaimTxt.gameObject.SetActive(_ragfairReturnCount > 0);
+                    }
+                    if (_hideoutReadyTxt != null)
+                    {
+                        int hCnt = CustomHideoutView.GetReadyProductionCount(CustomDragState.EftSession);
+                        _hideoutReadyTxt.text = hCnt > 0 ? hCnt.ToString() : "";
+                        _hideoutReadyTxt.gameObject.SetActive(hCnt > 0);
+                    }
+                    if (_sellJunkCntTxt != null)
+                    {
+                        int jCnt = FastMenuWidgets.CountMarkedForSaleInInventory(CustomDragState.InvController);
+                        _sellJunkCntTxt.text = jCnt > 0 ? jCnt.ToString() : "";
+                        _sellJunkCntTxt.gameObject.SetActive(jCnt > 0);
+                    }
                     _customHideoutView?.CheckAndCompleteFinishedUpgrades();
                 }
 
@@ -2626,20 +2695,21 @@ namespace FastMenu
                 }
 
                 float pulse = Mathf.PingPong(Time.unscaledTime * 2.4f, 1f);
+                float sortPulse = Mathf.PingPong(Time.unscaledTime * 0.8f, 1f);
                 var blinkColor = new Color(0.32f, 0.44f, 0.14f, 1f);
                 bool hideoutActive = _workspaceSections.TryGetValue("УБЕЖИЩЕ", out var hdGo) && hdGo != null && hdGo.activeSelf;
                 bool questsActive = _workspaceSections.TryGetValue("КВЕСТЫ", out var qGo) && qGo != null && qGo.activeSelf;
                 bool ragfairActive = _workspaceSections.TryGetValue("БАРАХОЛКА", out var rfGo) && rfGo != null && rfGo.activeSelf;
-                if (_hideoutNavBtnImg != null)
-                    _hideoutNavBtnImg.color = (!hideoutActive && _blinkHideout) ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
-                if (_questsNavBtnImg != null)
-                    _questsNavBtnImg.color = (!questsActive && _blinkQuests) ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
-                if (_ragfairNavBtnImg != null)
-                    _ragfairNavBtnImg.color = (!ragfairActive && _blinkRagfair) ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
+                if (_hideoutNavBtnImg != null && _hideoutNavBtnImg.color != BtnNormal)
+                    _hideoutNavBtnImg.color = BtnNormal;
+                if (_questsNavBtnImg != null && _questsNavBtnImg.color != BtnNormal)
+                    _questsNavBtnImg.color = BtnNormal;
+                if (_ragfairNavBtnImg != null && _ragfairNavBtnImg.color != BtnNormal)
+                    _ragfairNavBtnImg.color = BtnNormal;
                 if (_sortingTableNavBtnImg != null)
-                    _sortingTableNavBtnImg.color = _blinkSortingTable ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
-                if (_sellJunkNavBtnImg != null)
-                    _sellJunkNavBtnImg.color = _blinkSellJunk ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
+                    _sortingTableNavBtnImg.color = _blinkSortingTable ? Color.Lerp(BtnNormal, blinkColor, sortPulse) : BtnNormal;
+                if (_sellJunkNavBtnImg != null && _sellJunkNavBtnImg.color != BtnNormal)
+                    _sellJunkNavBtnImg.color = BtnNormal;
 
                 if (IsFikaLoaded() && !CustomDragState.IsActuallyInRaid)
                 {
@@ -3177,6 +3247,15 @@ namespace FastMenu
             if (wasTrading != isTrading || wasRagfair != isRagfair) _customStash?.Refresh();
         }
 
+        private TextMeshProUGUI CreateNavBadgeLabel(Transform parent, Vector2 min, Vector2 max, TextAlignmentOptions align, Color color)
+        {
+            var t = FastMenuWidgets.CreateText(parent, _tarkovFont, "", 9.5f, min, max, align, color);
+            t.fontStyle = FontStyles.Bold;
+            t.raycastTarget = false;
+            t.gameObject.SetActive(false);
+            return t;
+        }
+
         private readonly Dictionary<string, Button> _navButtons = new();
 
         private void BuildTopBar(Transform parent)
@@ -3197,6 +3276,9 @@ namespace FastMenu
                     _questsBlinkHover = navBtn.gameObject.AddComponent<HideoutReqHover>();
                     _questsBlinkHover.CanvasRoot = transform;
                     _questsBlinkHover.Font = _tarkovFont;
+                    _questsAvailTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.05f, 0.02f), new Vector2(0.36f, 0.42f), TextAlignmentOptions.BottomLeft, new Color(0.96f, 0.84f, 0.14f, 1f));
+                    _questsHandoverTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.34f, 0.02f), new Vector2(0.66f, 0.42f), TextAlignmentOptions.Bottom, new Color(0.22f, 0.82f, 0.94f, 1f));
+                    _questsFinishTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.64f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
                 else if (label == "БАРАХОЛКА")
                 {
@@ -3204,6 +3286,8 @@ namespace FastMenu
                     _ragfairBlinkHover = navBtn.gameObject.AddComponent<HideoutReqHover>();
                     _ragfairBlinkHover.CanvasRoot = transform;
                     _ragfairBlinkHover.Font = _tarkovFont;
+                    _ragfairSlotsTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.05f, 0.02f), new Vector2(0.55f, 0.42f), TextAlignmentOptions.BottomLeft, TextBeige);
+                    _ragfairClaimTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.56f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
                 else if (label == "УБЕЖИЩЕ")
                 {
@@ -3211,11 +3295,18 @@ namespace FastMenu
                     _hideoutBlinkHover = navBtn.gameObject.AddComponent<HideoutReqHover>();
                     _hideoutBlinkHover.CanvasRoot = transform;
                     _hideoutBlinkHover.Font = _tarkovFont;
+                    _hideoutReadyTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
+                }
+                else if (label == "СООБЩЕНИЯ")
+                {
+                    _msgUnreadTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.05f, 0.02f), new Vector2(0.48f, 0.42f), TextAlignmentOptions.BottomLeft, new Color(0.96f, 0.84f, 0.14f, 1f));
+                    _msgRewardTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
             }
             var sellJunkBtn = CreateNavButton(leftRow.transform, Loc.T("ПРОДАТЬ МУСОР", "SELL JUNK"), 104f, BtnNormal, FastMenuWidgets.TextGold, SellMarkedJunkAsync);
             _sellJunkNavBtn = sellJunkBtn;
             _sellJunkNavBtnImg = sellJunkBtn.GetComponent<Image>();
+            _sellJunkCntTxt = CreateNavBadgeLabel(sellJunkBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
             _sellJunkBlinkHover = sellJunkBtn.gameObject.AddComponent<HideoutReqHover>();
             _sellJunkBlinkHover.CanvasRoot = transform;
             _sellJunkBlinkHover.Font = _tarkovFont;

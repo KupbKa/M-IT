@@ -1880,10 +1880,25 @@ namespace FastMenu
                     ? new Color(0.92f, 0.35f, 0.35f, 1f)
                     : (v.IsStash ? FastMenuWidgets.TextGreen : (v.Price > 0 ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim));
                 FastMenuWidgets.CreateText(card.transform, _font, bottomTxt, 8.8f,
-                    new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.20f),
+                    new Vector2(0.03f, 0.02f), new Vector2(0.85f, 0.20f),
                     TextAlignmentOptions.Center, bottomCol);
 
                 string capTpl = tplId;
+                var rfBtn = FastMenuWidgets.CreateButton(card.transform, _font, "⚖", 10.5f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                    {
+                        CloseActive();
+                        FastMenuUI.OpenRagfairSearchByTemplate(capTpl);
+                    });
+                var rfrt = rfBtn.GetComponent<RectTransform>();
+                rfrt.anchorMin = new Vector2(0.86f, 0.02f);
+                rfrt.anchorMax = new Vector2(0.98f, 0.19f);
+                rfrt.offsetMin = Vector2.zero;
+                rfrt.offsetMax = Vector2.zero;
+                var rfHover = rfBtn.gameObject.AddComponent<HideoutReqHover>();
+                rfHover.CanvasRoot = transform.root;
+                rfHover.Font = _font;
+                rfHover.Text = Loc.T("Найти на Барахолке", "Search on Flea Market");
                 var click = card.AddComponent<MedCardClickHandler>();
                 if (_mode == WindowMode.Medicine)
                 {
