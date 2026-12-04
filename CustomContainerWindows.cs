@@ -1024,7 +1024,7 @@ namespace FastMenu
             rt.sizeDelta = new Vector2(w * CellSize - 2f, h * CellSize - 2f);
             rt.anchoredPosition = new Vector2(loc.x * CellSize + 1f, -loc.y * CellSize - 1f);
 
-            tile.GetComponent<Image>().color = new Color(0.10f, 0.11f, 0.12f, 0.94f);
+            tile.GetComponent<Image>().color = FastMenuWidgets.GetItemTileBackgroundColor(item);
             var outl = tile.GetComponent<Outline>();
             outl.effectColor = FastMenuWidgets.GetItemBorderColor(item);
             outl.effectDistance = new Vector2(1f, -1f);

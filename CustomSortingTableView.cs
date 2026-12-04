@@ -57,9 +57,9 @@ namespace FastMenu
         {
             if (invController == null || ReferenceEquals(_subscribedCtrl, invController)) return;
             _subscribedCtrl = invController;
-            invController.AddItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
-            invController.RemoveItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
-            invController.RefreshItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
+            invController.AddItemEvent += _ => { if (this != null && gameObject != null && !CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
+            invController.RemoveItemEvent += _ => { if (this != null && gameObject != null && !CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
+            invController.RefreshItemEvent += _ => { if (this != null && gameObject != null && !CustomDragState.SuppressCharRefresh && gameObject.activeInHierarchy) Refresh(); };
         }
 
         private void OnEnable()
@@ -393,7 +393,7 @@ namespace FastMenu
             inrt.offsetMin = new Vector2(1f, 1f);
             inrt.offsetMax = new Vector2(-1f, -1f);
             var inImg = innerGo.GetComponent<Image>();
-            inImg.color = new Color(0.10f, 0.11f, 0.12f, 0.94f);
+            inImg.color = FastMenuWidgets.GetItemTileBackgroundColor(item);
             inImg.raycastTarget = false;
 
             var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));

@@ -1259,8 +1259,9 @@ namespace FastMenu
                             activeCraftId = s._id;
                             activeCraftCompleteUnix = acu;
                             activeCraftShortName = !string.IsNullOrEmpty(s.endProduct) && factory != null
-                                ? (CreateEndProductItem(factory, s.endProduct)?.LocalizedShortName() ?? Loc.T("Крафт", "Craft"))
+                                ? Loc.ItemShortName(CreateEndProductItem(factory, s.endProduct))
                                 : Loc.T("Крафт", "Craft");
+                            if (string.IsNullOrEmpty(activeCraftShortName)) activeCraftShortName = Loc.T("Крафт", "Craft");
                             break;
                         }
                     }
@@ -1367,7 +1368,7 @@ namespace FastMenu
                 }
                 else
                 {
-                    string upgLabel = isMaxLevel ? "МАКС." : $"УР. {nextLevel}";
+                    string upgLabel = isMaxLevel ? Loc.T("МАКС.", "MAX") : Loc.T($"УР. {nextLevel}", $"LV. {nextLevel}");
                     Color upgBg = (isMaxLevel || upgradeLocked) ? new Color(0.14f, 0.14f, 0.15f, 0.7f) : FastMenuWidgets.BtnNormal;
                     Color upgTxt = (isMaxLevel || upgradeLocked) ? new Color(0.45f, 0.45f, 0.47f, 0.85f) : FastMenuWidgets.TextGold;
                     var upgBtn = FastMenuWidgets.CreateButton(row.transform, _font, upgLabel, 10.5f,
@@ -2870,7 +2871,7 @@ namespace FastMenu
 
                                 var tile = FastMenuWidgets.CreatePanel($"HItem_{it.Id}", grt,
                                     new Vector2(0f, 1f), new Vector2(0f, 1f),
-                                    new Color(0.11f, 0.12f, 0.14f, 0.92f), FastMenuWidgets.GetItemBorderColor(it));
+                                    FastMenuWidgets.GetItemTileBackgroundColor(it), FastMenuWidgets.GetItemBorderColor(it));
                                 var trt = tile.GetComponent<RectTransform>();
                                 trt.pivot = new Vector2(0f, 1f);
                                 trt.anchoredPosition = new Vector2(loc.x * cs, -loc.y * cs);
@@ -3157,7 +3158,7 @@ namespace FastMenu
                             int ch = loc.r == ItemRotation.Horizontal ? sz.Y : sz.X;
                             var tile = FastMenuWidgets.CreatePanel($"MPItem_{it.Id}", grt,
                                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                                new Color(0.11f, 0.12f, 0.14f, 0.92f), FastMenuWidgets.GetItemBorderColor(it));
+                                FastMenuWidgets.GetItemTileBackgroundColor(it), FastMenuWidgets.GetItemBorderColor(it));
                             var trt = tile.GetComponent<RectTransform>();
                             trt.pivot = new Vector2(0f, 1f);
                             trt.anchoredPosition = new Vector2(loc.x * pCs, -loc.y * pCs);
@@ -3324,7 +3325,7 @@ namespace FastMenu
 
                             var tile = FastMenuWidgets.CreatePanel($"MItem_{it.Id}", grt,
                                 new Vector2(0f, 1f), new Vector2(0f, 1f),
-                                new Color(0.11f, 0.12f, 0.14f, 0.92f), FastMenuWidgets.GetItemBorderColor(it));
+                                FastMenuWidgets.GetItemTileBackgroundColor(it), FastMenuWidgets.GetItemBorderColor(it));
                             var trt = tile.GetComponent<RectTransform>();
                             trt.pivot = new Vector2(0f, 1f);
                             trt.anchoredPosition = new Vector2(loc.x * cs, -loc.y * cs);

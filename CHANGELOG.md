@@ -1,5 +1,36 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.0.3] — 2026-12-04
+
+### New Features & Improvements
+- **Original EFT Item Background Tints & Layering:** Restored original `BackgroundColor` taxonomy tints with soft transparency across stash, character slots, traders, flea market, quests, hideout, and in-raid HUD; fixed equipment and special-slot background layering behind item icons.
+- **Character UI & Extended Modded Slots:**
+  - Added a persistent per-profile **`3D`** toggle button above equipment to hide/show the 3D character model and expand/shift the inventory panel.
+  - Added horizontal scrolling with an auto-hiding scrollbar for extended pockets and modded special slots.
+- **Weapon Modding Overhaul:**
+  - Unified on the Guided 3D workbench with full edge-to-edge 3D viewport, compact top bar, and per-profile **`SLOTS: ON/OFF`** (default OFF) and **`STEP: ON/OFF`** (default ON; hides `Back`/`Next` when OFF) toggles.
+  - Added dynamic Y/X-sorted top and bottom slot rows (no crossing lines when rotating), proximity-fading dots + blinking active dot when `SLOTS: OFF`, and drag-from-stash installation directly onto weapon/slot squares.
+  - Removed artificial single-optic restriction (using EFT's native compatibility rules for mounts like `MPR45`), removed ghost/random mod previewing, and fixed child slot discovery after installing mounts or handguards.
+- **Traders Category Filters & Partial Consumption:**
+  - Added a second-row category filter bar under trader search (Weapons, Mods, Ammo, Magazines, Gear, Medical, Provisions, Keys, Containers, Barter & Other — including all barter deals).
+  - Unified partial `FoodDrink` consumption (`USE`) in both menu and raid on the compact `OpenQuantityPopup` slider.
+- **Quest Items Inventory & Category Handovers:**
+  - Added **`QUEST ITEMS`** button next to **`COMPLETE ALL`**, opening a draggable two-panel window (`In-Raid` and `In-Stash` quest items) with a **`TRANSFER`** button; restricted `QuestItem` moves strictly between those two inventories and enabled drag-to-handover / `COMPLETE ALL` for quest items.
+  - Updated quest search placeholder to show filtering by name, map, and condition.
+- **BepInEx (`F12`) Localization:** Automatically localizes all BepInEx (`F12`) config labels and descriptions in English or Russian based on game language, and fixed remaining Cyrillic text in Item Viewer.
+
+### Fixes
+- **Stash Weapon Icons & Build Purchase Timeouts:** Fixed menu stash not refreshing weapon icons when installing/removing scopes or mods (`StashTileMeta.IconKey` + `InvalidateItemIcon`), and added server timeouts in `CustomMissingBuyWindow` so failed/stalled purchases no longer freeze trading or flea market on fresh profiles.
+- **AmmoBox Handling & Top Up:** Quick Equip, Last Raid Gear, Gear Presets, and Quest Gear now unpack sealed `AmmoBox`es before taking loose rounds instead of pulling rounds from inside sealed boxes; `TOP UP` (`ПОПОЛНИТЬ`) now works in stash, character inventory, and in-raid without pulling from sealed boxes or magazines.
+- **Post-Raid Repair:** Fixed `BROKEN (<90%)` and repair skipping damaged weapons/armor inserts (`IsRepairUnlocked`), added operation queue flush and fallback across available repairers.
+- **Category-Based Quest Handovers:** Fixed handing over items for quests whose targets are category IDs (e.g. *First in Line* — any medical items found in raid).
+- **In-Raid Fixes:**
+  - Fixed looting items from corpses and containers (`TryMove` owner check) and fixed initial raid container/door interaction lock (`UnlockRaidInput`).
+  - Fixed `Ctrl + LMB` icon duplication on enemy rigs/backpacks and `QuickMove` drag-ghost leftovers; added live `0.08s` medkit/food/magazine resource updates while healing; blocked dragging non-raid-moddable parts off weapons in raid.
+  - Blocked starting magazine load/unload during weapon reload or hands animations, and cancelled active mag load/unload immediately when beginning to drag the magazine or ammo.
+
+---
+
 ## [2.0.2] — 2026-12-03
 
 ### New Features & Improvements

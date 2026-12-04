@@ -967,7 +967,7 @@ namespace FastMenu
             bool multi = _sellMatchingItems.Count > 1 || item is Ammo;
             var iconBox = FastMenuWidgets.CreatePanel("SellIconBox", _sellPopup.transform,
                 new Vector2(0.10f, 0.50f), new Vector2(0.90f, 0.86f),
-                FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+                FastMenuWidgets.GetItemTileBackgroundColor(item), FastMenuWidgets.BorderOlive);
             var iconGo = FastMenuWidgets.CreateRect("SellIcon", iconBox.transform,
                 new Vector2(0.08f, 0.16f), new Vector2(0.92f, 0.92f), Color.white);
             var iconImg = iconGo.GetComponent<Image>();

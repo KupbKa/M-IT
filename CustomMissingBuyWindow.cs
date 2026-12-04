@@ -1331,6 +1331,21 @@ namespace FastMenu
                 _busyFillRt.anchorMax = new Vector2(Mathf.Clamp01(progress01), 1f);
         }
 
+        private static async Task<bool> WithTimeoutAsync(Task task, int timeoutMs)
+        {
+            var delay = Task.Delay(timeoutMs);
+            var done = await Task.WhenAny(task, delay);
+            return ReferenceEquals(done, task);
+        }
+
+        private static async Task<(bool Completed, T? Value)> WithTimeoutAsync<T>(Task<T> task, int timeoutMs)
+        {
+            var delay = Task.Delay(timeoutMs);
+            var done = await Task.WhenAny(task, delay);
+            if (!ReferenceEquals(done, task)) return (false, default);
+            return (true, await task);
+        }
+
         private async Task ExecuteExchangeAsync(bool allowSkipMissing = false)
         {
             if (_isBusy) return;
@@ -1468,9 +1483,9 @@ namespace FastMenu
                                     continue;
                                 }
 
-                                await CustomDragState.WaitPendingTransactionsAsync();
+                                await WithTimeoutAsync(CustomDragState.WaitPendingTransactionsAsync(), 5000);
                                 if (CustomDragState.EftSession != null)
-                                    await CustomDragState.EftSession.FlushOperationQueue();
+                                    await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
 
                                 assort.SelectItem(curVar.Item);
                                 assort.CurrentQuantity = take;
@@ -1481,23 +1496,38 @@ namespace FastMenu
                                     break;
                                 }
                                 var before = new HashSet<string>(stash.GetAllItems().Where(i => i != null).Select(i => i.Id));
-                                var res = await assort.Purchase();
+                                var (pOk, res) = await WithTimeoutAsync(assort.Purchase(), 15000);
+                                if (!pOk)
+                                {
+                                    lastReason = $"{curVar.SellerLabel}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                    if (curVar.Item != null) _failedOfferIds.Add(curVar.Item.Id);
+                                    curVar = null;
+                                    continue;
+                                }
                                 if (res.Failed && res.Error != null &&
                                     res.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
                                     await System.Threading.Tasks.Task.Delay(350);
-                                    await CustomDragState.WaitPendingTransactionsAsync();
+                                    await WithTimeoutAsync(CustomDragState.WaitPendingTransactionsAsync(), 5000);
                                     if (CustomDragState.EftSession != null)
-                                        await CustomDragState.EftSession.FlushOperationQueue();
+                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                                     stashItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash)).ToList();
                                     CustomDragState.PrepareTraderRequisites(assort, stashItems);
-                                    res = await assort.Purchase();
+                                    var (pOk2, res2) = await WithTimeoutAsync(assort.Purchase(), 15000);
+                                    if (!pOk2)
+                                    {
+                                        lastReason = $"{curVar.SellerLabel}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                        if (curVar.Item != null) _failedOfferIds.Add(curVar.Item.Id);
+                                        curVar = null;
+                                        continue;
+                                    }
+                                    res = res2;
                                 }
                                 if (this == null || gameObject == null) return;
                                 if (res.Succeed)
                                 {
                                     if (CustomDragState.EftSession != null)
-                                        await CustomDragState.EftSession.FlushOperationQueue();
+                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                                     if (this == null || gameObject == null) return;
                                     resList.AddRange(stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !before.Contains(i.Id)));
                                     remaining -= take;
@@ -1687,6 +1717,9 @@ namespace FastMenu
             SetBusyProgress(true, 0.90f, Loc.T($"Выполнение: {_actionLabel}...", $"Executing: {_actionLabel}..."));
             var cb = _onCompleted;
             if (cb != null) await cb(resultByTpl);
+            foreach (var list in resultByTpl.Values)
+                foreach (var it in list)
+                    if (it is Weapon) CustomDragState.InvalidateItemIcon(it);
             if (this != null && gameObject != null)
             {
                 SetBusyProgress(true, 1f, Loc.T("Готово! (100%)", "Done! (100%)"));

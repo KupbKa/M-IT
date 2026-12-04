@@ -61,6 +61,7 @@ namespace FastMenu
         private readonly List<(EFT.InventoryLogic.Grid Grid, RectTransform GridRt, Dictionary<string, InRaidTileMeta> Tiles)> _renderedGrids = new();
         private readonly List<(Slot? Slot, string? ItemId, string IconKey, Image? IconImg)> _trackedSlots = new();
         private readonly List<(EBodyPart Part, string Label, Image Fill, TextMeshProUGUI Text)> _liveHpBars = new();
+        private readonly List<(Item Item, TextMeshProUGUI Label, string LastText)> _liveItemBadges = new();
         private TextMeshProUGUI? _liveSummaryHpTxt;
         private float _nextHpEffectRefreshAt;
         private float _nextHpLiveTick;
@@ -824,6 +825,9 @@ namespace FastMenu
 
         private void RebuildAll()
         {
+            _dirty = false;
+            if (CustomDragState.DraggedItem != null && !Input.GetMouseButton(0))
+                CustomDragState.EndDrag();
             SaveSubWindowPositions();
 
             var preservedOverlays = new List<Transform>();
@@ -847,6 +851,7 @@ namespace FastMenu
             _renderedGrids.Clear();
             _trackedSlots.Clear();
             _liveHpBars.Clear();
+            _liveItemBadges.Clear();
             _liveSummaryHpTxt = null;
             _subWindowRts.Clear();
 
@@ -1558,6 +1563,18 @@ namespace FastMenu
                 if (refreshEffects && hpTxt.transform.parent != null)
                     FastMenuWidgets.AttachBodyPartEffectBadges(hpTxt.transform.parent, _font, _healthController, part);
             }
+            for (int i = _liveItemBadges.Count - 1; i >= 0; i--)
+            {
+                var (bItem, bTxt, lastText) = _liveItemBadges[i];
+                if (bTxt == null) { _liveItemBadges.RemoveAt(i); continue; }
+                var cur = FastMenuWidgets.GetItemBottomRightBadge(_invController, bItem);
+                if (cur.HasValue && cur.Value.Text != lastText)
+                {
+                    bTxt.text = cur.Value.Text;
+                    bTxt.color = cur.Value.Color;
+                    _liveItemBadges[i] = (bItem, bTxt, cur.Value.Text);
+                }
+            }
         }
 
         private void BuildPocketsBlock(Transform parent, CompoundItem? pockets, float baseX, float baseY, bool includeSpecialSlots)
@@ -1747,7 +1764,13 @@ namespace FastMenu
                 {
                     var btn = tileGo.AddComponent<Button>();
                     btn.transition = Selectable.Transition.None;
-                    btn.onClick.AddListener(() => OpenEnemyContainerAndSearch(slotType, contained as SearchableItem));
+                    btn.onClick.AddListener(() =>
+                    {
+                        if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
+                            Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                            return;
+                        OpenEnemyContainerAndSearch(slotType, contained as SearchableItem);
+                    });
                 }
                 else if (contained is SearchableItem si && _searchCtrl != null && !_searchCtrl.IsSearched(si))
                 {
@@ -1768,8 +1791,21 @@ namespace FastMenu
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
 
-            var img = go.GetComponent<Image>();
+            var hitImg = go.GetComponent<Image>();
+            hitImg.color = Color.clear;
+
+            if (item.BackgroundColor != JsonType.TaxonomyColor.@default)
+            {
+                var bgGo = FastMenuWidgets.CreateRect("ItemColorBg", go.transform,
+                    Vector2.zero, Vector2.one, FastMenuWidgets.GetItemTileBackgroundColor(item));
+                bgGo.GetComponent<Image>().raycastTarget = false;
+            }
+
+            var spriteGo = FastMenuWidgets.CreateRect("IconSprite", go.transform,
+                Vector2.zero, Vector2.one, Color.white);
+            var img = spriteGo.GetComponent<Image>();
             img.preserveAspect = true;
+            img.raycastTarget = false;
             bool examined = _invController == null || _invController.Examined(item);
             CustomDragState.BindItemIcon(img, item);
             if (examined)
@@ -1991,7 +2027,7 @@ namespace FastMenu
             ibRt.offsetMin = new Vector2(1f, 1f);
             ibRt.offsetMax = new Vector2(-1f, -1f);
             var ibImg = innerBg.GetComponent<Image>();
-            ibImg.color = new Color(0.11f, 0.12f, 0.14f, 0.92f);
+            ibImg.color = FastMenuWidgets.GetItemTileBackgroundColor(it);
             ibImg.raycastTarget = false;
             _gridTileById[it.Id] = (trt, grt);
             tileMap[it.Id] = BuildInRaidTileMeta(it, loc, tile);
@@ -2015,9 +2051,11 @@ namespace FastMenu
                 var badge = FastMenuWidgets.GetItemBottomRightBadge(_invController, it);
                 if (badge.HasValue)
                 {
-                    FastMenuWidgets.CreateText(tile.transform, _font, badge.Value.Text, 9.5f,
+                    var badgeTxt = FastMenuWidgets.CreateText(tile.transform, _font, badge.Value.Text, 9.5f,
                         new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.30f),
                         TextAlignmentOptions.BottomRight, badge.Value.Color);
+                    if (it is Meds || it is FoodDrink || it is Magazine)
+                        _liveItemBadges.Add((it, badgeTxt, badge.Value.Text));
                 }
                 if (it is Magazine mg && _checkingMagId == mg.Id && _invController != null && !_invController.CheckedMagazine(mg))
                 {
@@ -3090,7 +3128,7 @@ namespace FastMenu
 
                 var tile = FastMenuWidgets.CreatePanel($"TItem_{it.Id}", _transitGridRt,
                     new Vector2(0f, 1f), new Vector2(0f, 1f),
-                    new Color(0.11f, 0.12f, 0.14f, 0.92f), FastMenuWidgets.GetItemBorderColor(it));
+                    FastMenuWidgets.GetItemTileBackgroundColor(it), FastMenuWidgets.GetItemBorderColor(it));
                 var trt = tile.GetComponent<RectTransform>();
                 trt.pivot = new Vector2(0f, 1f);
                 trt.anchoredPosition = new Vector2(loc.x * cell, -loc.y * cell);
@@ -3656,6 +3694,20 @@ namespace FastMenu
         public static bool IsTransitioningHands => _instance != null && (_instance._isHolstering || _instance._isRestoring);
         public static bool IsLoadingMag(string? magId) => IsLoading && _instance!._mag!.Id == magId;
 
+        public static bool IsHandsBusyForMagAction()
+        {
+            if (IsTransitioningHands) return true;
+            var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+            var hc = mp?.HandsController;
+            if (hc == null) return false;
+            if (hc.IsHandsProcessing() || hc.IsInInteraction() || hc.InCanNotBeInterruptedOperation())
+                return true;
+            if (hc is Player.FirearmController fc &&
+                (fc.IsInReloadOperation() || fc.IsInSpawnOperation() || fc.IsInRemoveOperation()))
+                return true;
+            return false;
+        }
+
         private static void EnsureInstance()
         {
             if (_instance != null) return;
@@ -3674,7 +3726,7 @@ namespace FastMenu
 
         public static void StartLoading(InventoryController invController, Ammo ammo, Magazine mag, Weapon? queueWeapon = null)
         {
-            if (IsLoading) return;
+            if (IsLoading || IsHandsBusyForMagAction()) return;
             if (invController == null || ammo == null || mag == null) return;
             if (mag.Count >= mag.MaxCount || ammo.StackObjectsCount <= 0 || !mag.CheckCompatibility(ammo)) return;
             CustomTradersView.CloseSharedQuantityPopup();
@@ -3692,7 +3744,7 @@ namespace FastMenu
 
         public static void StartUnloading(InventoryController invController, Magazine mag)
         {
-            if (IsLoading) return;
+            if (IsLoading || IsHandsBusyForMagAction()) return;
             if (invController == null || mag == null || mag.Count <= 0) return;
             if (!FastMenuPlugin.EnableRaidMagLoadWhileWalking.Value)
             {
@@ -3719,7 +3771,7 @@ namespace FastMenu
         public static void TryQuickLoadHeldWeapon(Player mp)
         {
             if (!FastMenuPlugin.EnableRaidMagLoadWhileWalking.Value) return;
-            if (IsLoading || IsTransitioningHands)
+            if (IsLoading || IsHandsBusyForMagAction())
             {
                 return;
             }

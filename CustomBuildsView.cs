@@ -55,7 +55,6 @@ namespace FastMenu
         private int _guidedIndex;
         private Slot? _activeGuidedSlot;
         private string? _activeGuidedSlotPath;
-        private Material? _ghostModMaterial;
         private HideoutReqHover? _buyBuildHover;
         private GameObject? _historyBar;
         private readonly List<(Weapon Weapon, string Title)> _buildHistory = new();
@@ -64,10 +63,45 @@ namespace FastMenu
         private readonly Dictionary<string, long> _ragfairPriceCache = new();
         private readonly HashSet<string> _ragfairQueriedTpls = new();
         private RectTransform? _listToggleBtnRt;
+        private bool _showSlotLines;
+        private Button? _modeToggleBtn;
+        private TextMeshProUGUI? _modeToggleTxt;
+        private bool _autoStepEnabled = true;
+        private Button? _autoStepBtn;
+        private TextMeshProUGUI? _autoStepTxt;
+        private RectTransform? _previewHostRt;
+        private RectTransform? _previewRawRt;
+        private RectTransform? _classicOverlayRt;
+        private string _lastPreviewedWeaponSig = "";
+        private readonly List<(string SlotPath, RectTransform DotRt, RectTransform LineRt, RectTransform BoxRt, bool IsTop)> _classicLines = new();
+        private GameObject? _hoverSlotRoot;
+        private RectTransform? _hoverSquareRt;
+        private RectTransform? _hoverLineRt;
+        private RectTransform? _hoverCalloutRt;
+        private TextMeshProUGUI? _hoverCalloutTitle;
+        private TextMeshProUGUI? _hoverCalloutMod;
+        private int _hoveredGuidedSlotIdx = -1;
+        private readonly List<(RectTransform Rt, Image Img)> _hoverProximityDots = new();
+        private bool _isUserRotatingPreview;
+
+        private static string GetSlotLinesPrefKey()
+        {
+            string pid = CustomDragState.EftSession?.Profile?.Id ?? "default";
+            return $"MIT_BuildsShowSlotLines_{pid}";
+        }
+
+        private static string GetAutoStepPrefKey()
+        {
+            string pid = CustomDragState.EftSession?.Profile?.Id ?? "default";
+            return $"MIT_BuildsAutoStep_{pid}";
+        }
 
         private void Update()
         {
             UpdateSmoothCameraFit();
+            if (_showSlotLines)
+                UpdateClassicLinePositions();
+            UpdateHoverSlotMarker();
             if (_leftPanel != null && _leftPanel.activeSelf && Input.GetMouseButtonDown(0))
             {
                 var lrt = _leftPanel.GetComponent<RectTransform>();
@@ -135,6 +169,9 @@ namespace FastMenu
                 LoadWeaponToWorkbench(pendingWep, pendingTitle);
                 return;
             }
+            _showSlotLines = PlayerPrefs.GetInt(GetSlotLinesPrefKey(), 0) == 1;
+            _autoStepEnabled = PlayerPrefs.GetInt(GetAutoStepPrefKey(), 1) == 1;
+            ApplyBuildModeLayout();
             if (_editingWeapon != null)
             {
                 RefreshWorkbench();
@@ -263,27 +300,90 @@ namespace FastMenu
             _guidedRoot = FastMenuWidgets.CreatePanel("GuidedBuild3DRoot", transform,
                 Vector2.zero, Vector2.one, new Color(0.025f, 0.028f, 0.035f, 1f), FastMenuWidgets.BorderOlive);
 
+            _showSlotLines = PlayerPrefs.GetInt(GetSlotLinesPrefKey(), 0) == 1;
+            _autoStepEnabled = PlayerPrefs.GetInt(GetAutoStepPrefKey(), 1) == 1;
+
+            var previewHost = FastMenuWidgets.CreateRect("Preview3DHost", _guidedRoot.transform,
+                new Vector2(0.01f, 0.245f), new Vector2(0.99f, 0.915f), Color.clear);
+            previewHost.GetComponent<Image>().raycastTarget = true;
+            _previewHostRt = previewHost.GetComponent<RectTransform>();
+            var hostRot = previewHost.AddComponent<Preview3DRotator>();
+            hostRot.GetPreview = () => _weaponPreview;
+            previewHost.AddComponent<CustomDropZone>().OnDropAction = _ =>
+            {
+                if (CustomDragState.DraggedItem != null)
+                    TryInstallDraggedStashItemIntoBuild(CustomDragState.DraggedItem);
+            };
+
             var rawGo = new GameObject("Preview3DRaw", typeof(RectTransform), typeof(RawImage));
-            rawGo.transform.SetParent(_guidedRoot.transform, false);
+            rawGo.transform.SetParent(previewHost.transform, false);
             var rrt = rawGo.GetComponent<RectTransform>();
-            rrt.anchorMin = new Vector2(0.02f, 0.36f);
-            rrt.anchorMax = new Vector2(0.98f, 0.97f);
+            _previewRawRt = rrt;
+            rrt.anchorMin = Vector2.zero;
+            rrt.anchorMax = Vector2.one;
             rrt.offsetMin = Vector2.zero;
             rrt.offsetMax = Vector2.zero;
             _previewRawImg = rawGo.GetComponent<RawImage>();
             _previewRawImg.color = Color.white;
-            var arf = rawGo.AddComponent<AspectRatioFitter>();
-            arf.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-            arf.aspectRatio = 16f / 9f;
             var pRot = rawGo.AddComponent<Preview3DRotator>();
             pRot.GetPreview = () => _weaponPreview;
+            rawGo.AddComponent<CustomDropZone>().OnDropAction = _ =>
+            {
+                if (CustomDragState.DraggedItem != null)
+                    TryInstallDraggedStashItemIntoBuild(CustomDragState.DraggedItem);
+            };
             CustomDragState.OnBuildWeaponDroppedAtCell = BuyBuildWeaponToStash;
+
+            // Hover square + up-left callout for Guided mode
+            _hoverSlotRoot = FastMenuWidgets.CreateRect("HoverSlotMarker", rawGo.transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Color.clear);
+            _hoverSlotRoot.GetComponent<Image>().raycastTarget = false;
+            _hoverSlotRoot.SetActive(false);
+
+            var sqGo = FastMenuWidgets.CreatePanel("HoverSquare", _hoverSlotRoot.transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.95f, 0.80f, 0.25f, 0.18f), FastMenuWidgets.TextGold);
+            sqGo.GetComponent<Image>().raycastTarget = false;
+            _hoverSquareRt = sqGo.GetComponent<RectTransform>();
+            _hoverSquareRt.sizeDelta = new Vector2(18f, 18f);
+
+            var lnGo = FastMenuWidgets.CreateRect("HoverLine", _hoverSlotRoot.transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), FastMenuWidgets.TextGold);
+            lnGo.GetComponent<Image>().raycastTarget = false;
+            _hoverLineRt = lnGo.GetComponent<RectTransform>();
+
+            var coGo = FastMenuWidgets.CreatePanel("HoverCallout", _hoverSlotRoot.transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.05f, 0.055f, 0.065f, 0.96f), FastMenuWidgets.TextGold);
+            coGo.GetComponent<Image>().raycastTarget = false;
+            _hoverCalloutRt = coGo.GetComponent<RectTransform>();
+            _hoverCalloutRt.pivot = new Vector2(1f, 0f);
+            _hoverCalloutRt.sizeDelta = new Vector2(170f, 38f);
+
+            _hoverCalloutTitle = FastMenuWidgets.CreateText(coGo.transform, _font, "", 10f,
+                new Vector2(0.05f, 0.50f), new Vector2(0.95f, 0.96f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+            _hoverCalloutTitle.raycastTarget = false;
+            _hoverCalloutTitle.enableWordWrapping = false;
+            _hoverCalloutTitle.overflowMode = TextOverflowModes.Ellipsis;
+
+            _hoverCalloutMod = FastMenuWidgets.CreateText(coGo.transform, _font, "", 10f,
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.52f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+            _hoverCalloutMod.raycastTarget = false;
+            _hoverCalloutMod.enableWordWrapping = false;
+            _hoverCalloutMod.overflowMode = TextOverflowModes.Ellipsis;
+
+            var classicOverlayGo = FastMenuWidgets.CreateRect("GuidedSlotsOverlay", previewHost.transform,
+                Vector2.zero, Vector2.one, Color.clear);
+            classicOverlayGo.GetComponent<Image>().raycastTarget = false;
+            _classicOverlayRt = classicOverlayGo.GetComponent<RectTransform>();
 
             var guidedTopBar = FastMenuWidgets.CreatePanel("GuidedTopBar", _guidedRoot.transform,
                 new Vector2(0.01f, 0.915f), new Vector2(0.99f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            var listToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СПИСОК СБОРОК", "PRESET LIST"), 11.5f,
+            var listToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СПИСОК СБОРОК", "PRESET LIST"), 11f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     if (_leftPanel != null)
@@ -294,17 +394,48 @@ namespace FastMenu
                 });
             var ltrt = listToggleBtn.GetComponent<RectTransform>();
             _listToggleBtnRt = ltrt;
-            ltrt.anchorMin = new Vector2(0.008f, 0.12f);
-            ltrt.anchorMax = new Vector2(0.145f, 0.88f);
+            ltrt.anchorMin = new Vector2(0.008f, 0.23f);
+            ltrt.anchorMax = new Vector2(0.092f, 0.77f);
             ltrt.offsetMin = Vector2.zero;
             ltrt.offsetMax = Vector2.zero;
 
-            _weaponHeader = FastMenuWidgets.CreateText(guidedTopBar.transform, _font, Loc.T("Выберите оружие в «Список сборок»", "Select weapon in \"Preset List\""), 13.5f,
-                new Vector2(0.155f, 0.05f), new Vector2(0.64f, 0.95f),
+            _modeToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 10.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    _showSlotLines = !_showSlotLines;
+                    PlayerPrefs.SetInt(GetSlotLinesPrefKey(), _showSlotLines ? 1 : 0);
+                    PlayerPrefs.Save();
+                    ApplyBuildModeLayout();
+                    if (_showSlotLines) RenderGuidedSlotLinesOverlay();
+                });
+            var mtrt = _modeToggleBtn.GetComponent<RectTransform>();
+            mtrt.anchorMin = new Vector2(0.097f, 0.23f);
+            mtrt.anchorMax = new Vector2(0.175f, 0.77f);
+            mtrt.offsetMin = Vector2.zero;
+            mtrt.offsetMax = Vector2.zero;
+            _modeToggleTxt = _modeToggleBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            _autoStepBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 10.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    _autoStepEnabled = !_autoStepEnabled;
+                    PlayerPrefs.SetInt(GetAutoStepPrefKey(), _autoStepEnabled ? 1 : 0);
+                    PlayerPrefs.Save();
+                    ApplyBuildModeLayout();
+                });
+            var asrt = _autoStepBtn.GetComponent<RectTransform>();
+            asrt.anchorMin = new Vector2(0.180f, 0.23f);
+            asrt.anchorMax = new Vector2(0.252f, 0.77f);
+            asrt.offsetMin = Vector2.zero;
+            asrt.offsetMax = Vector2.zero;
+            _autoStepTxt = _autoStepBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            _weaponHeader = FastMenuWidgets.CreateText(guidedTopBar.transform, _font, Loc.T("Выберите оружие в «Список сборок»", "Select weapon in \"Preset List\""), 13f,
+                new Vector2(0.260f, 0.05f), new Vector2(0.690f, 0.95f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
             _weaponPriceText = FastMenuWidgets.CreateText(guidedTopBar.transform, _font, "", 12.5f,
-                new Vector2(0.645f, 0.05f), new Vector2(0.775f, 0.95f),
+                new Vector2(0.695f, 0.05f), new Vector2(0.822f, 0.95f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
             _weaponPriceText.raycastTarget = false;
 
@@ -324,43 +455,49 @@ namespace FastMenu
             _buyBuildHover.Font = _font;
             _buyBuildHover.Text = "";
             var bbrt = _buyBuildBtn.GetComponent<RectTransform>();
-            bbrt.anchorMin = new Vector2(0.782f, 0.12f);
-            bbrt.anchorMax = new Vector2(0.892f, 0.88f);
+            bbrt.anchorMin = new Vector2(0.828f, 0.23f);
+            bbrt.anchorMax = new Vector2(0.908f, 0.77f);
             bbrt.offsetMin = Vector2.zero;
             bbrt.offsetMax = Vector2.zero;
 
             var saveTopBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.Eft("SAVE", "СОХРАНИТЬ", "SAVE"), 11f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, SaveCurrentBuild);
             var svrt = saveTopBtn.GetComponent<RectTransform>();
-            svrt.anchorMin = new Vector2(0.898f, 0.12f);
-            svrt.anchorMax = new Vector2(0.992f, 0.88f);
+            svrt.anchorMin = new Vector2(0.914f, 0.23f);
+            svrt.anchorMax = new Vector2(0.990f, 0.77f);
             svrt.offsetMin = Vector2.zero;
             svrt.offsetMax = Vector2.zero;
 
             _historyBar = FastMenuWidgets.CreateRect("BuildHistoryBar", _guidedRoot.transform,
-                new Vector2(0.45f, 0.868f), new Vector2(0.99f, 0.908f), Color.clear);
+                new Vector2(0.35f, 0.882f), new Vector2(0.99f, 0.910f), Color.clear);
             _historyBar.SetActive(false);
 
             _statsOverlayText = FastMenuWidgets.CreateText(_guidedRoot.transform, _font, "", 11f,
-                new Vector2(0.015f, 0.56f), new Vector2(0.24f, 0.90f),
+                new Vector2(0.015f, 0.56f), new Vector2(0.20f, 0.90f),
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             _statsOverlayText.raycastTarget = false;
 
-            _guidedBackBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("◄  НАЗАД", "◄  BACK"), 13f,
+            _guidedBackBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("◄ НАЗАД", "◄ BACK"), 11.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, StepBackGuided);
             var gbrt = _guidedBackBtn.GetComponent<RectTransform>();
-            gbrt.anchorMin = new Vector2(0.015f, 0.44f);
-            gbrt.anchorMax = new Vector2(0.115f, 0.53f);
-            gbrt.offsetMin = Vector2.zero;
-            gbrt.offsetMax = Vector2.zero;
+            var gbTxt = _guidedBackBtn.GetComponentInChildren<TextMeshProUGUI>();
+            float gbW = gbTxt != null ? Mathf.Ceil(gbTxt.preferredWidth) + 16f : 84f;
+            gbrt.anchorMin = new Vector2(0.01f, 0.252f);
+            gbrt.anchorMax = new Vector2(0.01f, 0.252f);
+            gbrt.pivot = new Vector2(0f, 0f);
+            gbrt.anchoredPosition = Vector2.zero;
+            gbrt.sizeDelta = new Vector2(gbW, 24f);
 
-            _guidedFwdBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("ВПЕРЁД  ►", "NEXT  ►"), 13f,
+            _guidedFwdBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("ВПЕРЁД ►", "NEXT ►"), 11.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, StepForwardSkipGuided);
             var gfrt = _guidedFwdBtn.GetComponent<RectTransform>();
-            gfrt.anchorMin = new Vector2(0.885f, 0.44f);
-            gfrt.anchorMax = new Vector2(0.985f, 0.53f);
-            gfrt.offsetMin = Vector2.zero;
-            gfrt.offsetMax = Vector2.zero;
+            var gfTxt = _guidedFwdBtn.GetComponentInChildren<TextMeshProUGUI>();
+            float gfW = gfTxt != null ? Mathf.Ceil(gfTxt.preferredWidth) + 16f : 88f;
+            gfrt.anchorMin = new Vector2(0.99f, 0.252f);
+            gfrt.anchorMax = new Vector2(0.99f, 0.252f);
+            gfrt.pivot = new Vector2(1f, 0f);
+            gfrt.anchoredPosition = Vector2.zero;
+            gfrt.sizeDelta = new Vector2(gfW, 24f);
 
             var botStrip = FastMenuWidgets.CreatePanel("GuidedBottomMods", _guidedRoot.transform,
                 new Vector2(0.01f, 0.01f), new Vector2(0.99f, 0.245f),
@@ -431,38 +568,6 @@ namespace FastMenu
         private Item? _draggedBuildMod;
         private Slot? _draggedEquippedSlot;
 
-        private static bool IsPrimaryOpticalSight(Item? item)
-        {
-            if (item == null) return false;
-            var sight = item.GetItemComponent<SightComponent>();
-            if (sight == null) return false;
-            string tName = item.GetType().Name;
-            if (tName.IndexOf("IronSight", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            return true;
-        }
-
-        private static bool IsBackupOrMagnifierSlot(Slot targetSlot, Item candidateMod)
-        {
-            string tName = candidateMod.GetType().Name;
-            string sId = targetSlot.ID?.ToLowerInvariant() ?? "";
-            if (sId.Contains("sight_front") || sId.Contains("sight_rear")) return true;
-            // Allow magnifiers/hybrids or sights placed inside a scope ring / canted mount already inside a scope/mount branch
-            if (tName.IndexOf("Magnifier", StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            var p = targetSlot.ParentItem;
-            if (p != null && !(p is Weapon))
-            {
-                string pType = p.GetType().Name;
-                string pShort = p.ShortName?.ToLowerInvariant() ?? "";
-                // Scope rings / scope caps / 45-deg canted backup mounts
-                if (p.GetItemComponent<SightComponent>() != null ||
-                    pType.IndexOf("Sight", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    pShort.Contains("mpr45") || pShort.Contains("rof") || pShort.Contains("ring") ||
-                    pShort.Contains("30mm") || pShort.Contains("34mm") || pShort.Contains("25.4"))
-                    return true;
-            }
-            return false;
-        }
-
         private static bool CanInstallModOnWeapon(Weapon weapon, Slot slot, Item modItem)
         {
             if (weapon == null || slot == null || slot.Locked || modItem == null) return false;
@@ -495,15 +600,6 @@ namespace FastMenu
                     if (inst.ConflictingItems != null && inst.ConflictingItems.Any(c => candidateTpls.Contains(c)))
                         return false;
                     if (inst.Template?.ConflictingItems != null && inst.Template.ConflictingItems.Any(c => candidateTpls.Contains(c)))
-                        return false;
-                }
-
-                // Prevent stacking multiple primary scopes on separate receiver/dustcover/handguard rails
-                bool candHasOptic = candidateItems.Any(IsPrimaryOpticalSight);
-                if (candHasOptic && !IsBackupOrMagnifierSlot(slot, modItem))
-                {
-                    bool alreadyHasPrimaryOptic = installedItems.Any(IsPrimaryOpticalSight);
-                    if (alreadyHasPrimaryOptic)
                         return false;
                 }
 
@@ -583,7 +679,7 @@ namespace FastMenu
                     var build = kv.Value;
                     if (build == null || build.FromPreset) continue;
                     string rawName = build.HandbookName ?? build.Id.ToString();
-                    string title = rawName.Localized();
+                    string title = Loc.Key(rawName);
                     if (string.IsNullOrEmpty(title)) title = rawName;
                     if (!string.IsNullOrEmpty(q) && title.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
 
@@ -628,12 +724,12 @@ namespace FastMenu
                     foreach (var build in _storage.WeaponBuilds.Values.Where(b => b != null && b.FromPreset))
                     {
                         if (build.Item is not Weapon w) continue;
-                        string title = build.HandbookName ?? w.LocalizedShortName();
+                        string title = build.HandbookName ?? Loc.ItemShortName(w);
                         if (!seenTitles.Add(title)) continue;
                         addedIds.Add(w.StringTemplateId);
                         if (!string.IsNullOrEmpty(q) &&
                             title.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
-                            w.LocalizedName().IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+                            Loc.ItemName(w).IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
                             continue;
                         var capturedW = w;
                         var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, title, 10.5f,
@@ -654,7 +750,7 @@ namespace FastMenu
                         if (node?.Data == null) continue;
                         string tplId = node.Data.Item?.StringTemplateId ?? node.Data.Id;
                         if (!addedIds.Add(tplId)) continue;
-                        string name = node.Data.Name?.Localized() ?? tplId;
+                        string name = !string.IsNullOrEmpty(node.Data.Name) ? Loc.Key(node.Data.Name) : tplId;
                         if (!string.IsNullOrEmpty(q) && name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
                         var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, name, 10.5f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
@@ -677,7 +773,7 @@ namespace FastMenu
             _pendingExternalWeapon = null;
             _pendingExternalTitle = null;
             _showWeaponsCatalog = false;
-            LoadWeaponToWorkbench(sourceWeapon, sourceWeapon.LocalizedShortName());
+            LoadWeaponToWorkbench(sourceWeapon, Loc.ItemShortName(sourceWeapon));
         }
 
         private void LoadWeaponToWorkbench(Weapon? weapon, string? title = null)
@@ -690,7 +786,7 @@ namespace FastMenu
                     var prevClone = _editingWeapon.CloneItem() as Weapon ?? _editingWeapon;
                     string prevTitle = _buildNameInput != null && !string.IsNullOrEmpty(_buildNameInput.text)
                         ? _buildNameInput.text
-                        : prevClone.LocalizedShortName();
+                        : Loc.ItemShortName(prevClone);
                     if (_activeHistoryIndex >= 0 && _activeHistoryIndex < _buildHistory.Count)
                         _buildHistory[_activeHistoryIndex] = (prevClone, prevTitle);
                     else
@@ -710,7 +806,7 @@ namespace FastMenu
                 _buildNameInput.text = title;
             if (!_isSwitchingHistory)
             {
-                string newTitle = !string.IsNullOrEmpty(title) ? title! : _editingWeapon.LocalizedShortName();
+                string newTitle = !string.IsNullOrEmpty(title) ? title! : Loc.ItemShortName(_editingWeapon);
                 var newClone = _editingWeapon.CloneItem() as Weapon ?? _editingWeapon;
                 _buildHistory.Insert(0, (newClone, newTitle));
                 while (_buildHistory.Count > 5)
@@ -731,7 +827,7 @@ namespace FastMenu
                 var curClone = _editingWeapon.CloneItem() as Weapon ?? _editingWeapon;
                 string curTitle = _buildNameInput != null && !string.IsNullOrEmpty(_buildNameInput.text)
                     ? _buildNameInput.text
-                    : curClone.LocalizedShortName();
+                    : Loc.ItemShortName(curClone);
                 _buildHistory[_activeHistoryIndex] = (curClone, curTitle);
             }
             _activeHistoryIndex = index;
@@ -763,24 +859,26 @@ namespace FastMenu
             }
             _historyBar.SetActive(true);
             int count = Math.Min(5, _buildHistory.Count);
-            const float slotW = 0.194f;
-            const float gap = 0.007f;
-            float startX = 1f - count * slotW - (count - 1) * gap;
-            for (int i = 0; i < count; i++)
+            float rightX = 0f;
+            const float gapPx = 4f;
+            for (int i = count - 1; i >= 0; i--)
             {
                 int capIdx = i;
                 bool active = i == _activeHistoryIndex;
-                string wLabel = _buildHistory[i].Weapon.LocalizedShortName();
+                string wLabel = Loc.ItemShortName(_buildHistory[i].Weapon);
                 var btn = FastMenuWidgets.CreateButton(_historyBar.transform, _font, wLabel, 9.5f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige,
                     () => SwitchToHistorySlot(capIdx));
+                var txt = btn.GetComponentInChildren<TextMeshProUGUI>();
+                float btnW = txt != null ? Mathf.Clamp(Mathf.Ceil(txt.preferredWidth) + 14f, 42f, 150f) : 76f;
                 var brt = btn.GetComponent<RectTransform>();
-                float x0 = startX + i * (slotW + gap);
-                brt.anchorMin = new Vector2(x0, 0f);
-                brt.anchorMax = new Vector2(x0 + slotW, 1f);
-                brt.offsetMin = Vector2.zero;
-                brt.offsetMax = Vector2.zero;
+                brt.anchorMin = new Vector2(1f, 0.5f);
+                brt.anchorMax = new Vector2(1f, 0.5f);
+                brt.pivot = new Vector2(1f, 0.5f);
+                brt.anchoredPosition = new Vector2(rightX, 0f);
+                brt.sizeDelta = new Vector2(btnW, 22f);
+                rightX -= (btnW + gapPx);
             }
         }
 
@@ -913,38 +1011,12 @@ namespace FastMenu
         private void AdvanceToNextGuidedSlot()
         {
             if (_editingWeapon == null) return;
-            _lastGhostSlotPath = null;
-            _lastGhostMod = null;
-            PreviewGhostModOnWeapon(null);
             string? curPath = _activeGuidedSlotPath;
             _guidedSlots.Clear();
             _guidedSlots.AddRange(EnumerateSlotsInOrder(_editingWeapon).Where(x => IsGuidedSlotActionable(x.Slot)));
             int curIdx = !string.IsNullOrEmpty(curPath) ? _guidedSlots.FindIndex(x => x.Path == curPath) : _guidedIndex - 1;
             _guidedIndex = Math.Clamp(curIdx + 1, 0, _guidedSlots.Count);
             SyncActiveGuidedSlot();
-        }
-
-        private Material GetOrCreateGhostMaterial()
-        {
-            if (_ghostModMaterial != null) return _ghostModMaterial;
-            var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Transparent/Diffuse") ?? Shader.Find("Standard");
-            _ghostModMaterial = new Material(shader)
-            {
-                name = "FastMenu_GhostModMat",
-                color = new Color(0.32f, 0.88f, 1.0f, 0.48f),
-                renderQueue = 3100
-            };
-            if (_ghostModMaterial.HasProperty("_Mode")) _ghostModMaterial.SetFloat("_Mode", 3f);
-            if (_ghostModMaterial.HasProperty("_SrcBlend")) _ghostModMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (_ghostModMaterial.HasProperty("_DstBlend")) _ghostModMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            if (_ghostModMaterial.HasProperty("_ZWrite")) _ghostModMaterial.SetInt("_ZWrite", 0);
-            if (_ghostModMaterial.HasProperty("_EmissionColor"))
-            {
-                _ghostModMaterial.EnableKeyword("_EMISSION");
-                _ghostModMaterial.SetColor("_EmissionColor", new Color(0.10f, 0.36f, 0.48f, 1f));
-            }
-            _ghostModMaterial.EnableKeyword("_ALPHABLEND_ON");
-            return _ghostModMaterial;
         }
 
         private static Transform? FindBoneTransformBySlotPath(Transform? root, string? slotPath)
@@ -966,108 +1038,19 @@ namespace FastMenu
                     cur = match;
                 }
             }
-            if (lastFound == null || lastFound.GetComponentsInChildren<Renderer>(true).Length == 0)
+            if (lastFound == null)
             {
                 string lastPart = parts[parts.Length - 1];
                 string basePart = System.Text.RegularExpressions.Regex.Replace(lastPart, @"_\d+$", "");
                 var fallback = root.GetComponentsInChildren<Transform>(true)
-                    .Where(t => t != null && t != root &&
+                    .FirstOrDefault(t => t != null && t != root &&
                         (string.Equals(t.name, lastPart, StringComparison.OrdinalIgnoreCase) ||
                          t.name.EndsWith("_" + lastPart, StringComparison.OrdinalIgnoreCase) ||
                          t.name.IndexOf(lastPart, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         (!string.IsNullOrEmpty(basePart) && t.name.IndexOf(basePart, StringComparison.OrdinalIgnoreCase) >= 0)))
-                    .FirstOrDefault(t => t.GetComponentsInChildren<Renderer>(true).Length > 0);
+                         (!string.IsNullOrEmpty(basePart) && t.name.IndexOf(basePart, StringComparison.OrdinalIgnoreCase) >= 0)));
                 if (fallback != null) return fallback;
             }
             return lastFound;
-        }
-
-        private readonly List<(Renderer Rend, Material[] OrigMats)> _tintedRenderers = new();
-
-        private void RestoreGhostTintedRenderers()
-        {
-            for (int i = 0; i < _tintedRenderers.Count; i++)
-            {
-                var (rend, orig) = _tintedRenderers[i];
-                if (rend != null && orig != null && orig.Length > 0)
-                {
-                    try { rend.sharedMaterials = orig; } catch { }
-                }
-            }
-            _tintedRenderers.Clear();
-        }
-
-        private void ApplyGhostTintToSlotPath(string? slotPath)
-        {
-            if (_weaponPreview == null || string.IsNullOrEmpty(slotPath)) return;
-            try
-            {
-                var posObj = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
-                var slotBone = FindBoneTransformBySlotPath(posObj, slotPath);
-                if (slotBone == null) return;
-
-                var ghostMat = GetOrCreateGhostMaterial();
-                foreach (var rend in slotBone.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (rend == null) continue;
-                    var origMats = rend.sharedMaterials;
-                    if (origMats != null && origMats.Length > 0)
-                        _tintedRenderers.Add((rend, origMats));
-                    int count = Math.Max(1, origMats?.Length ?? 1);
-                    var mats = new Material[count];
-                    for (int i = 0; i < count; i++) mats[i] = ghostMat;
-                    rend.sharedMaterials = mats;
-                }
-            }
-            catch { }
-        }
-
-        private string? _lastGhostSlotPath;
-        private Item? _lastGhostMod;
-
-        private void PreviewGhostModOnWeapon(Item? candidateMod)
-        {
-            if (_editingWeapon == null || _weaponPreview == null) return;
-            RestoreGhostTintedRenderers();
-            EnsureWeaponPreview();
-            if (candidateMod == null || _activeGuidedSlot == null || string.IsNullOrEmpty(_activeGuidedSlotPath))
-            {
-                _weaponPreview.SetupItemPreview(_editingWeapon, null, null, null, false, null, true);
-                return;
-            }
-
-            try
-            {
-                var ghostWeapon = _editingWeapon.CloneItem() as Weapon;
-                if (ghostWeapon == null) return;
-                var targetSlot = FindSlotByPath(ghostWeapon, _activeGuidedSlotPath!);
-                if (targetSlot == null) return;
-                if (targetSlot.ContainedItem != null)
-                    targetSlot.ChangeContainedItemDirectly(null);
-                var modClone = candidateMod.CloneItem();
-                targetSlot.AddWithoutRestrictions(modClone);
-
-                string capturedPath = _activeGuidedSlotPath!;
-                if (_savedGhostCamPos == null || _savedGhostRotatorRot == null)
-                    CaptureUserCameraPose();
-                _freezeGhostCamUntil = Time.unscaledTime + 0.45f;
-                _autoZoomPending = false;
-
-                void RestoreCamAndTint()
-                {
-                    RestoreFrozenGhostCamera();
-                    ApplyGhostTintToSlotPath(capturedPath);
-                }
-                _weaponPreview.SetupItemPreview(
-                    ghostWeapon,
-                    null,
-                    null,
-                    _ => RestoreCamAndTint(),
-                    false,
-                    null,
-                    true);
-            }
-            catch { }
         }
 
         private void StepBackGuided()
@@ -1128,10 +1111,26 @@ namespace FastMenu
                 HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_currentTilt")?.SetValue(_weaponPreview, _savedGhostTilt.Value);
         }
 
-        public void CancelAutoZoom() => _autoZoomPending = false;
+        public void CancelAutoZoom() { _autoZoomPending = false; _freezeGhostCamUntil = 0f; }
+
+        public void SetUserRotatingPreview(bool rotating)
+        {
+            _isUserRotatingPreview = rotating;
+            if (rotating)
+            {
+                _autoZoomPending = false;
+                _freezeGhostCamUntil = 0f;
+            }
+        }
 
         private void UpdateSmoothCameraFit()
         {
+            if (_isUserRotatingPreview || Input.GetMouseButton(0))
+            {
+                _freezeGhostCamUntil = 0f;
+                _autoZoomPending = false;
+                return;
+            }
             if (Time.unscaledTime < _freezeGhostCamUntil)
                 RestoreFrozenGhostCamera();
             if (!_autoZoomPending) return;
@@ -1183,10 +1182,22 @@ namespace FastMenu
             }
         }
 
+        private static string BuildWeaponModSignature(Weapon? w)
+        {
+            if (w == null) return "";
+            var sb = new System.Text.StringBuilder(w.Id);
+            foreach (var item in w.GetAllItems())
+            {
+                if (item != null && !ReferenceEquals(item, w))
+                    sb.Append('|').Append(item.StringTemplateId);
+            }
+            return sb.ToString();
+        }
+
         private void RefreshWorkbench()
         {
             if (_editingWeapon == null) return;
-            RestoreGhostTintedRenderers();
+            RebuildGuidedSlotsPreservingIndex(_activeGuidedSlotPath);
             if (!_isLoadingLastBuild) SaveLastWeaponBuild();
             string slotLabel = _activeGuidedSlot != null
                 ? (!string.IsNullOrEmpty(_activeGuidedSlot.Name) ? Loc.Key(_activeGuidedSlot.Name) : _activeGuidedSlot.ID)
@@ -1218,7 +1229,12 @@ namespace FastMenu
             if (!gameObject.activeInHierarchy) return;
             if (_previewRawImg != null) _previewRawImg.gameObject.SetActive(true);
             EnsureWeaponPreview();
-            if (_weaponPreview != null)
+
+            string curSig = BuildWeaponModSignature(_editingWeapon);
+            bool modsChanged = curSig != _lastPreviewedWeaponSig;
+            _lastPreviewedWeaponSig = curSig;
+
+            if (_weaponPreview != null && (modsChanged || !_previewCameraInitialized))
             {
                 bool resetCam = !_previewCameraInitialized || _savedGhostCamPos == null || _savedGhostRotatorRot == null;
                 _previewCameraInitialized = true;
@@ -1251,7 +1267,453 @@ namespace FastMenu
             if (_guidedBackBtn != null) _guidedBackBtn.interactable = _guidedIndex > 0;
             if (_guidedFwdBtn != null) _guidedFwdBtn.interactable = _guidedIndex < _guidedSlots.Count;
 
+            ApplyBuildModeLayout();
             RenderGuidedSlotMods();
+            if (_showSlotLines)
+                RenderGuidedSlotLinesOverlay();
+        }
+
+        private void ApplyBuildModeLayout()
+        {
+            if (_modeToggleTxt != null)
+            {
+                _modeToggleTxt.text = _showSlotLines
+                    ? Loc.T("СЛОТЫ: ВКЛ", "SLOTS: ON")
+                    : Loc.T("СЛОТЫ: ВЫКЛ", "SLOTS: OFF");
+            }
+            if (_modeToggleBtn != null)
+            {
+                _modeToggleBtn.GetComponent<Image>().color = _showSlotLines
+                    ? FastMenuWidgets.BtnActive
+                    : FastMenuWidgets.BtnNormal;
+            }
+            if (_autoStepTxt != null)
+            {
+                _autoStepTxt.text = _autoStepEnabled
+                    ? Loc.T("ШАГ: ВКЛ", "STEP: ON")
+                    : Loc.T("ШАГ: ВЫКЛ", "STEP: OFF");
+            }
+            if (_autoStepBtn != null)
+            {
+                _autoStepBtn.GetComponent<Image>().color = _autoStepEnabled
+                    ? FastMenuWidgets.BtnActive
+                    : FastMenuWidgets.BtnNormal;
+            }
+            if (_guidedBackBtn != null) _guidedBackBtn.gameObject.SetActive(_autoStepEnabled);
+            if (_guidedFwdBtn != null) _guidedFwdBtn.gameObject.SetActive(_autoStepEnabled);
+            if (_classicOverlayRt != null) _classicOverlayRt.gameObject.SetActive(_showSlotLines);
+        }
+
+        private void RenderGuidedSlotLinesOverlay()
+        {
+            if (_classicOverlayRt == null || _editingWeapon == null) return;
+            for (int i = _classicOverlayRt.childCount - 1; i >= 0; i--)
+                Destroy(_classicOverlayRt.GetChild(i).gameObject);
+            _classicLines.Clear();
+
+            var slots = EnumerateSlotsInOrder(_editingWeapon).Where(x => IsGuidedSlotActionable(x.Slot)).ToList();
+            if (slots.Count == 0) return;
+
+            var rect = _classicOverlayRt.rect;
+            float w = rect.width > 100f ? rect.width : 1200f;
+            float h = rect.height > 100f ? rect.height : 650f;
+
+            var projected = new List<(Slot Slot, string Path, Vector2 LocalDot)>(slots.Count);
+            for (int i = 0; i < slots.Count; i++)
+                projected.Add((slots[i].Slot, slots[i].Path, GetProjectedSlotLocalInOverlay(slots[i].Path, i, slots.Count)));
+
+            var byY = projected.OrderByDescending(p => p.LocalDot.y).ToList();
+            int topCount = (byY.Count + 1) / 2;
+            var topSlots = byY.Take(topCount).OrderBy(p => p.LocalDot.x).ToList();
+            var botSlots = byY.Skip(topCount).OrderBy(p => p.LocalDot.x).ToList();
+
+            void SpawnRow(List<(Slot Slot, string Path, Vector2 LocalDot)> rowSlots, bool isTop)
+            {
+                int n = rowSlots.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    var (slot, path, dotPos) = rowSlots[i];
+                    Vector2 boxPos = GetSlotRowPosition(i, n, isTop, w, h);
+
+                    var lineGo = FastMenuWidgets.CreateRect($"Line_{slot.ID}", _classicOverlayRt,
+                        new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Color(0.65f, 0.60f, 0.38f, 0.72f));
+                    lineGo.GetComponent<Image>().raycastTarget = false;
+                    var lineRt = lineGo.GetComponent<RectTransform>();
+
+                    var dotGo = FastMenuWidgets.CreateRect($"Dot_{slot.ID}", _classicOverlayRt,
+                        new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), FastMenuWidgets.TextGold);
+                    dotGo.GetComponent<Image>().raycastTarget = false;
+                    var dotRt = dotGo.GetComponent<RectTransform>();
+                    dotRt.sizeDelta = new Vector2(6f, 6f);
+                    dotRt.anchoredPosition = dotPos;
+
+                    bool hasMod = slot.ContainedItem != null;
+                    bool isActive = string.Equals(path, _activeGuidedSlotPath, StringComparison.Ordinal);
+                    Color brd = isActive ? Color.white : (hasMod ? FastMenuWidgets.TextGold : FastMenuWidgets.BorderOlive);
+                    Color bg = isActive
+                        ? new Color(0.24f, 0.21f, 0.09f, 0.96f)
+                        : (hasMod ? FastMenuWidgets.GetItemTileBackgroundColor(slot.ContainedItem) : new Color(0.06f, 0.065f, 0.075f, 0.92f));
+
+                    var boxGo = FastMenuWidgets.CreatePanel($"GuidedSq_{slot.ID}", _classicOverlayRt,
+                        new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), bg, brd);
+                    var boxRt = boxGo.GetComponent<RectTransform>();
+                    boxRt.sizeDelta = new Vector2(56f, 52f);
+                    boxRt.anchoredPosition = boxPos;
+
+                    if (hasMod)
+                    {
+                        var icGo = FastMenuWidgets.CreateRect("Icon", boxGo.transform,
+                            new Vector2(0.10f, 0.26f), new Vector2(0.90f, 0.94f), Color.white);
+                        var icImg = icGo.GetComponent<Image>();
+                        icImg.preserveAspect = true;
+                        icImg.raycastTarget = false;
+                        CustomDragState.BindItemIcon(icImg, slot.ContainedItem!);
+                    }
+                    else
+                    {
+                        var plusLbl = FastMenuWidgets.CreateText(boxGo.transform, _font, "+", 16f,
+                            new Vector2(0.10f, 0.28f), new Vector2(0.90f, 0.92f),
+                            TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                        plusLbl.raycastTarget = false;
+                    }
+
+                    string slotTitle = !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : slot.ID;
+                    var sLbl = FastMenuWidgets.CreateText(boxGo.transform, _font, slotTitle, 8.5f,
+                        new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.28f),
+                        TextAlignmentOptions.Center, isActive ? Color.white : (hasMod ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim));
+                    sLbl.raycastTarget = false;
+                    sLbl.enableWordWrapping = false;
+                    sLbl.overflowMode = TextOverflowModes.Ellipsis;
+
+                    var capturedSlot = slot;
+                    var capturedPath = path;
+                    var btn = boxGo.AddComponent<Button>();
+                    btn.transition = Selectable.Transition.ColorTint;
+                    btn.onClick.AddListener(() =>
+                    {
+                        int idx = _guidedSlots.FindIndex(x => x.Path == capturedPath);
+                        if (idx >= 0)
+                        {
+                            _guidedIndex = idx;
+                            SyncActiveGuidedSlot();
+                            RefreshWorkbench();
+                        }
+                    });
+                    boxGo.AddComponent<CustomDropZone>().OnDropAction = _ =>
+                    {
+                        if (CustomDragState.DraggedItem != null)
+                            TryInstallDraggedStashItemIntoBuild(CustomDragState.DraggedItem, capturedSlot);
+                    };
+
+                    _classicLines.Add((path, dotRt, lineRt, boxRt, isTop));
+                }
+            }
+
+            SpawnRow(topSlots, isTop: true);
+            SpawnRow(botSlots, isTop: false);
+            UpdateClassicLinePositions();
+        }
+
+        private Vector2 GetProjectedSlotLocalInOverlay(string slotPath, int fallbackIdx, int fallbackTotal)
+        {
+            var overlayRect = _classicOverlayRt != null ? _classicOverlayRt.rect : new Rect(0, 0, 1200, 650);
+            if (_weaponPreview != null && _weaponPreview.WeaponPreviewCamera != null && _previewRawRt != null && _classicOverlayRt != null)
+            {
+                var posObj = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
+                var bone = FindBoneTransformBySlotPath(posObj, slotPath);
+                if (bone != null)
+                {
+                    var vp = _weaponPreview.WeaponPreviewCamera.WorldToViewportPoint(bone.position);
+                    if (vp.z > 0.01f)
+                    {
+                        var rawRect = _previewRawRt.rect;
+                        Vector3 localInRaw = new Vector3((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height, 0f);
+                        Vector3 worldPt = _previewRawRt.TransformPoint(localInRaw);
+                        Vector3 localInOverlay = _classicOverlayRt.InverseTransformPoint(worldPt);
+                        return new Vector2(
+                            Mathf.Clamp(localInOverlay.x, -overlayRect.width * 0.46f, overlayRect.width * 0.46f),
+                            Mathf.Clamp(localInOverlay.y, -overlayRect.height * 0.34f, overlayRect.height * 0.34f));
+                    }
+                }
+            }
+            float fx = fallbackTotal <= 1 ? 0f : Mathf.Lerp(-overlayRect.width * 0.32f, overlayRect.width * 0.32f, (float)fallbackIdx / (fallbackTotal - 1));
+            return new Vector2(fx, 0f);
+        }
+
+        private static Vector2 GetSlotRowPosition(int indexInRow, int rowCount, bool isTop, float w, float h)
+        {
+            float minX = isTop ? -w * 0.5f + Mathf.Max(215f, w * 0.18f) : -w * 0.5f + 102f;
+            float maxX = isTop ? w * 0.5f - 34f : w * 0.5f - 106f;
+            float x = rowCount <= 1 ? (minX + maxX) * 0.5f : Mathf.Lerp(minX, maxX, (float)indexInRow / (rowCount - 1));
+            float y = isTop ? h * 0.5f - 62f : -h * 0.5f + 28f;
+            return new Vector2(x, y);
+        }
+
+        private void UpdateClassicLinePositions()
+        {
+            if (_classicOverlayRt == null || _classicLines.Count == 0) return;
+            var rect = _classicOverlayRt.rect;
+            if (rect.width <= 10f || rect.height <= 10f) return;
+
+            var dots = new Vector2[_classicLines.Count];
+            var allIndices = new List<int>(_classicLines.Count);
+
+            for (int i = 0; i < _classicLines.Count; i++)
+            {
+                var entry = _classicLines[i];
+                dots[i] = GetProjectedSlotLocalInOverlay(entry.SlotPath, i, _classicLines.Count);
+                if (entry.DotRt != null)
+                    entry.DotRt.anchoredPosition = dots[i];
+                allIndices.Add(i);
+            }
+
+            allIndices.Sort((a, b) => dots[b].y.CompareTo(dots[a].y));
+            int topCount = (allIndices.Count + 1) / 2;
+            var topIndices = allIndices.GetRange(0, topCount);
+            var botIndices = allIndices.GetRange(topCount, allIndices.Count - topCount);
+
+            topIndices.Sort((a, b) => dots[a].x.CompareTo(dots[b].x));
+            botIndices.Sort((a, b) => dots[a].x.CompareTo(dots[b].x));
+
+            for (int r = 0; r < topIndices.Count; r++)
+            {
+                var boxRt = _classicLines[topIndices[r]].BoxRt;
+                if (boxRt != null)
+                    boxRt.anchoredPosition = GetSlotRowPosition(r, topIndices.Count, true, rect.width, rect.height);
+            }
+            for (int r = 0; r < botIndices.Count; r++)
+            {
+                var boxRt = _classicLines[botIndices[r]].BoxRt;
+                if (boxRt != null)
+                    boxRt.anchoredPosition = GetSlotRowPosition(r, botIndices.Count, false, rect.width, rect.height);
+            }
+
+            for (int i = 0; i < _classicLines.Count; i++)
+            {
+                var entry = _classicLines[i];
+                if (entry.DotRt == null || entry.LineRt == null || entry.BoxRt == null) continue;
+
+                Vector2 dotLocal = dots[i];
+                Vector2 boxCenter = entry.BoxRt.anchoredPosition;
+                Vector2 diff = boxCenter - dotLocal;
+                float dist = diff.magnitude;
+                float angle = Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg;
+                entry.LineRt.anchoredPosition = (dotLocal + boxCenter) * 0.5f;
+                entry.LineRt.sizeDelta = new Vector2(Mathf.Max(2f, dist), 1.5f);
+                entry.LineRt.localEulerAngles = new Vector3(0f, 0f, angle);
+            }
+        }
+
+        internal void SelectHoveredGuidedSlot()
+        {
+            if (_showSlotLines || _editingWeapon == null) return;
+            int idx = _hoveredGuidedSlotIdx;
+            if ((idx < 0 || idx >= _guidedSlots.Count) && _previewRawRt != null && _weaponPreview != null && _weaponPreview.WeaponPreviewCamera != null)
+            {
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_previewRawRt, Input.mousePosition, null, out var mouseLocal))
+                {
+                    var posObj = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
+                    if (posObj != null)
+                    {
+                        var rawRect = _previewRawRt.rect;
+                        var cam = _weaponPreview.WeaponPreviewCamera;
+                        float bestDist = 56f;
+                        for (int i = 0; i < _guidedSlots.Count; i++)
+                        {
+                            var bone = FindBoneTransformBySlotPath(posObj, _guidedSlots[i].Path);
+                            if (bone == null) continue;
+                            var vp = cam.WorldToViewportPoint(bone.position);
+                            if (vp.z <= 0.01f) continue;
+                            Vector2 pt = new Vector2((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height);
+                            float d = Vector2.Distance(mouseLocal, pt);
+                            if (d < bestDist) { bestDist = d; idx = i; }
+                        }
+                    }
+                }
+            }
+            if (idx < 0 || idx >= _guidedSlots.Count) return;
+            _guidedIndex = idx;
+            SyncActiveGuidedSlot();
+            RefreshWorkbench();
+        }
+
+        private void HideHoverProximityDots()
+        {
+            for (int i = 0; i < _hoverProximityDots.Count; i++)
+            {
+                if (_hoverProximityDots[i].Rt != null && _hoverProximityDots[i].Rt.gameObject.activeSelf)
+                    _hoverProximityDots[i].Rt.gameObject.SetActive(false);
+            }
+        }
+
+        private void UpdateHoverSlotMarker()
+        {
+            if (_showSlotLines || _hoverSlotRoot == null || _previewRawRt == null || _weaponPreview == null ||
+                _weaponPreview.WeaponPreviewCamera == null || _editingWeapon == null || _guidedSlots.Count == 0)
+            {
+                if (_hoverSlotRoot != null && _hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
+                HideHoverProximityDots();
+                _hoveredGuidedSlotIdx = -1;
+                return;
+            }
+
+            bool rotating = _isUserRotatingPreview;
+            Vector2 mouseLocal = Vector2.zero;
+            bool mouseInPreview = !rotating &&
+                RectTransformUtility.RectangleContainsScreenPoint(_previewRawRt, Input.mousePosition, null) &&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_previewRawRt, Input.mousePosition, null, out mouseLocal);
+
+            var posObj = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
+            if (posObj == null)
+            {
+                if (_hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
+                HideHoverProximityDots();
+                _hoveredGuidedSlotIdx = -1;
+                return;
+            }
+
+            var rawRect = _previewRawRt.rect;
+            var cam = _weaponPreview.WeaponPreviewCamera;
+            int bestIdx = -1;
+            float bestDist = 48f;
+            const float maxDotDist = 165f; // ~3 slot distances
+            Vector2 bestPos = Vector2.zero;
+            int usedDots = 0;
+
+            for (int i = 0; i < _guidedSlots.Count; i++)
+            {
+                var bone = FindBoneTransformBySlotPath(posObj, _guidedSlots[i].Path);
+                if (bone == null) continue;
+                var vp = cam.WorldToViewportPoint(bone.position);
+                if (vp.z <= 0.01f) continue;
+
+                Vector2 pt = new Vector2((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height);
+                bool isActiveSlot = string.Equals(_guidedSlots[i].Path, _activeGuidedSlotPath, StringComparison.Ordinal);
+                float d = mouseInPreview ? Vector2.Distance(mouseLocal, pt) : float.MaxValue;
+
+                if (isActiveSlot || (!rotating && d < maxDotDist))
+                {
+                    if (usedDots >= _hoverProximityDots.Count)
+                    {
+                        var dotGo = FastMenuWidgets.CreateRect($"HoverProxDot_{usedDots}", _previewRawRt,
+                            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), FastMenuWidgets.TextGold);
+                        var dImg = dotGo.GetComponent<Image>();
+                        dImg.raycastTarget = false;
+                        var dRt = dotGo.GetComponent<RectTransform>();
+                        _hoverProximityDots.Add((dRt, dImg));
+                    }
+                    var (dotRt, dotImg) = _hoverProximityDots[usedDots++];
+                    if (!dotRt.gameObject.activeSelf) dotRt.gameObject.SetActive(true);
+                    dotRt.anchoredPosition = pt;
+                    if (isActiveSlot)
+                    {
+                        float blink = 0.25f + 0.75f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 7.5f));
+                        dotRt.sizeDelta = new Vector2(17f, 17f);
+                        dotImg.color = new Color(1f, 0.90f, 0.35f, blink);
+                    }
+                    else
+                    {
+                        float t = 1f - (d / maxDotDist);
+                        float alpha = Mathf.Clamp01(t * t * 1.25f);
+                        float sz = Mathf.Lerp(4f, 8.5f, t);
+                        dotRt.sizeDelta = new Vector2(sz, sz);
+                        dotImg.color = new Color(1f, 0.86f, 0.32f, alpha);
+                    }
+                }
+
+                if (!rotating && d < bestDist)
+                {
+                    bestDist = d;
+                    bestIdx = i;
+                    bestPos = pt;
+                }
+            }
+
+            for (int i = usedDots; i < _hoverProximityDots.Count; i++)
+            {
+                if (_hoverProximityDots[i].Rt != null && _hoverProximityDots[i].Rt.gameObject.activeSelf)
+                    _hoverProximityDots[i].Rt.gameObject.SetActive(false);
+            }
+
+            if (bestIdx < 0)
+            {
+                if (_hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
+                _hoveredGuidedSlotIdx = -1;
+                return;
+            }
+
+            _hoveredGuidedSlotIdx = bestIdx;
+            if (!_hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(true);
+            _hoverSlotRoot.transform.SetAsLastSibling();
+
+            if (_hoverSquareRt != null)
+                _hoverSquareRt.anchoredPosition = bestPos;
+
+            // Up-and-left callout box (flipped right/down only if near edge)
+            float dx = (bestPos.x - 205f < -rawRect.width * 0.48f) ? 32f : -28f;
+            float dy = (bestPos.y + 70f > rawRect.height * 0.48f) ? -28f : 26f;
+            Vector2 calloutAnchor = bestPos + new Vector2(dx, dy);
+
+            if (_hoverCalloutRt != null)
+            {
+                _hoverCalloutRt.pivot = new Vector2(dx < 0 ? 1f : 0f, dy > 0 ? 0f : 1f);
+                _hoverCalloutRt.anchoredPosition = calloutAnchor;
+            }
+            if (_hoverLineRt != null)
+            {
+                Vector2 diff = calloutAnchor - bestPos;
+                _hoverLineRt.anchoredPosition = (bestPos + calloutAnchor) * 0.5f;
+                _hoverLineRt.sizeDelta = new Vector2(Mathf.Max(2f, diff.magnitude), 1.5f);
+                _hoverLineRt.localEulerAngles = new Vector3(0f, 0f, Mathf.Atan2(diff.y, diff.x) * Mathf.Rad2Deg);
+            }
+
+            var slot = _guidedSlots[bestIdx].Slot;
+            if (_hoverCalloutTitle != null)
+                _hoverCalloutTitle.text = !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : slot.ID;
+            if (_hoverCalloutMod != null)
+                _hoverCalloutMod.text = slot.ContainedItem != null
+                    ? Loc.ItemShortName(slot.ContainedItem)
+                    : Loc.T("Пусто (нажмите)", "Empty (click)");
+        }
+
+        private void TryInstallDraggedStashItemIntoBuild(Item dragged, Slot? preferredSlot = null)
+        {
+            if (_editingWeapon == null || dragged == null) return;
+            CustomDragState.EndDrag();
+
+            Slot? targetSlot = null;
+            if (preferredSlot != null && CanInstallModOnWeapon(_editingWeapon, preferredSlot, dragged))
+            {
+                targetSlot = preferredSlot;
+            }
+            else
+            {
+                var allSlots = EnumerateSlotsInOrder(_editingWeapon).Where(x => IsGuidedSlotActionable(x.Slot)).Select(x => x.Slot).ToList();
+                targetSlot = allSlots.FirstOrDefault(s => s.ContainedItem == null && CanInstallModOnWeapon(_editingWeapon, s, dragged))
+                          ?? (_activeGuidedSlot != null && CanInstallModOnWeapon(_editingWeapon, _activeGuidedSlot, dragged) ? _activeGuidedSlot : null)
+                          ?? allSlots.FirstOrDefault(s => CanInstallModOnWeapon(_editingWeapon, s, dragged));
+            }
+
+            if (targetSlot == null)
+            {
+                _weaponHeader.text = $"<color=#E05050>{Loc.T("Не подходит для этого оружия", "Not compatible with this weapon")}: {Loc.ItemShortName(dragged)}</color>";
+                return;
+            }
+
+            var modClone = dragged.CloneItem();
+            if (modClone == null) return;
+
+            var prevItem = targetSlot.ContainedItem;
+            if (prevItem != null) targetSlot.RemoveItemWithoutRestrictions();
+            var addRes = targetSlot.Add(modClone, false, true);
+            if (addRes.Failed)
+            {
+                if (prevItem != null) targetSlot.AddWithoutRestrictions(prevItem);
+                _weaponHeader.text = $"<color=#E05050>{Loc.T("Несовместимо", "Incompatible")}: {Loc.ItemShortName(dragged)}</color>";
+                return;
+            }
+
+            RefreshWorkbench();
         }
 
         private const string FenceTraderId = "579dc571d53a0658a154fbec";
@@ -1298,7 +1760,7 @@ namespace FastMenu
                         long sortRub = cTpl == "5696686a4bdc2da3298b456a" ? p * 140 : cTpl == "569668774bdc2da2298b4568" ? p * 153 : p;
                         string tplId = it.StringTemplateId;
                         if (!traderPrices.TryGetValue(tplId, out var cur) || sortRub < (cur.CurSym == "$" ? cur.Price * 140 : cur.CurSym == "€" ? cur.Price * 153 : cur.Price))
-                            traderPrices[tplId] = (tr.LocalizedName, p, sym);
+                            traderPrices[tplId] = (Loc.TraderName(tr), p, sym);
                     }
                 }
             }
@@ -1342,29 +1804,29 @@ namespace FastMenu
                         if (it == null || it.StringTemplateId != tplId) continue;
                         if (tr.Info != null && !tr.Info.Unlocked)
                         {
-                            bestTrLock ??= Loc.T($"{tr.LocalizedName} закрыт", $"{tr.LocalizedName} locked");
+                            bestTrLock ??= Loc.T($"{Loc.TraderName(tr)} закрыт", $"{Loc.TraderName(tr)} locked");
                             continue;
                         }
                         int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
                         if (reqLl > tr.LoyaltyLevel)
                         {
-                            bestTrLock ??= Loc.T($"{tr.LocalizedName} УР.{reqLl}", $"{tr.LocalizedName} LL{reqLl}");
+                            bestTrLock ??= Loc.T($"{Loc.TraderName(tr)} УР.{reqLl}", $"{Loc.TraderName(tr)} LL{reqLl}");
                             continue;
                         }
                         if (!it.UnlimitedCount && it.StackObjectsCount <= 0)
                         {
-                            bestTrLock ??= Loc.T($"Раскуплено ({tr.LocalizedName})", $"Out of stock ({tr.LocalizedName})");
+                            bestTrLock ??= Loc.T($"Раскуплено ({Loc.TraderName(tr)})", $"Out of stock ({Loc.TraderName(tr)})");
                             continue;
                         }
                         if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent >= it.BuyRestrictionMax)
                         {
-                            bestTrLock ??= Loc.T($"Лимит ({tr.LocalizedName})", $"Limit ({tr.LocalizedName})");
+                            bestTrLock ??= Loc.T($"Лимит ({Loc.TraderName(tr)})", $"Limit ({Loc.TraderName(tr)})");
                             continue;
                         }
                         var sch = assort.GetSchemeForItem(it);
                         if (sch != null && sch.Count > 0 && sch[0].Count > 0)
                         {
-                            bestTrLock ??= Loc.T($"Только бартер ({tr.LocalizedName})", $"Barter only ({tr.LocalizedName})");
+                            bestTrLock ??= Loc.T($"Только бартер ({Loc.TraderName(tr)})", $"Barter only ({Loc.TraderName(tr)})");
                         }
                     }
                 }
@@ -1495,17 +1957,14 @@ namespace FastMenu
 
             if (_activeGuidedSlot == null)
             {
-                _lastGhostSlotPath = null;
-                _lastGhostMod = null;
-                PreviewGhostModOnWeapon(null);
                 if (_guidedSlotTitle != null)
                     _guidedSlotTitle.text = Loc.T("ВСЕ СЛОТЫ ПРОЙДЕНЫ — нажмите «◄ НАЗАД» для правки или «КУПИТЬ ПРЕДМЕТ»", "ALL SLOTS COMPLETE — click \"◄ BACK\" to edit or \"ASSEMBLE / BUY\"");
                 return;
             }
 
-            string slotName = !string.IsNullOrEmpty(_activeGuidedSlot.Name) ? _activeGuidedSlot.Name.Localized() : _activeGuidedSlot.ID;
+            string slotName = !string.IsNullOrEmpty(_activeGuidedSlot.Name) ? Loc.Key(_activeGuidedSlot.Name) : _activeGuidedSlot.ID;
             string curModNote = _activeGuidedSlot.ContainedItem != null
-                ? Loc.T($"  [Установлено: {_activeGuidedSlot.ContainedItem.LocalizedShortName()}]", $"  [Installed: {_activeGuidedSlot.ContainedItem.LocalizedShortName()}]")
+                ? Loc.T($"  [Установлено: {Loc.ItemShortName(_activeGuidedSlot.ContainedItem)}]", $"  [Installed: {Loc.ItemShortName(_activeGuidedSlot.ContainedItem)}]")
                 : "";
             if (_guidedSlotTitle != null)
                 _guidedSlotTitle.text = Loc.T($"ДОСТУПНЫЕ ДЕТАЛИ ДЛЯ СЛОТА: {slotName}{curModNote}", $"AVAILABLE PARTS FOR SLOT: {slotName}{curModNote}");
@@ -1577,7 +2036,7 @@ namespace FastMenu
                             _weaponHeader.text = $"<color=#E05050>{Loc.T("Несовместимо", "Incompatible")}: {capturedMod.LocalizedShortName()}</color>";
                             return;
                         }
-                        AdvanceToNextGuidedSlot();
+                        if (_autoStepEnabled) AdvanceToNextGuidedSlot();
                         RefreshWorkbench();
                     } : null);
 
@@ -1600,36 +2059,6 @@ namespace FastMenu
                 rClick.Item = capturedMod;
                 rClick.CanvasRoot = transform.root;
                 rClick.Font = _font;
-
-                var ghostPreview = tile.AddComponent<GuidedModGhostHover>();
-                ghostPreview.OnHoverEnter = () =>
-                {
-                    _lastGhostSlotPath = _activeGuidedSlotPath;
-                    _lastGhostMod = capturedMod;
-                    PreviewGhostModOnWeapon(capturedMod);
-                };
-            }
-
-            if (_activeGuidedSlotPath != _lastGhostSlotPath)
-            {
-                _lastGhostSlotPath = _activeGuidedSlotPath;
-                var pool = availableMods.Count > 0
-                    ? availableMods.Select(a => a.Mod).ToList()
-                    : unavailableMods.Select(u => u.Mod).ToList();
-                if (pool.Count > 0)
-                {
-                    _lastGhostMod = pool[UnityEngine.Random.Range(0, pool.Count)];
-                    PreviewGhostModOnWeapon(_lastGhostMod);
-                }
-                else
-                {
-                    _lastGhostMod = null;
-                    PreviewGhostModOnWeapon(null);
-                }
-            }
-            else if (_lastGhostMod != null)
-            {
-                PreviewGhostModOnWeapon(_lastGhostMod);
             }
 
             if (_guidedModsScroll != null)
@@ -1651,14 +2080,6 @@ namespace FastMenu
                     FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: true);
                 }
             }
-        }
-
-        private sealed class GuidedModGhostHover : MonoBehaviour,
-            UnityEngine.EventSystems.IPointerEnterHandler
-        {
-            public Action? OnHoverEnter;
-
-            public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData) => OnHoverEnter?.Invoke();
         }
 
         private bool ValidateWeaponBuildPurchase(Weapon weapon, out long needRub, out long needUsd, out long needEur, out string lockReason)
@@ -2084,6 +2505,7 @@ namespace FastMenu
                 }
 
                 await session.FlushOperationQueue();
+                CustomDragState.InvalidateItemIcon(boughtRoot);
                 _weaponHeader.text = $"<color=#7CC850>{Loc.T("Куплено", "Purchased")}: {boughtRoot.LocalizedShortName()}</color>";
             }
             catch (Exception ex)
@@ -2231,7 +2653,9 @@ namespace FastMenu
                     bool hasVanillaLights = _weaponPreview.transform.Find("WeaponPreviewLights(Clone)") != null ||
                                             _weaponPreview.GetComponentsInChildren<Light>(true).Any(l => l != null && l.gameObject != _keyLightGo && l.gameObject != _fillLightGo);
                     cam.targetTexture = _previewRt;
-                    if (_previewRt != null && _previewRt.height > 0)
+                    if (_previewHostRt != null && _previewHostRt.rect.height > 10f && _previewHostRt.rect.width > 10f)
+                        cam.aspect = _previewHostRt.rect.width / _previewHostRt.rect.height;
+                    else if (_previewRt != null && _previewRt.height > 0)
                         cam.aspect = (float)_previewRt.width / _previewRt.height;
                     else
                         cam.aspect = 16f / 9f;
@@ -2296,6 +2720,8 @@ namespace FastMenu
                     if (!cam.gameObject.activeSelf) cam.gameObject.SetActive(true);
                     cam.enabled = true;
                     if (_previewRt != null) cam.targetTexture = _previewRt;
+                    if (_previewHostRt != null && _previewHostRt.rect.height > 10f && _previewHostRt.rect.width > 10f)
+                        cam.aspect = _previewHostRt.rect.width / _previewHostRt.rect.height;
                     int wpLayer = LayerMask.NameToLayer("WeaponPreview");
                     if (wpLayer >= 0) cam.cullingMask = 1 << wpLayer;
                 }
@@ -2343,16 +2769,36 @@ namespace FastMenu
             _statsOverlayText.text = sb.ToString();
         }
 
-        private class Preview3DRotator : MonoBehaviour, UnityEngine.EventSystems.IDragHandler, UnityEngine.EventSystems.IScrollHandler
+        private class Preview3DRotator : MonoBehaviour, UnityEngine.EventSystems.IBeginDragHandler, UnityEngine.EventSystems.IDragHandler, UnityEngine.EventSystems.IEndDragHandler, UnityEngine.EventSystems.IScrollHandler, UnityEngine.EventSystems.IPointerClickHandler
         {
             public Func<EFT.UI.WeaponModding.WeaponPreview?>? GetPreview;
+
+            public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                if (eventData.button != UnityEngine.EventSystems.PointerEventData.InputButton.Left || eventData.dragging) return;
+                var bv = GetComponentInParent<CustomBuildsView>();
+                bv?.SelectHoveredGuidedSlot();
+            }
+
+            public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                var bv = GetComponentInParent<CustomBuildsView>();
+                bv?.SetUserRotatingPreview(true);
+            }
 
             public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData)
             {
                 var bv = GetComponentInParent<CustomBuildsView>();
-                bv?.CancelAutoZoom();
+                bv?.SetUserRotatingPreview(true);
                 GetPreview?.Invoke()?.Rotate(eventData.delta.x * 0.5f, -eventData.delta.y * 0.5f);
                 bv?.CaptureUserCameraPose();
+            }
+
+            public void OnEndDrag(UnityEngine.EventSystems.PointerEventData eventData)
+            {
+                var bv = GetComponentInParent<CustomBuildsView>();
+                bv?.CaptureUserCameraPose();
+                bv?.SetUserRotatingPreview(false);
             }
 
             public void OnScroll(UnityEngine.EventSystems.PointerEventData eventData)
@@ -2639,7 +3085,7 @@ namespace FastMenu
                     var curClone = _editingWeapon.CloneItem() as Weapon ?? _editingWeapon;
                     string curTitle = _buildNameInput != null && !string.IsNullOrEmpty(_buildNameInput.text)
                         ? _buildNameInput.text
-                        : curClone.LocalizedShortName();
+                        : Loc.ItemShortName(curClone);
                     _buildHistory[_activeHistoryIndex] = (curClone, curTitle);
                 }
                 PlayerPrefs.SetString(LastWeaponBuildKey, SerializeBuildNode(_editingWeapon));

@@ -76,6 +76,36 @@ namespace FastMenu
             }
         }
 
+        public static bool IsRuAtStartup()
+        {
+            if (Mode == ModLanguageMode.Ru) return true;
+            if (Mode == ModLanguageMode.En) return false;
+            try
+            {
+                string? c = LocalizationManager.Instance?.Culture;
+                if (!string.IsNullOrEmpty(c))
+                    return c.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { }
+            try
+            {
+                string gameIni = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Battlestate Games", "Escape from Tarkov", "Settings", "Game.ini");
+                if (File.Exists(gameIni))
+                {
+                    string json = File.ReadAllText(gameIni);
+                    var jo = Newtonsoft.Json.Linq.JObject.Parse(json);
+                    string? lang = jo["Language"]?.ToString();
+                    if (!string.IsNullOrEmpty(lang))
+                        return lang.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+            return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
+                .Equals("ru", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static string TargetCulture => IsRu ? "ru" : "en";
 
         public static bool MatchesGameCulture =>

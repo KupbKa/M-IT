@@ -186,10 +186,29 @@ namespace FastMenu
         private void SubscribeController(InventoryController invController)
         {
             if (invController == null || ReferenceEquals(_subscribedController, invController)) return;
+            UnsubscribeController();
             _subscribedController = invController;
-            invController.AddItemEvent += _ => MarkDirtyOrRefresh();
-            invController.RemoveItemEvent += _ => MarkDirtyOrRefresh();
-            invController.RefreshItemEvent += _ => MarkDirtyOrRefresh();
+            invController.AddItemEvent += OnInvAddItem;
+            invController.RemoveItemEvent += OnInvRemoveItem;
+            invController.RefreshItemEvent += OnInvRefreshItem;
+        }
+
+        private void UnsubscribeController()
+        {
+            if (_subscribedController == null) return;
+            _subscribedController.AddItemEvent -= OnInvAddItem;
+            _subscribedController.RemoveItemEvent -= OnInvRemoveItem;
+            _subscribedController.RefreshItemEvent -= OnInvRefreshItem;
+            _subscribedController = null;
+        }
+
+        private void OnInvAddItem(AddItemEventArgs _) => MarkDirtyOrRefresh();
+        private void OnInvRemoveItem(RemoveItemEventArgs _) => MarkDirtyOrRefresh();
+        private void OnInvRefreshItem(RefreshItemEventArgs _) => MarkDirtyOrRefresh();
+
+        private void OnDestroy()
+        {
+            UnsubscribeController();
         }
 
         private void OnEnable()
@@ -232,6 +251,7 @@ namespace FastMenu
 
         private void MarkDirtyOrRefresh()
         {
+            if (this == null || gameObject == null) return;
             if (CustomDragState.SuppressCharRefresh) return;
             if (gameObject.activeInHierarchy) _refreshPending = true;
             else _dirty = true;
@@ -457,7 +477,7 @@ namespace FastMenu
                 UpdateGearWarnings();
             };
 
-            // Missing gear warning badges row below action buttons
+            // Missing gear warning badges row below action buttons (always visible so the 3D toggle stays in front)
             var warnGo = FastMenuWidgets.CreateRect("CharWarningsRow", parent,
                 new Vector2(0.005f, 0.882f), new Vector2(0.995f, 0.917f), Color.clear);
             _warningsRow = warnGo.GetComponent<RectTransform>();
@@ -469,17 +489,22 @@ namespace FastMenu
             whlg.childForceExpandWidth = false;
             whlg.childForceExpandHeight = true;
 
-            // Left 3D Character Preview (always loaded, matching vanilla Overall view)
+            LoadChar3DPreference(_profile?.Id);
+            EnsureToggle3DButton();
+
+            // Left 3D Character Preview (toggleable via 3D button, persisted per account)
             _char3dPanel = FastMenuWidgets.CreatePanel("Char3DLeftPanel", parent,
                 new Vector2(0.005f, 0.062f), new Vector2(0.255f, 0.878f),
                 new Color(0.03f, 0.035f, 0.04f, 0.96f), FastMenuWidgets.BorderOlive);
             _char3dPanel.AddComponent<RectMask2D>();
-            RefreshCharacter3DModelIfNeeded(force: true);
 
-            // Right equipment + containers panel shifted right so everything fits up to the last special slot
+            // Right equipment + containers panel (expands left when 3D model is hidden)
             var pageBg = FastMenuWidgets.CreatePanel("GearPageBg", parent,
                 new Vector2(0.260f, 0.062f), new Vector2(0.995f, 0.878f),
                 new Color(0.04f, 0.045f, 0.05f, 0.96f), FastMenuWidgets.BorderOlive);
+            _gearPageRt = pageBg.GetComponent<RectTransform>();
+
+            ApplyChar3DVisibility(refreshModelIfShown: true);
 
             // Left equipment slots fixed 345px wide (no scrollbar, no divider line)
             var leftBg = FastMenuWidgets.CreateRect("LeftGearPanel", pageBg.transform,
@@ -784,6 +809,55 @@ namespace FastMenu
             EquipmentSlot.ArmBand, EquipmentSlot.FirstPrimaryWeapon, EquipmentSlot.SecondPrimaryWeapon,
             EquipmentSlot.Holster, EquipmentSlot.Scabbard
         };
+
+        private static bool IsLooseStashAmmo(Ammo? a)
+        {
+            if (a == null || a.StackObjectsCount <= 0 || a.Parent?.Container == null) return false;
+            var p = a.Parent.Container.ParentItem;
+            return p is not AmmoBox && p is not Magazine && p is not Weapon;
+        }
+
+        private async System.Threading.Tasks.Task<Ammo?> FindOrUnpackBestAmmoAsync(
+            Func<IEnumerable<Item>> getPool,
+            string normCaliber,
+            Magazine? compatMag,
+            Slot? chamberSlot,
+            HashSet<string> failedIds,
+            HashSet<string> failedBoxIds)
+        {
+            if (_invController == null) return null;
+            bool Matches(Ammo a) =>
+                string.Equals(NormalizeCaliber(a.Caliber), normCaliber, StringComparison.OrdinalIgnoreCase) &&
+                (compatMag == null || compatMag.CheckCompatibility(a)) &&
+                (chamberSlot == null || chamberSlot.CanAccept(a));
+
+            Ammo? FindBestLoose() => getPool()
+                .OfType<Ammo>()
+                .Where(a => !failedIds.Contains(a.Id) && IsLooseStashAmmo(a) && Matches(a))
+                .OrderByDescending(a => a.PenetrationPower)
+                .ThenByDescending(a => a.StackObjectsCount)
+                .FirstOrDefault();
+
+            var bestLoose = FindBestLoose();
+            var bestBox = getPool()
+                .OfType<AmmoBox>()
+                .Where(ab => !failedBoxIds.Contains(ab.Id) && ab.Count > 0 &&
+                             ab.Cartridges?.Items?.FirstOrDefault() is Ammo ba && Matches(ba))
+                .OrderByDescending(ab => ((Ammo)ab.Cartridges!.Items!.First()).PenetrationPower)
+                .FirstOrDefault();
+
+            if (bestBox != null)
+            {
+                int boxPen = ((Ammo)bestBox.Cartridges!.Items!.First()).PenetrationPower;
+                if (bestLoose == null || boxPen > bestLoose.PenetrationPower)
+                {
+                    failedBoxIds.Add(bestBox.Id);
+                    await FastMenuWidgets.UnpackAmmoBoxAsync(_invController, bestBox);
+                    bestLoose = FindBestLoose();
+                }
+            }
+            return bestLoose;
+        }
 
         private static string GetLoadoutPath(Profile? profile) =>
             System.IO.Path.Combine(BepInEx.Paths.ConfigPath, $"FastMenu_LastLoadout_{profile?.Id ?? "default"}.json");
@@ -1688,8 +1762,8 @@ namespace FastMenu
 
         private async void RepairSingleItem(Item item)
         {
+            if (item == null) return;
             var repTrader = GetSelectedRepairer();
-            if (repTrader == null || item == null) return;
             await RepairItemsListAsync(repTrader, new List<Item> { item });
         }
 
@@ -1732,14 +1806,24 @@ namespace FastMenu
                 {
                     if (!seen.Add(it.Id)) continue;
                     var rep = it.GetItemComponent<RepairableComponent>();
-                    if (rep == null) continue;
-                    if (rc != null && !rc.IsRepairUnlocked(it)) continue;
+                    if (rep == null || rep.MaxDurability <= 0f) continue;
                     float diff = rep.MaxDurability - rep.Durability;
                     if (diff > 0.05f)
                         toRepair.Add((it, rep));
                 }
             }
-            if (toRepair.Count == 0) return;
+            if (toRepair.Count == 0)
+            {
+                FastMenuUI.ShowBottomRightToast(Loc.T("Нечего чинить", "Nothing to repair"));
+                return;
+            }
+
+            try
+            {
+                if (CustomDragState.EftSession != null)
+                    await CustomDragState.EftSession.FlushOperationQueue();
+            }
+            catch { }
 
             bool useKits = prioritizeStashKits || CustomDragState.UseRepairKits;
             ModTrace.Log("REPAIR", $"Start roots={roots.Count}, toRepair={toRepair.Count}, useKits={useKits}, UseRepairKits={CustomDragState.UseRepairKits}, trader={repairer?.Id ?? "null"}");
@@ -1842,25 +1926,44 @@ namespace FastMenu
                 fallbackForTrader.AddRange(toRepair);
             }
 
-            if (fallbackForTrader.Count > 0 && repairer != null)
+            if (fallbackForTrader.Count > 0)
             {
+                var allRepairers = GetRepairers();
                 foreach (var (it, rep) in fallbackForTrader)
                 {
-                    try
+                    var candidates = new List<EFT.Trading.Trader>();
+                    if (repairer != null) candidates.Add(repairer);
+                    foreach (var r in allRepairers)
+                        if (r != null && !candidates.Contains(r)) candidates.Add(r);
+
+                    bool repaired = false;
+                    string lastErr = Loc.T("Нет подходящего торговца для ремонта", "No suitable trader for repair");
+                    foreach (var repCand in candidates)
                     {
-                        Vector2 deg = repairer.GetDegradationValues(rep, it);
-                        float maxTarget = Math.Max(rep.Durability, rep.MaxDurability - deg.x);
-                        float amt = maxTarget - rep.Durability;
-                        if (amt <= 0.05f) amt = rep.MaxDurability - rep.Durability;
-                        if (amt <= 0.05f) continue;
-                        var res = await repairer.RepairItems(new EFT.RepairItem(it.Id, amt), null);
-                        if (res.Failed)
-                            FastMenuPlugin.Log.LogWarning($"Trader repair failed for {it.Id}: {res.Error}");
+                        try
+                        {
+                            Vector2 deg = repCand.GetDegradationValues(rep, it);
+                            float maxTarget = Math.Max(rep.Durability, rep.MaxDurability - deg.x);
+                            float amt = maxTarget - rep.Durability;
+                            if (amt <= 0.05f) amt = rep.MaxDurability - rep.Durability;
+                            if (amt <= 0.05f) { repaired = true; break; }
+                            var res = await repCand.RepairItems(new EFT.RepairItem(it.Id, amt), null);
+                            if (res.Succeed)
+                            {
+                                repaired = true;
+                                break;
+                            }
+                            lastErr = res.Error ?? Loc.T("отказ сервера", "server error");
+                            FastMenuPlugin.Log.LogWarning($"Trader repair ({repCand.LocalizedName}) failed for {it.Id}: {res.Error}");
+                        }
+                        catch (Exception ex)
+                        {
+                            lastErr = ex.Message;
+                            FastMenuPlugin.Log.LogWarning($"Trader repair ({repCand.LocalizedName}) exception for {it.Id}: {ex.Message}");
+                        }
                     }
-                    catch (Exception ex)
-                    {
-                        FastMenuPlugin.Log.LogWarning($"Trader repair exception for {it.Id}: {ex.Message}");
-                    }
+                    if (!repaired)
+                        FastMenuUI.ShowBottomRightToast($"{Loc.ItemShortName(it)}: {lastErr}");
                 }
             }
 
@@ -1985,14 +2088,17 @@ namespace FastMenu
         private void UpdateGearWarnings()
         {
             if (_warningsRow == null || _invController?.Inventory?.Equipment == null) return;
+            EnsureToggle3DButton();
             for (int i = _warningsRow.childCount - 1; i >= 0; i--)
-                Destroy(_warningsRow.GetChild(i).gameObject);
+            {
+                var childGo = _warningsRow.GetChild(i).gameObject;
+                if (childGo == _toggle3dBtn) continue;
+                Destroy(childGo);
+            }
+            _warningsRow.gameObject.SetActive(true);
 
             if (CustomDragState.IsScavSelected)
-            {
-                _warningsRow.gameObject.SetActive(false);
                 return;
-            }
 
             var equip = _invController.Inventory.Equipment;
             var warnings = new List<string>();
@@ -2210,7 +2316,7 @@ namespace FastMenu
             }
 
             bool hasNotice = !string.IsNullOrEmpty(_equipNoticeText) && Time.unscaledTime < _equipNoticeUntil;
-            _warningsRow.gameObject.SetActive(warnings.Count > 0 || hasNotice);
+            _warningsRow.gameObject.SetActive(true);
             if (hasNotice)
             {
                 var nBadge = FastMenuWidgets.CreatePanel("Warn_EquipNotice", _warningsRow, Vector2.zero, Vector2.one,
@@ -2777,23 +2883,16 @@ namespace FastMenu
                 }
 
                 // 6. Weapon chamber (1 round) + weapon magazine (full) + spare magazines + loose rounds (best penetration first, then next tier)
+                var failedBoxIds = new HashSet<string>();
                 async System.Threading.Tasks.Task FillMagazineWithBestAmmoAsync(Magazine mag)
                 {
                     if (chosenWeapon == null) return;
                     var failedAmmoIds = new HashSet<string>();
+                    string normCal = NormalizeCaliber(chosenWeapon.AmmoCaliber);
                     int guard = 0;
                     while (mag.Count < mag.MaxCount && guard++ < 64)
                     {
-                        var loadAm = GetStashAndSortItems()
-                            .OfType<Ammo>()
-                            .Where(a => !failedAmmoIds.Contains(a.Id) &&
-                                        a.Parent?.Container != null &&
-                                        string.Equals(NormalizeCaliber(a.Caliber), NormalizeCaliber(chosenWeapon.AmmoCaliber), StringComparison.OrdinalIgnoreCase) &&
-                                        a.StackObjectsCount > 0 &&
-                                        mag.CheckCompatibility(a))
-                            .OrderByDescending(a => a.PenetrationPower)
-                            .ThenByDescending(a => a.StackObjectsCount)
-                            .FirstOrDefault();
+                        var loadAm = await FindOrUnpackBestAmmoAsync(GetStashAndSortItems, normCal, mag, null, failedAmmoIds, failedBoxIds);
                         if (loadAm == null) break;
                         int take = Math.Min(loadAm.StackObjectsCount, mag.MaxCount - mag.Count);
                         if (take <= 0) break;
@@ -2879,13 +2978,8 @@ namespace FastMenu
                     var chamberSlot = chosenWeapon.Chambers?.FirstOrDefault();
                     if (chamberSlot != null && chamberSlot.ContainedItem == null)
                     {
-                        var chamberAmmo = GetStashAndSortItems()
-                            .OfType<Ammo>()
-                            .Where(a => a.Parent?.Container != null &&
-                                        string.Equals(NormalizeCaliber(a.Caliber), NormalizeCaliber(chosenWeapon.AmmoCaliber), StringComparison.OrdinalIgnoreCase) &&
-                                        a.StackObjectsCount > 0)
-                            .OrderByDescending(a => a.PenetrationPower)
-                            .FirstOrDefault();
+                        var chamberAmmo = await FindOrUnpackBestAmmoAsync(
+                            GetStashAndSortItems, NormalizeCaliber(chosenWeapon.AmmoCaliber), null, chamberSlot, new HashSet<string>(), failedBoxIds);
                         if (chamberAmmo != null && chamberSlot.CanAccept(chamberAmmo))
                         {
                             if (chamberAmmo.StackObjectsCount == 1)
@@ -2955,15 +3049,8 @@ namespace FastMenu
                     var failedLooseIds = new HashSet<string>();
                     while (needLoose > 0 && looseGuard++ < 64)
                     {
-                        var nextAmmo = GetStashAndSortItems()
-                            .OfType<Ammo>()
-                            .Where(a => !failedLooseIds.Contains(a.Id) &&
-                                        a.Parent?.Container != null &&
-                                        string.Equals(NormalizeCaliber(a.Caliber), NormalizeCaliber(chosenWeapon.AmmoCaliber), StringComparison.OrdinalIgnoreCase) &&
-                                        a.StackObjectsCount > 0)
-                            .OrderByDescending(a => a.PenetrationPower)
-                            .ThenByDescending(a => a.StackObjectsCount)
-                            .FirstOrDefault();
+                        var nextAmmo = await FindOrUnpackBestAmmoAsync(
+                            GetStashAndSortItems, NormalizeCaliber(chosenWeapon.AmmoCaliber), null, null, failedLooseIds, failedBoxIds);
                         if (nextAmmo == null) break;
 
                         int toTake = Math.Min(needLoose, Math.Min(nextAmmo.StackObjectsCount, nextAmmo.StackMaxSize));
@@ -3337,10 +3424,14 @@ namespace FastMenu
 
                     int totalWantRounds = wantMagRounds + wantLooseRounds;
 
-                    // Count all existing rounds of this caliber: in stash/sorting table + loose in equipped containers + already inside matched magazines/chambers
+                    // Count all existing rounds of this caliber: loose in stash/sorting table + sealed AmmoBoxes + loose in equipped containers + already inside matched magazines/chambers
                     int haveStashOrExcess = availableItems.OfType<Ammo>()
-                        .Where(a => string.Equals(NormalizeCaliber(a.Caliber), cal, StringComparison.OrdinalIgnoreCase) && a.StackObjectsCount > 0)
-                        .Sum(a => a.StackObjectsCount);
+                        .Where(a => IsLooseStashAmmo(a) && string.Equals(NormalizeCaliber(a.Caliber), cal, StringComparison.OrdinalIgnoreCase))
+                        .Sum(a => a.StackObjectsCount)
+                        + availableItems.OfType<AmmoBox>()
+                        .Where(ab => ab.Count > 0 && ab.Cartridges?.Items?.FirstOrDefault() is Ammo ba &&
+                                     string.Equals(NormalizeCaliber(ba.Caliber), cal, StringComparison.OrdinalIgnoreCase))
+                        .Sum(ab => ab.Count);
 
                     int haveEquippedLoose = 0;
                     foreach (var st in new[] { EquipmentSlot.TacticalVest, EquipmentSlot.Pockets, EquipmentSlot.Backpack, EquipmentSlot.SecuredContainer })
@@ -5366,6 +5457,14 @@ namespace FastMenu
                 }
 
                 // 5. Заряжаем магазины в экипированном оружии и в разгрузке/карманах/рюкзаке/подсумке патронами из схрона
+                var failedSnapBoxIds = new HashSet<string>();
+                IEnumerable<Item> GetSnapshotPool()
+                {
+                    var p = stash.GetAllItems().AsEnumerable();
+                    var stTbl = _invController.Inventory?.SortingTable;
+                    return stTbl != null ? p.Concat(stTbl.GetAllItems()) : p;
+                }
+
                 async System.Threading.Tasks.Task FillSnapshotMagAsync(Magazine mag, string caliber)
                 {
                     string normCal = NormalizeCaliber(caliber);
@@ -5373,19 +5472,7 @@ namespace FastMenu
                     int guard = 0;
                     while (mag.Count < mag.MaxCount && guard++ < 64)
                     {
-                        var pool = stash.GetAllItems().AsEnumerable();
-                        var stTbl = _invController.Inventory?.SortingTable;
-                        if (stTbl != null) pool = pool.Concat(stTbl.GetAllItems());
-                        var am = pool
-                            .OfType<Ammo>()
-                            .Where(a => !failedIds.Contains(a.Id) &&
-                                        a.Parent?.Container != null &&
-                                        string.Equals(NormalizeCaliber(a.Caliber), normCal, StringComparison.OrdinalIgnoreCase) &&
-                                        a.StackObjectsCount > 0 &&
-                                        mag.CheckCompatibility(a))
-                            .OrderByDescending(a => a.PenetrationPower)
-                            .ThenByDescending(a => a.StackObjectsCount)
-                            .FirstOrDefault();
+                        var am = await FindOrUnpackBestAmmoAsync(GetSnapshotPool, normCal, mag, null, failedIds, failedSnapBoxIds);
                         if (am == null) break;
                         int take = Math.Min(am.StackObjectsCount, mag.MaxCount - mag.Count);
                         if (take <= 0) break;
@@ -5422,10 +5509,8 @@ namespace FastMenu
                     var chSlot = wep.Chambers?.FirstOrDefault();
                     if (chSlot != null && chSlot.ContainedItem == null)
                     {
-                        var chAm = stash.GetAllItems().OfType<Ammo>()
-                            .Where(a => string.Equals(a.Caliber, wep.AmmoCaliber, StringComparison.OrdinalIgnoreCase) && a.StackObjectsCount > 0 && chSlot.CanAccept(a))
-                            .OrderByDescending(a => a.PenetrationPower)
-                            .FirstOrDefault();
+                        var chAm = await FindOrUnpackBestAmmoAsync(
+                            GetSnapshotPool, NormalizeCaliber(wep.AmmoCaliber), null, chSlot, new HashSet<string>(), failedSnapBoxIds);
                         if (chAm != null)
                         {
                             if (chAm.StackObjectsCount == 1)
@@ -5757,8 +5842,8 @@ namespace FastMenu
             var row = FastMenuWidgets.CreatePanel("Row_Pockets", _rightContainersContent, Vector2.zero, Vector2.one,
                 Color.clear, Color.clear);
             var ple = row.AddComponent<LayoutElement>();
-            ple.preferredHeight = gridH + 28f;
-            ple.minHeight = gridH + 28f;
+            ple.preferredHeight = gridH + 40f;
+            ple.minHeight = gridH + 40f;
 
             var headerTxt = FastMenuWidgets.CreateText(row.transform, _font, Loc.T("КАРМАНЫ                            СПЕЦ СЛОТЫ", "POCKETS                            SPECIAL SLOTS"), 10f,
                 new Vector2(0.02f, 1f), new Vector2(0.98f, 1f),
@@ -5767,11 +5852,71 @@ namespace FastMenu
             hrt.offsetMin = new Vector2(0f, -20f);
             hrt.offsetMax = new Vector2(0f, -2f);
 
-            var host = FastMenuWidgets.CreateRect("Host", row.transform,
-                new Vector2(0.02f, 0.02f), new Vector2(0.98f, 1f), Color.clear);
-            host.GetComponent<RectTransform>().offsetMax = new Vector2(0f, -22f);
+            // Horizontal ScrollRect with auto-hide bottom scrollbar for modded pockets / extra special slots
+            var scrollGo = new GameObject("PocketsHScroll", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(RectMask2D));
+            scrollGo.transform.SetParent(row.transform, false);
+            var sImg = scrollGo.GetComponent<Image>();
+            sImg.color = Color.clear;
+            sImg.raycastTarget = false;
+            var srtViewport = scrollGo.GetComponent<RectTransform>();
+            srtViewport.anchorMin = new Vector2(0.02f, 0f);
+            srtViewport.anchorMax = new Vector2(0.98f, 1f);
+            srtViewport.offsetMin = new Vector2(0f, 12f);
+            srtViewport.offsetMax = new Vector2(0f, -22f);
 
-            if (pockets == null) return;
+            var host = FastMenuWidgets.CreateRect("Host", scrollGo.transform,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), Color.clear);
+            var hostRt = host.GetComponent<RectTransform>();
+            hostRt.pivot = new Vector2(0f, 1f);
+            hostRt.anchoredPosition = Vector2.zero;
+            host.GetComponent<Image>().raycastTarget = false;
+
+            var hsbGo = new GameObject("PocketsHScrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            hsbGo.transform.SetParent(row.transform, false);
+            var hsbrt = hsbGo.GetComponent<RectTransform>();
+            hsbrt.anchorMin = new Vector2(0.02f, 0f);
+            hsbrt.anchorMax = new Vector2(0.98f, 0f);
+            hsbrt.offsetMin = new Vector2(0f, 1f);
+            hsbrt.offsetMax = new Vector2(0f, 11f);
+            hsbGo.GetComponent<Image>().color = new Color(0.06f, 0.065f, 0.07f, 1f);
+
+            var hSlide = new GameObject("SlidingArea", typeof(RectTransform));
+            hSlide.transform.SetParent(hsbGo.transform, false);
+            var hslrt = hSlide.GetComponent<RectTransform>();
+            hslrt.anchorMin = Vector2.zero;
+            hslrt.anchorMax = Vector2.one;
+            hslrt.offsetMin = new Vector2(2f, 1f);
+            hslrt.offsetMax = new Vector2(-2f, -1f);
+
+            var hHandle = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            hHandle.transform.SetParent(hSlide.transform, false);
+            var hhrt = hHandle.GetComponent<RectTransform>();
+            hhrt.anchorMin = Vector2.zero;
+            hhrt.anchorMax = Vector2.one;
+            hhrt.offsetMin = Vector2.zero;
+            hhrt.offsetMax = Vector2.zero;
+            var hhimg = hHandle.GetComponent<Image>();
+            hhimg.color = new Color(0.42f, 0.40f, 0.32f, 0.95f);
+
+            var hsb = hsbGo.GetComponent<Scrollbar>();
+            hsb.direction = Scrollbar.Direction.LeftToRight;
+            hsb.targetGraphic = hhimg;
+            hsb.handleRect = hhrt;
+
+            var hsr = scrollGo.GetComponent<ScrollRect>();
+            hsr.viewport = srtViewport;
+            hsr.content = hostRt;
+            hsr.horizontal = true;
+            hsr.vertical = false;
+            hsr.horizontalScrollbar = hsb;
+            hsr.horizontalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+            hsr.scrollSensitivity = 32f;
+
+            if (pockets == null)
+            {
+                hostRt.sizeDelta = new Vector2(10f, gridH);
+                return;
+            }
 
             float x = 0f;
             if (pockets.Grids != null)
@@ -5818,6 +5963,7 @@ namespace FastMenu
                     x += SubCell + 4f;
                 }
             }
+            hostRt.sizeDelta = new Vector2(Math.Max(10f, x), gridH);
         }
 
         private void SpawnSlotItem(Transform host, Item item, bool readOnly = false)
@@ -5830,8 +5976,21 @@ namespace FastMenu
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
 
-            var img = iconGo.GetComponent<Image>();
+            var hitImg = iconGo.GetComponent<Image>();
+            hitImg.color = Color.clear;
+
+            if (item.BackgroundColor != JsonType.TaxonomyColor.@default)
+            {
+                var bgGo = FastMenuWidgets.CreateRect("ItemColorBg", iconGo.transform,
+                    Vector2.zero, Vector2.one, FastMenuWidgets.GetItemTileBackgroundColor(item));
+                bgGo.GetComponent<Image>().raycastTarget = false;
+            }
+
+            var spriteGo = FastMenuWidgets.CreateRect("IconSprite", iconGo.transform,
+                Vector2.zero, Vector2.one, Color.white);
+            var img = spriteGo.GetComponent<Image>();
             img.preserveAspect = true;
+            img.raycastTarget = false;
             CustomDragState.BindItemIcon(img, item);
             FastMenuWidgets.AttachArmorClassBadge(iconGo.transform, item, _font, 11.5f);
             FastMenuWidgets.AttachShortNameBadge(iconGo.transform, item, _font);
@@ -5969,7 +6128,7 @@ namespace FastMenu
 
                 var tile = FastMenuWidgets.CreatePanel($"SubItem_{item.Id}", gGo.transform,
                     new Vector2(0f, 1f), new Vector2(0f, 1f),
-                    new Color(0.11f, 0.12f, 0.13f, 0.95f), FastMenuWidgets.GetItemBorderColor(item));
+                    FastMenuWidgets.GetItemTileBackgroundColor(item), FastMenuWidgets.GetItemBorderColor(item));
                 tile.AddComponent<CanvasGroup>();
                 var trt = tile.GetComponent<RectTransform>();
                 subTiles[item.Id] = trt;
@@ -6264,10 +6423,104 @@ namespace FastMenu
         }
 
         private GameObject? _char3dPanel;
+        private RectTransform? _gearPageRt;
+        private GameObject? _toggle3dBtn;
+        private Image? _toggle3dImg;
+        private TextMeshProUGUI? _toggle3dTxt;
+        private bool _showChar3D = true;
         private string _lastChar3DSignature = "";
+
+        private void LoadChar3DPreference(string? profileId)
+        {
+            if (string.IsNullOrEmpty(profileId)) { _showChar3D = true; return; }
+            _showChar3D = PlayerPrefs.GetInt($"MIT_ShowChar3D_{profileId}", 1) == 1;
+        }
+
+        private void SaveChar3DPreference(string? profileId)
+        {
+            if (string.IsNullOrEmpty(profileId)) return;
+            PlayerPrefs.SetInt($"MIT_ShowChar3D_{profileId}", _showChar3D ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        private void EnsureToggle3DButton()
+        {
+            if (_warningsRow == null) return;
+            if (_toggle3dBtn != null)
+            {
+                _toggle3dBtn.transform.SetAsFirstSibling();
+                UpdateToggle3DButtonVisuals();
+                return;
+            }
+
+            var btnGo = FastMenuWidgets.CreatePanel("Toggle3DBtn", _warningsRow, Vector2.zero, Vector2.one,
+                new Color(0.55f, 0.44f, 0.08f, 0.98f), new Color(0.95f, 0.78f, 0.20f, 1f));
+            var le = btnGo.AddComponent<LayoutElement>();
+            le.preferredWidth = 28f;
+            le.minWidth = 28f;
+            le.flexibleWidth = 0f;
+
+            _toggle3dImg = btnGo.GetComponent<Image>();
+            _toggle3dTxt = FastMenuWidgets.CreateText(btnGo.transform, _font, "3D", 10f,
+                Vector2.zero, Vector2.one, TextAlignmentOptions.Center, new Color(1f, 0.93f, 0.55f, 1f));
+            _toggle3dTxt.fontStyle = FontStyles.Bold;
+
+            var btn = btnGo.AddComponent<Button>();
+            btn.transition = Selectable.Transition.ColorTint;
+            btn.onClick.AddListener(() =>
+            {
+                _showChar3D = !_showChar3D;
+                SaveChar3DPreference(_profile?.Id);
+                ApplyChar3DVisibility(refreshModelIfShown: true);
+            });
+
+            var h = btnGo.AddComponent<HideoutReqHover>();
+            h.CanvasRoot = _canvasRoot;
+            h.Font = _font;
+            h.Text = Loc.T("Показать / скрыть 3D-персонажа", "Show / hide 3D character");
+
+            _toggle3dBtn = btnGo;
+            _toggle3dBtn.transform.SetAsFirstSibling();
+            UpdateToggle3DButtonVisuals();
+        }
+
+        private void UpdateToggle3DButtonVisuals()
+        {
+            if (_toggle3dImg != null)
+            {
+                _toggle3dImg.color = _showChar3D
+                    ? new Color(0.58f, 0.46f, 0.08f, 0.98f)
+                    : new Color(0.32f, 0.26f, 0.06f, 0.95f);
+            }
+            if (_toggle3dTxt != null)
+            {
+                _toggle3dTxt.color = _showChar3D
+                    ? new Color(1f, 0.95f, 0.62f, 1f)
+                    : new Color(0.88f, 0.75f, 0.35f, 1f);
+            }
+        }
+
+        private void ApplyChar3DVisibility(bool refreshModelIfShown)
+        {
+            UpdateToggle3DButtonVisuals();
+            if (_char3dPanel != null)
+                _char3dPanel.SetActive(_showChar3D);
+
+            if (_gearPageRt != null)
+            {
+                _gearPageRt.anchorMin = new Vector2(_showChar3D ? 0.260f : 0.005f, 0.062f);
+                _gearPageRt.anchorMax = new Vector2(0.995f, 0.878f);
+                _gearPageRt.offsetMin = Vector2.zero;
+                _gearPageRt.offsetMax = Vector2.zero;
+            }
+
+            if (_showChar3D && refreshModelIfShown)
+                RefreshCharacter3DModelIfNeeded(force: _char3dPanel == null || _char3dPanel.transform.childCount == 0);
+        }
 
         private void RefreshCharacter3DModelIfNeeded(bool force = false)
         {
+            if (!_showChar3D) return;
             if (_char3dPanel == null || _profile == null || _invController == null) return;
             bool isScav = CustomDragState.IsScavSelected && CustomDragState.EftSession?.ProfileOfPet != null;
             var activeProfile = isScav ? CustomDragState.EftSession!.ProfileOfPet! : _profile;

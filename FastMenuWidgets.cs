@@ -39,10 +39,21 @@ namespace FastMenu
             return missingNames.Count > 0;
         }
 
-        public static Color GetItemTileBackgroundColor(Item? item) =>
-            IsWeaponInoperable(item, out _)
-                ? new Color(0.42f, 0.08f, 0.08f, 0.96f)
-                : new Color(0.10f, 0.11f, 0.12f, 0.96f);
+        public static Color GetItemTileBackgroundColor(Item? item)
+        {
+            if (IsWeaponInoperable(item, out _))
+                return new Color(0.42f, 0.08f, 0.08f, 0.96f);
+            if (item != null && item.BackgroundColor != JsonType.TaxonomyColor.@default)
+            {
+                if (item.BackgroundColor == JsonType.TaxonomyColor.black)
+                    return new Color(0.03f, 0.03f, 0.035f, 0.96f);
+                Color c = JsonType.TaxonomyColorExtension.ToColor(item.BackgroundColor);
+                Color clamped = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
+                Color tinted = Color.Lerp(new Color(0.08f, 0.09f, 0.10f, 1f), clamped, 0.38f);
+                return new Color(tinted.r, tinted.g, tinted.b, 0.92f);
+            }
+            return new Color(0.10f, 0.11f, 0.12f, 0.96f);
+        }
 
         public static Color GetItemBorderColor(Item? item)
         {
@@ -390,33 +401,65 @@ namespace FastMenu
                 || item.StringTemplateId == "569668774bdc2da2298b4568"
                 || item.StringTemplateId == "5d235b4d86f7742e017bc88a"
                 || item.GetType().Name.IndexOf("Money", StringComparison.OrdinalIgnoreCase) >= 0)
-                && item.StackObjectsCount < item.StackMaxSize;
+                && item.StackObjectsCount < item.StackMaxSize
+                && ReferenceEquals(item.Owner, invController);
 
             if (isStackableRefill)
             {
                 AddOption(Loc.T("ПОПОЛНИТЬ", "TOP UP"), TextGold, async () =>
                 {
-                    var stashRoot = invController.Inventory?.Stash;
-                    if (stashRoot == null) return;
-                    var sources = stashRoot.GetAllItems()
-                        .Where(a => a != null && a != item && a.StringTemplateId == item.StringTemplateId && a.StackObjectsCount > 0)
-                        .OrderBy(a => a.StackObjectsCount)
-                        .ToList();
-                    foreach (var src in sources)
+                    IEnumerable<Item> CollectSearchItems()
                     {
-                        if (item.StackObjectsCount >= item.StackMaxSize) break;
-                        int space = item.StackMaxSize - item.StackObjectsCount;
-                        if (src.StackObjectsCount <= space)
+                        var roots = new List<CompoundItem>();
+                        if (invController.Inventory?.Stash != null) roots.Add(invController.Inventory.Stash);
+                        if (invController.Inventory?.SortingTable != null) roots.Add(invController.Inventory.SortingTable);
+                        if (invController.Inventory?.Equipment != null) roots.Add(invController.Inventory.Equipment);
+                        if (inRaid && InRaidInventoryHUD.ActiveLootContainer != null) roots.Add(InRaidInventoryHUD.ActiveLootContainer);
+                        return roots.SelectMany(r => r.GetAllItems());
+                    }
+
+                    async System.Threading.Tasks.Task MergeLooseSourcesAsync()
+                    {
+                        var sources = CollectSearchItems()
+                            .Where(a => a != null && a != item && a.StringTemplateId == item.StringTemplateId && a.StackObjectsCount > 0 &&
+                                        a.Parent?.Container?.ParentItem is not AmmoBox &&
+                                        a.Parent?.Container?.ParentItem is not Magazine &&
+                                        a.Parent?.Container?.ParentItem is not Weapon)
+                            .OrderBy(a => a.StackObjectsCount)
+                            .ToList();
+                        foreach (var src in sources)
                         {
-                            var op = ItemManipulator.Merge(src, item, invController, true);
-                            if (op.Succeeded) await invController.TryRunNetworkTransaction(op, null);
-                        }
-                        else
-                        {
-                            var op = ItemManipulator.TransferMax(src, item, space, invController, true);
-                            if (op.Succeeded) await invController.TryRunNetworkTransaction(op, null);
+                            if (item.StackObjectsCount >= item.StackMaxSize) break;
+                            int space = item.StackMaxSize - item.StackObjectsCount;
+                            if (src.StackObjectsCount <= space)
+                            {
+                                var op = ItemManipulator.Merge(src, item, invController, true);
+                                if (op.Succeeded) await invController.TryRunNetworkTransaction(op, null);
+                            }
+                            else
+                            {
+                                var op = ItemManipulator.TransferMax(src, item, space, invController, true);
+                                if (op.Succeeded) await invController.TryRunNetworkTransaction(op, null);
+                            }
                         }
                     }
+
+                    await MergeLooseSourcesAsync();
+
+                    if (!inRaid && item is Ammo && item.StackObjectsCount < item.StackMaxSize)
+                    {
+                        var matchingBoxes = CollectSearchItems()
+                            .OfType<AmmoBox>()
+                            .Where(ab => ab.Count > 0 && ab.Cartridges?.Items?.FirstOrDefault() is Ammo ba && ba.StringTemplateId == item.StringTemplateId)
+                            .ToList();
+                        foreach (var box in matchingBoxes)
+                        {
+                            if (item.StackObjectsCount >= item.StackMaxSize) break;
+                            await UnpackAmmoBoxAsync(invController, box);
+                            await MergeLooseSourcesAsync();
+                        }
+                    }
+
                     CustomDragState.OnRefreshRequested?.Invoke();
                 });
             }
@@ -591,7 +634,7 @@ namespace FastMenu
                     var targetPart = validPart.Value;
                     AddOption(Loc.Eft("USE", "ИСПОЛЬЗОВАТЬ", "USE").ToUpperInvariant(), TextGreen, () =>
                     {
-                        if (inRaid && item is FoodDrink)
+                        if (item is FoodDrink)
                         {
                             UseRaidItem(item, canvasRoot, font);
                         }
@@ -1701,7 +1744,7 @@ namespace FastMenu
                              tName.IndexOf("Antidote", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              tName.IndexOf("Berserk", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              tName.IndexOf("MedEffect", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("БФ", "Положительный эффект", new Color(0.96f, 0.82f, 0.18f, 1f), true);
+                        mapped = (Loc.T("БФ", "BF"), Loc.T("Положительный эффект", "Positive effect"), new Color(0.96f, 0.82f, 0.18f, 1f), true);
                     else if (tName.IndexOf("LethalIntoxication", StringComparison.OrdinalIgnoreCase) >= 0)
                         mapped = ("СО", "Смертельное отравление", new Color(0.75f, 0.22f, 0.65f, 1f), false);
                     else if (tName.IndexOf("Intoxication", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -2680,7 +2723,10 @@ namespace FastMenu
                     if (mp != null)
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     else
+                    {
                         try { CustomDragState.HealthController?.ApplyItem(item, EBodyPart.Common, frac); } catch { }
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                    }
                     return;
                 }
                 if (canvasRoot == null)
@@ -2691,112 +2737,22 @@ namespace FastMenu
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     return;
                 }
-                ShowResourceUseDialog(foodItem, maxAmt, canvasRoot, font, chosen =>
+                CustomTradersView.OpenQuantityPopup(canvasRoot, font, foodItem, maxAmt, 0, "", chosen =>
                 {
                     float frac = Mathf.Clamp01((float)chosen / maxRes);
                     if (InRaidInventoryHUD.IsOpen) InRaidInventoryHUD.CloseHUD();
                     if (mp != null)
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     else
+                    {
                         try { CustomDragState.HealthController?.ApplyItem(item, EBodyPart.Common, frac); } catch { }
-                });
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                    }
+                }, isConsume: true);
                 return;
             }
             try { EFT.UI.ItemUiContext.Instance?.UseItem(item); }
             catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"[FastMenu] UseItem error: {ex.Message}"); }
-        }
-
-        public static void ShowResourceUseDialog(Item item, int maxAmount, Transform canvasRoot, TMP_FontAsset? font, Action<int> onConfirm)
-        {
-            var root = canvasRoot.root != null ? canvasRoot.root : canvasRoot;
-            var old = root.Find("FastMenu_ResourceUseDialog");
-            if (old != null) UnityEngine.Object.Destroy(old.gameObject);
-
-            var dlg = CreatePanel("FastMenu_ResourceUseDialog", root,
-                new Vector2(0.37f, 0.36f), new Vector2(0.63f, 0.64f),
-                new Color(0.05f, 0.055f, 0.065f, 0.99f), TextGold);
-            var ov = dlg.AddComponent<Canvas>();
-            ov.overrideSorting = true;
-            ov.sortingOrder = 460;
-            dlg.AddComponent<GraphicRaycaster>();
-
-            CreateText(dlg.transform, font, $"{Loc.T("ПРИМЕНИТЬ:", "USE:")} {Loc.ItemShortName(item)}", 13f,
-                new Vector2(0.05f, 0.80f), new Vector2(0.88f, 0.96f),
-                TextAlignmentOptions.MidlineLeft, TextGold);
-
-            var closeBtn = CreateButton(dlg.transform, font, "X", 12f, BtnDanger, Color.white, () => UnityEngine.Object.Destroy(dlg));
-            var crt = closeBtn.GetComponent<RectTransform>();
-            crt.anchorMin = new Vector2(0.90f, 0.82f);
-            crt.anchorMax = new Vector2(0.97f, 0.95f);
-            crt.offsetMin = Vector2.zero;
-            crt.offsetMax = Vector2.zero;
-
-            int selected = maxAmount;
-            var amtLbl = CreateText(dlg.transform, font, $"Количество: {selected} / {maxAmount}", 13f,
-                new Vector2(0.05f, 0.56f), new Vector2(0.95f, 0.74f),
-                TextAlignmentOptions.Center, TextBeige);
-
-            var sliderGo = new GameObject("ResSlider", typeof(RectTransform), typeof(Slider));
-            sliderGo.transform.SetParent(dlg.transform, false);
-            var srt = sliderGo.GetComponent<RectTransform>();
-            srt.anchorMin = new Vector2(0.06f, 0.38f);
-            srt.anchorMax = new Vector2(0.74f, 0.50f);
-            srt.offsetMin = Vector2.zero;
-            srt.offsetMax = Vector2.zero;
-
-            CreateRect("Background", sliderGo.transform, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Color(0.14f, 0.15f, 0.17f, 1f));
-            var fillArea = CreateRect("FillArea", sliderGo.transform, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), Color.clear);
-            var fillGo = CreateRect("Fill", fillArea.transform, Vector2.zero, Vector2.one, new Color(0.58f, 0.50f, 0.24f, 1f));
-            var handleArea = CreateRect("HandleArea", sliderGo.transform, Vector2.zero, Vector2.one, Color.clear);
-            var handleGo = CreateRect("Handle", handleArea.transform, Vector2.zero, new Vector2(0f, 1f), TextGold);
-            handleGo.GetComponent<RectTransform>().sizeDelta = new Vector2(14f, 0f);
-
-            var slider = sliderGo.GetComponent<Slider>();
-            slider.minValue = 1;
-            slider.maxValue = Math.Max(1, maxAmount);
-            slider.wholeNumbers = true;
-            slider.fillRect = fillGo.GetComponent<RectTransform>();
-            slider.handleRect = handleGo.GetComponent<RectTransform>();
-            slider.targetGraphic = handleGo.GetComponent<Image>();
-            slider.value = selected;
-
-            var input = CreateInputField(dlg.transform, font, selected.ToString(), 12.5f,
-                new Vector2(0.77f, 0.36f), new Vector2(0.95f, 0.52f));
-            input.contentType = TMP_InputField.ContentType.IntegerNumber;
-
-            void SyncVal(int v)
-            {
-                selected = Math.Clamp(v, 1, maxAmount);
-                slider.SetValueWithoutNotify(selected);
-                input.SetTextWithoutNotify(selected.ToString());
-                amtLbl.text = $"Количество: {selected} / {maxAmount}";
-            }
-
-            slider.onValueChanged.AddListener(v => SyncVal(Mathf.RoundToInt(v)));
-            input.onEndEdit.AddListener(s =>
-            {
-                if (int.TryParse(s, out int p)) SyncVal(p);
-                else SyncVal(selected);
-            });
-
-            var applyBtn = CreateButton(dlg.transform, font, "ПРИМЕНИТЬ", 12.5f, BtnActive, TextGold, () =>
-            {
-                int finalAmt = selected;
-                UnityEngine.Object.Destroy(dlg);
-                onConfirm?.Invoke(finalAmt);
-            });
-            var art = applyBtn.GetComponent<RectTransform>();
-            art.anchorMin = new Vector2(0.14f, 0.08f);
-            art.anchorMax = new Vector2(0.48f, 0.26f);
-            art.offsetMin = Vector2.zero;
-            art.offsetMax = Vector2.zero;
-
-            var cancelBtn = CreateButton(dlg.transform, font, "ОТМЕНА", 12.5f, BtnNormal, TextBeige, () => UnityEngine.Object.Destroy(dlg));
-            var cnrt = cancelBtn.GetComponent<RectTransform>();
-            cnrt.anchorMin = new Vector2(0.52f, 0.08f);
-            cnrt.anchorMax = new Vector2(0.86f, 0.26f);
-            cnrt.offsetMin = Vector2.zero;
-            cnrt.offsetMax = Vector2.zero;
         }
 
         public static void AttachArmorClassBadge(Transform tile, Item? item, TMP_FontAsset? font, float fontSize = 11f)
@@ -3664,7 +3620,9 @@ namespace FastMenu
                 }
             }
 
-            if (!FastMenuPlugin.EnableItemPriceDisplay.Value || FastMenuPlugin.PriceDisplayMode.Value == ItemPriceDisplayMode.Выключить) return false;
+            string mode = FastMenuPlugin.PriceDisplayMode.Value ?? "";
+            bool isOff = mode == "Выключить" || mode == "Off";
+            if (!FastMenuPlugin.EnableItemPriceDisplay.Value || isOff) return false;
             if (unitPrice <= 0) return false;
 
             var sz = item.CalculateCellSize();
@@ -3678,10 +3636,9 @@ namespace FastMenu
                 : perSlot >= 8000 ? "#70C8FF"
                 : "#B8C8A0";
 
-            var mode = FastMenuPlugin.PriceDisplayMode.Value;
-            if (mode == ItemPriceDisplayMode.Полная)
+            if (mode == "Полная" || mode == "Total")
                 tag = $"<color={colorHex}>{total:N0} ₽</color>";
-            else if (mode == ItemPriceDisplayMode.Всё_вместе && (slots > 1 || stack > 1))
+            else if ((mode == "Всё вместе" || mode == "Both") && (slots > 1 || stack > 1))
                 tag = $"<color={colorHex}>{total:N0} ₽ ({perSlot:N0} {Loc.T("₽/сл.", "₽/slot")})</color>";
             else
                 tag = slots > 1 ? $"<color={colorHex}>{perSlot:N0} {Loc.T("₽/сл.", "₽/slot")}</color>" : $"<color={colorHex}>{perSlot:N0} ₽</color>";
@@ -3813,7 +3770,7 @@ namespace FastMenu
 
         internal static string FormatTraderStandingRemaining(EFT.Trading.Trader trader, double needRep)
         {
-            if (trader.Info != null && !trader.Info.Unlocked) return "ЗАКР.";
+            if (trader.Info != null && !trader.Info.Unlocked) return Loc.T("ЗАКР.", "LOCKED");
             if (trader.MaxLoyaltyLevel > 1 && trader.LoyaltyLevel >= trader.MaxLoyaltyLevel) return "★";
             return needRep > 0.0001
                 ? needRep.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)

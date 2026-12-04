@@ -127,6 +127,22 @@ namespace FastMenu
         private bool _showAllTraders;
         private int _loyaltyFilter; // 0 = ALL, 1..4 = specific LL
         private string _searchQuery = string.Empty;
+        private enum TraderCategoryFilter
+        {
+            All = 0,
+            Weapons,
+            WeaponMods,
+            Ammo,
+            Magazines,
+            Gear,
+            Meds,
+            Provisions,
+            Keys,
+            Containers,
+            Barter
+        }
+        private TraderCategoryFilter _categoryFilter = TraderCategoryFilter.All;
+        private readonly Dictionary<TraderCategoryFilter, (Image Bg, TextMeshProUGUI Txt)> _categoryBtnVisuals = new();
         private FastMenuWidgets.TraderColumnHandle? _traderColumn;
         private readonly Dictionary<int, Image> _loyaltyBtnImages = new();
         private readonly Dictionary<string, Trader> _itemOwnerTrader = new();
@@ -293,9 +309,55 @@ namespace FastMenu
                 RefreshAssortmentGrid();
             });
 
-            // 3. Right Trader Assortment Grid (0.14 .. 0.99 X, 0.01 .. 0.938 Y)
+            // 2b. Second row: Category filter buttons in order (0.14 .. 0.99 X, 0.907 .. 0.942 Y)
+            var catBar = CreatePanel("TraderCategoryBar", transform, new Vector2(0.14f, 0.907f), new Vector2(0.99f, 0.942f),
+                new Color(0.05f, 0.055f, 0.06f, 0.98f), new Color(0.28f, 0.26f, 0.20f, 0.80f));
+            var catRow = new GameObject("CategoryTabs", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            catRow.transform.SetParent(catBar.transform, false);
+            var crt = catRow.GetComponent<RectTransform>();
+            crt.anchorMin = new Vector2(0.004f, 0.10f);
+            crt.anchorMax = new Vector2(0.996f, 0.90f);
+            crt.offsetMin = Vector2.zero;
+            crt.offsetMax = Vector2.zero;
+            var chlg = catRow.GetComponent<HorizontalLayoutGroup>();
+            chlg.spacing = 3f;
+            chlg.childForceExpandWidth = true;
+            chlg.childForceExpandHeight = true;
+
+            TraderCategoryFilter[] allCats =
+            {
+                TraderCategoryFilter.All,
+                TraderCategoryFilter.Weapons,
+                TraderCategoryFilter.WeaponMods,
+                TraderCategoryFilter.Ammo,
+                TraderCategoryFilter.Magazines,
+                TraderCategoryFilter.Gear,
+                TraderCategoryFilter.Meds,
+                TraderCategoryFilter.Provisions,
+                TraderCategoryFilter.Keys,
+                TraderCategoryFilter.Containers,
+                TraderCategoryFilter.Barter
+            };
+            _categoryBtnVisuals.Clear();
+            foreach (var cat in allCats)
+            {
+                var capturedCat = cat;
+                var cbtn = CreateSmallButton(catRow.transform, GetCategoryDisplayName(cat), new Color(0.10f, 0.11f, 0.12f, 1f), () =>
+                {
+                    _categoryFilter = capturedCat;
+                    UpdateCategoryButtonHighlights();
+                    RefreshAssortmentGrid();
+                });
+                var cImg = cbtn.GetComponent<Image>();
+                var cTxt = cbtn.GetComponentInChildren<TextMeshProUGUI>();
+                if (cTxt != null) cTxt.fontSize = 10.5f;
+                _categoryBtnVisuals[cat] = (cImg, cTxt!);
+            }
+            UpdateCategoryButtonHighlights();
+
+            // 3. Right Trader Assortment Grid (0.14 .. 0.99 X, 0.01 .. 0.903 Y)
             // Dropping a player item anywhere onto this panel immediately sells it!
-            var gridPanel = CreatePanel("TraderAssortmentPanel", transform, new Vector2(0.14f, 0.01f), new Vector2(0.99f, 0.938f),
+            var gridPanel = CreatePanel("TraderAssortmentPanel", transform, new Vector2(0.14f, 0.01f), new Vector2(0.99f, 0.903f),
                 new Color(0.03f, 0.035f, 0.04f, 1f), new Color(0.32f, 0.30f, 0.24f, 0.85f));
             gridPanel.AddComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
 
@@ -529,6 +591,17 @@ namespace FastMenu
                 }
             }
 
+            if (_categoryFilter == TraderCategoryFilter.Barter)
+            {
+                entries = entries.Where(e =>
+                    IsBarterScheme(e.Assort.GetSchemeForItem(e.Item)) ||
+                    GetItemCategory(e.Item) == TraderCategoryFilter.Barter).ToList();
+            }
+            else if (_categoryFilter != TraderCategoryFilter.All)
+            {
+                entries = entries.Where(e => GetItemCategory(e.Item) == _categoryFilter).ToList();
+            }
+
             if (!string.IsNullOrEmpty(_searchQuery))
             {
                 entries = entries.Where(e =>
@@ -564,6 +637,71 @@ namespace FastMenu
                 SpawnAssortTile(p.Entry.Item, p.X, p.Y, cols, cell, p.Entry.Owner, p.Entry.Assort);
                 if ((i + 1) % batchSize == 0 && i + 1 < packed.Count)
                     await System.Threading.Tasks.Task.Delay(50);
+            }
+        }
+
+        private static string GetCategoryDisplayName(TraderCategoryFilter cat) => cat switch
+        {
+            TraderCategoryFilter.All => Loc.T("ВСЕ", "ALL"),
+            TraderCategoryFilter.Weapons => Loc.T("Оружие", "Weapons"),
+            TraderCategoryFilter.WeaponMods => Loc.T("Модули", "Weapon Mods"),
+            TraderCategoryFilter.Ammo => Loc.T("Патроны", "Ammo"),
+            TraderCategoryFilter.Magazines => Loc.T("Магазины", "Magazines"),
+            TraderCategoryFilter.Gear => Loc.T("Снаряжение", "Gear & Armor"),
+            TraderCategoryFilter.Meds => Loc.T("Медикаменты", "Medical"),
+            TraderCategoryFilter.Provisions => Loc.T("Провизия", "Provisions"),
+            TraderCategoryFilter.Keys => Loc.T("Ключи", "Keys"),
+            TraderCategoryFilter.Containers => Loc.T("Контейнеры", "Containers"),
+            TraderCategoryFilter.Barter => Loc.T("Бартер и прочее", "Barter & Other"),
+            _ => Loc.T("ВСЕ", "ALL")
+        };
+
+        private static TraderCategoryFilter GetItemCategory(Item item)
+        {
+            if (item is Weapon) return TraderCategoryFilter.Weapons;
+            if (item is Ammo || item is AmmoBox) return TraderCategoryFilter.Ammo;
+            if (item is Magazine) return TraderCategoryFilter.Magazines;
+            if (item is Mod) return TraderCategoryFilter.WeaponMods;
+            if (item is Meds) return TraderCategoryFilter.Meds;
+            if (item is FoodDrink) return TraderCategoryFilter.Provisions;
+            if (item.GetItemComponent<KeyComponent>() != null) return TraderCategoryFilter.Keys;
+
+            string typeName = item.GetType().Name;
+            if (typeName.IndexOf("Container", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Case", StringComparison.OrdinalIgnoreCase) >= 0)
+                return TraderCategoryFilter.Containers;
+
+            if (item.GetItemComponent<ArmorComponent>() != null ||
+                typeName.IndexOf("Armor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Vest", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Backpack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Headwear", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Headphones", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("FaceCover", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("Eyewear", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                typeName.IndexOf("ArmBand", StringComparison.OrdinalIgnoreCase) >= 0)
+                return TraderCategoryFilter.Gear;
+
+            return TraderCategoryFilter.Barter;
+        }
+
+        private void UpdateCategoryButtonHighlights()
+        {
+            foreach (var kv in _categoryBtnVisuals)
+            {
+                bool active = kv.Key == _categoryFilter;
+                if (kv.Value.Bg != null)
+                {
+                    kv.Value.Bg.color = active
+                        ? new Color(0.24f, 0.21f, 0.10f, 1f)
+                        : new Color(0.10f, 0.11f, 0.12f, 1f);
+                }
+                if (kv.Value.Txt != null)
+                {
+                    kv.Value.Txt.color = active
+                        ? FastMenuWidgets.TextGold
+                        : new Color(0.78f, 0.76f, 0.68f, 1f);
+                }
             }
         }
 
@@ -612,7 +750,7 @@ namespace FastMenu
                     ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
                     : (isBarter && !canBarter)
                         ? new Color(0.24f, 0.06f, 0.06f, 0.94f)
-                        : new Color(0.10f, 0.11f, 0.12f, 0.95f);
+                        : FastMenuWidgets.GetItemTileBackgroundColor(item);
             tile.GetComponent<Image>().color = tileBg;
             var outl = tile.GetComponent<Outline>();
             outl.effectColor = inoperableWep
@@ -821,6 +959,23 @@ namespace FastMenu
             }
 
             int buyQty = Math.Max(1, quantity);
+            if (!item.UnlimitedCount && item.StackObjectsCount > 0)
+                buyQty = Math.Min(buyQty, item.StackObjectsCount);
+            if (item.BuyRestrictionMax > 0)
+                buyQty = Math.Min(buyQty, Math.Max(1, item.BuyRestrictionMax - item.BuyRestrictionCurrent));
+
+            if (owner != null && owner.Id == FenceTraderId && Time.realtimeSinceStartup - _lastFenceRefreshRealtime > 1.0f)
+            {
+                _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
+                try { await owner.RefreshAssortment(true, true); } catch { }
+                var fGrid = (owner.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                if (fGrid == null || !fGrid.ItemCollection.ContainsKey(item))
+                {
+                    FastMenuUI.ShowBottomRightToast(Loc.T("Товар у Скупщика уже обновился", "Fence offer has expired"));
+                    RefreshAssortmentGrid();
+                    return;
+                }
+            }
 
             if (confirmedBarter)
             {
@@ -962,7 +1117,7 @@ namespace FastMenu
             }
         }
 
-        public static GameObject? OpenQuantityPopup(Transform? canvasRoot, TMP_FontAsset? font, Item item, int maxCount, long unitPrice, string currency, Action<int> onConfirm, bool isSplit = false)
+        public static GameObject? OpenQuantityPopup(Transform? canvasRoot, TMP_FontAsset? font, Item item, int maxCount, long unitPrice, string currency, Action<int> onConfirm, bool isSplit = false, bool isConsume = false)
         {
             if (_sharedQtyPopup != null) UnityEngine.Object.Destroy(_sharedQtyPopup);
             if (item == null || maxCount <= 0 || onConfirm == null) return null;
@@ -996,10 +1151,12 @@ namespace FastMenu
             clrt.offsetMin = Vector2.zero;
             clrt.offsetMax = Vector2.zero;
 
-            int initQty = isSplit ? Math.Max(1, maxCount / 2) : (item is Ammo ? Math.Min(30, maxCount) : 1);
-            string FormatTotal(int q) => isSplit
-                ? Loc.T($"Перенести: {q:N0} / {item.StackObjectsCount:N0}", $"Transfer: {q:N0} / {item.StackObjectsCount:N0}")
-                : Loc.T($"Итого: {q * unitPrice:N0} {currency}", $"Total: {q * unitPrice:N0} {currency}");
+            int initQty = isConsume ? maxCount : (isSplit ? Math.Max(1, maxCount / 2) : (item is Ammo ? Math.Min(30, maxCount) : 1));
+            string FormatTotal(int q) => isConsume
+                ? Loc.T($"Применить: {q:N0} / {maxCount:N0}", $"Use: {q:N0} / {maxCount:N0}")
+                : (isSplit
+                    ? Loc.T($"Перенести: {q:N0} / {item.StackObjectsCount:N0}", $"Transfer: {q:N0} / {item.StackObjectsCount:N0}")
+                    : Loc.T($"Итого: {q * unitPrice:N0} {currency}", $"Total: {q * unitPrice:N0} {currency}"));
 
             var totalTxt = FastMenuWidgets.CreateText(popup.transform, font, FormatTotal(initQty), 13f,
                 new Vector2(0.04f, 0.25f), new Vector2(0.96f, 0.43f), TextAlignmentOptions.Center,

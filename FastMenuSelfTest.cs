@@ -243,12 +243,62 @@ namespace FastMenu
                 AuditRootUi("КВЕСТЫ_switched", qGo, sb, checkMixedLang: true, expectRu: Loc.IsRu);
             yield return CaptureShot(dir, "10_quests_switched_lang.png");
 
-            // Restore language
+            // Restore language and verify no stale event exceptions on CharacterView
             try { Loc.Mode = origMode; } catch { }
             yield return new WaitForSecondsRealtime(0.25f);
-            try { toggleM?.Invoke(ui, new object[] { "ПЕРСОНАЖ" }); } catch { }
-            yield return new WaitForSecondsRealtime(0.20f);
+            try
+            {
+                toggleM?.Invoke(ui, new object[] { "ПЕРСОНАЖ" });
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR refreshing Character after lang switch: {ex.Message}"); }
+            yield return new WaitForSecondsRealtime(0.25f);
             yield return CaptureShot(dir, "11_character_restored.png");
+
+            // Log quick-slot labels (4..0)
+            sb.AppendLine($"QuickSlotLabels: 4='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item4, "4")}', " +
+                          $"5='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item5, "5")}', " +
+                          $"6='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item6, "6")}', " +
+                          $"7='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item7, "7")}'");
+
+            // Test sortable container window & armor plate inspect window
+            try
+            {
+                var invCtrlDlg = CustomDragState.InvController;
+                var stashItemsDlg = invCtrlDlg?.Inventory?.Stash?.Grid?.Items?.Where(x => x != null).ToList();
+                if (invCtrlDlg != null && stashItemsDlg != null)
+                {
+                    var sortCont = stashItemsDlg.OfType<CompoundItem>().FirstOrDefault(c => c.Grids != null && c.Grids.Length > 0 && invCtrlDlg.IsAllowedToSort(c));
+                    if (sortCont != null)
+                    {
+                        CustomInspectWindow.Open(sortCont, ui.transform, null, invCtrlDlg);
+                        sb.AppendLine($"Opened Sortable Container: '{Loc.ItemShortName(sortCont)}'");
+                    }
+                }
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR opening Sortable Container: {ex.Message}"); }
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return CaptureShot(dir, "12_menu_container_sort.png");
+            foreach (var cw in CustomInspectWindow.GetOpenWindows().ToList())
+                if (cw != null) UnityEngine.Object.Destroy(cw.gameObject);
+
+            try
+            {
+                var invCtrlArm = CustomDragState.InvController;
+                var eqArm = invCtrlArm?.Inventory?.Equipment;
+                Item? armorItem = eqArm?.GetSlot(EquipmentSlot.ArmorVest)?.ContainedItem
+                                  ?? eqArm?.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem;
+                if (invCtrlArm != null && armorItem != null)
+                {
+                    CustomInspectWindow.Open(armorItem, ui.transform, null, invCtrlArm);
+                    sb.AppendLine($"Opened Armor Inspect: '{Loc.ItemShortName(armorItem)}'");
+                }
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR opening Armor Inspect: {ex.Message}"); }
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return CaptureShot(dir, "13_menu_armor_plates.png");
+            foreach (var cw in CustomInspectWindow.GetOpenWindows().ToList())
+                if (cw != null) UnityEngine.Object.Destroy(cw.gameObject);
 
             var qc = CustomDragState.QuestController;
             if (qc?.Quests != null)
@@ -378,7 +428,9 @@ namespace FastMenu
             sb.AppendLine($"  KeyLabels: 1='{CustomQuickSlotsBar.GetGameKeyShortLabel(EFT.InputSystem.EGameKey.SecondaryWeapon, "1")}', " +
                           $"2='{CustomQuickSlotsBar.GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponFirst, "2")}', " +
                           $"3='{CustomQuickSlotsBar.GetGameKeyShortLabel(EFT.InputSystem.EGameKey.PrimaryWeaponSecond, "3")}', " +
-                          $"Knife='{CustomQuickSlotsBar.GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Knife, "V")}'");
+                          $"Knife='{CustomQuickSlotsBar.GetGameKeyShortLabel(EFT.InputSystem.EGameKey.Knife, "V")}', " +
+                          $"4='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item4, "4")}', " +
+                          $"5='{CustomQuickSlotsBar.ResolveSlotLabel(EBoundItem.Item5, "5")}'");
 
             var qc = mp.QuestController;
             if (qc?.Quests != null)
@@ -442,6 +494,25 @@ namespace FastMenu
                 sb.AppendLine($"3D Cam: clearFlags={cam3d.clearFlags}, targetTex={(cam3d.targetTexture == null ? "null(direct)" : cam3d.targetTexture.name)}, depth={cam3d.depth}, cullingMask={cam3d.cullingMask}");
             yield return CaptureShot(dir, "03_raid_3d_char.png");
             if (char3d != null) UnityEngine.Object.Destroy(char3d);
+
+            // 4. Test container/armor inspect window in raid
+            try
+            {
+                var eqRaid = mp.InventoryController?.Inventory?.Equipment;
+                Item? raidCont = eqRaid?.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem
+                                 ?? eqRaid?.GetSlot(EquipmentSlot.Backpack)?.ContainedItem
+                                 ?? eqRaid?.GetSlot(EquipmentSlot.ArmorVest)?.ContainedItem;
+                if (invHud != null && raidCont != null && mp.InventoryController != null)
+                {
+                    CustomInspectWindow.Open(raidCont, invHud.transform, null, mp.InventoryController);
+                    sb.AppendLine($"Raid Inspect Opened: '{Loc.ItemShortName(raidCont)}'");
+                }
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR opening Raid Inspect: {ex.Message}"); }
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return CaptureShot(dir, "04_raid_inspect.png");
+            foreach (var cw in CustomInspectWindow.GetOpenWindows().ToList())
+                if (cw != null) UnityEngine.Object.Destroy(cw.gameObject);
 
             if (openedHere && InRaidInventoryHUD.IsOpen)
                 InRaidInventoryHUD.CloseHUD();

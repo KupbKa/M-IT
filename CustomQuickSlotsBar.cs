@@ -151,9 +151,9 @@ namespace FastMenu
             if (_subscribedControllers.Add(invController))
             {
                 var captured = invController;
-                invController.AddItemEvent += _ => { if (_invController == captured) Refresh(); };
-                invController.RemoveItemEvent += _ => { if (_invController == captured) Refresh(); };
-                invController.RefreshItemEvent += _ => { if (_invController == captured) Refresh(); };
+                invController.AddItemEvent += _ => { if (this != null && gameObject != null && _invController == captured) Refresh(); };
+                invController.RemoveItemEvent += _ => { if (this != null && gameObject != null && _invController == captured) Refresh(); };
+                invController.RefreshItemEvent += _ => { if (this != null && gameObject != null && _invController == captured) Refresh(); };
             }
             Refresh();
         }

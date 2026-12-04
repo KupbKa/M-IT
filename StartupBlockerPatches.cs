@@ -1163,10 +1163,14 @@ namespace FastMenu
                                 {
                                     var bsc = AccessTools.Field(typeof(GamePlayerOwner), "BattleUIScreenController")?.GetValue(gpo) as EFT.UI.IBattleUIScreenController;
                                     bsc?.ShowScreen(EFT.UI.Screens.EScreenState.Root);
+                                    if (!sm.CheckCurrentScreen(EFT.UI.Screens.EEftScreenType.BattleUI))
+                                        AccessTools.Method(typeof(GamePlayerOwner), "ShowBattleUIScreen")?.Invoke(gpo, null);
                                 }
                                 catch { }
                             }
                             var battleScreen = CommonUI.Instantiated ? CommonUI.Instance?.EftBattleUIScreen : null;
+                            if (battleScreen != null && !battleScreen.gameObject.activeSelf)
+                                battleScreen.gameObject.SetActive(true);
                             var ap = battleScreen?.ActionPanel;
                             if (ap != null)
                             {
@@ -1340,6 +1344,13 @@ namespace FastMenu
                 catch { }
                 if (Camera.main != null) FastMenuColorGradeHelper.AttachToCamera(Camera.main);
                 FastMenuColorGradeHelper.SaveAndApplyAll();
+                UnlockRaidInput();
+            }
+            yield return new WaitForSecondsRealtime(1.25f);
+            if (CustomDragState.IsActuallyInRaid && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen)
+            {
+                FastMenuUI.HideAllForRaid();
+                if (FastMenuPlugin.IsRaidUiActive) DisableVanillaRaidScreens();
                 UnlockRaidInput();
             }
         }

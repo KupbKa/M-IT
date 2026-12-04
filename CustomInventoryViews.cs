@@ -308,6 +308,8 @@ namespace FastMenu
             CustomTradersView.CloseSharedQuantityPopup();
             CustomInspectWindow.CloseForItem(item);
             if (item == null) return;
+            if (!isTraderItem && IsActuallyInRaid && (InRaidMagLoader.IsLoadingMag(item.Id) || item is Ammo))
+                InRaidMagLoader.NotifyInventoryAction();
             if (isTraderItem) DraggedTraderItem = item;
             else DraggedItem = item;
             IsSplitDrag = isSplit && item.StackObjectsCount > 1;
@@ -521,17 +523,55 @@ namespace FastMenu
             }
         }
 
+        private static readonly HashSet<string> _forcedIconPendingIds = new();
+
+        public static string GetIconCacheKey(Item item)
+        {
+            var foldComp = item.GetItemComponent<FoldableComponent>();
+            string foldTag = foldComp != null && foldComp.Folded ? ":F" : "";
+            return item is CompoundItem comp
+                ? $"{item.StringTemplateId}{foldTag}:{string.Join(",", comp.GetAllItems().Where(c => c != null && c != item).Select(c => c.StringTemplateId).OrderBy(s => s))}"
+                : $"{item.StringTemplateId}{foldTag}";
+        }
+
+        public static void InvalidateItemIcon(Item? item)
+        {
+            if (item == null) return;
+            string prefix = item.StringTemplateId;
+            if (!string.IsNullOrEmpty(prefix))
+            {
+                foreach (var k in IconCache.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                    IconCache.Remove(k);
+            }
+            _forcedIconPendingIds.Add(item.Id);
+            try
+            {
+                var forcedIcon = ItemViewFactory.LoadItemIcon(item, 1, true);
+                if (forcedIcon != null)
+                {
+                    var prevSprite = forcedIcon.Sprite;
+                    forcedIcon.Changed.Bind(() =>
+                    {
+                        if (forcedIcon.Sprite != null && !ReferenceEquals(forcedIcon.Sprite, prevSprite))
+                        {
+                            _forcedIconPendingIds.Remove(item.Id);
+                            IconCache[GetIconCacheKey(item)] = forcedIcon.Sprite;
+                            OnRefreshRequested?.Invoke();
+                        }
+                    });
+                }
+            }
+            catch { _forcedIconPendingIds.Remove(item.Id); }
+        }
+
         public static void BindItemIcon(Image img, Item item, Color? loadedColor = null)
         {
             if (img == null || item == null) return;
             bool unexamined = loadedColor == null && InvController != null && !InvController.Examined(item);
             Color targetColor = loadedColor ?? (unexamined ? new Color(0.05f, 0.05f, 0.05f, 0.92f) : Color.white);
-            var foldComp = item.GetItemComponent<FoldableComponent>();
-            string foldTag = foldComp != null && foldComp.Folded ? ":F" : "";
-            string key = item is CompoundItem comp
-                ? $"{item.StringTemplateId}{foldTag}:{string.Join(",", comp.GetAllItems().Where(c => c != null && c != item).Select(c => c.StringTemplateId).OrderBy(s => s))}"
-                : $"{item.StringTemplateId}{foldTag}";
-            if (!string.IsNullOrEmpty(key) && IconCache.TryGetValue(key, out var cached) && cached != null)
+            string key = GetIconCacheKey(item);
+            bool pendingForced = _forcedIconPendingIds.Contains(item.Id);
+            if (!pendingForced && !string.IsNullOrEmpty(key) && IconCache.TryGetValue(key, out var cached) && cached != null)
             {
                 img.color = targetColor;
                 img.sprite = cached;
@@ -540,7 +580,7 @@ namespace FastMenu
             var itemIcon = ItemViewFactory.LoadItemIcon(item, 1, false);
             if (itemIcon.Sprite != null)
             {
-                if (!string.IsNullOrEmpty(key)) IconCache[key] = itemIcon.Sprite;
+                if (!pendingForced && !string.IsNullOrEmpty(key)) IconCache[key] = itemIcon.Sprite;
                 img.color = targetColor;
                 img.sprite = itemIcon.Sprite;
             }
@@ -643,6 +683,26 @@ namespace FastMenu
 
         public static bool TryMove(InventoryController invController, Item dragged, ItemAddress targetAddr, bool simulate = false, bool skipRefresh = false)
         {
+            if (dragged == null)
+                return false;
+            if (dragged.Owner != invController &&
+                !(IsActuallyInRaid && InRaidInventoryHUD.ActiveLootContainer != null &&
+                  dragged.Owner == InRaidInventoryHUD.ActiveLootContainer.Owner))
+            {
+                return false;
+            }
+            if (dragged.QuestItem && !IsActuallyInRaid)
+            {
+                var qRaid = invController?.Inventory?.QuestRaidItems;
+                var qStash = invController?.Inventory?.QuestStashItems;
+                var targetParent = targetAddr?.Container?.ParentItem;
+                bool targetIsQuestInv = targetParent != null &&
+                    (ReferenceEquals(targetParent, qRaid) || ReferenceEquals(targetParent, qStash) ||
+                     (qRaid != null && targetParent.IsChildOf(qRaid)) ||
+                     (qStash != null && targetParent.IsChildOf(qStash)));
+                if (!targetIsQuestInv)
+                    return false;
+            }
             if (IsRaidLoadingLocked && (IsInEquipment(invController, dragged) || IsAddrInEquipment(invController, targetAddr)))
                 return false;
             if (IsActuallyInRaid && dragged is Magazine && dragged.Parent?.Container is Slot pSlot &&
@@ -1531,7 +1591,7 @@ namespace FastMenu
             return ordered.Where(c => c != null).Cast<CompoundItem>().ToArray();
         }
 
-        private static bool TryMoveIntoContainerDirect(InventoryController invController, Item item, CompoundItem container, bool skipRefresh = false)
+        public static bool TryMoveIntoContainerDirect(InventoryController invController, Item item, CompoundItem container, bool skipRefresh = false)
         {
             if (invController == null || item == null || container?.Grids == null) return false;
             if (item == container || container.IsChildOf(item) || item.IsChildOf(container)) return false;
@@ -1610,7 +1670,21 @@ namespace FastMenu
             if (IsLockedOwnDogtag(invController, item)) return;
             if (IsRaidLoadingLocked && IsInEquipment(invController, item)) return;
             if (invController?.Inventory == null || item == null) return;
+            EndDrag();
             IsSplitDrag = false;
+            if (!IsActuallyInRaid && item.QuestItem)
+            {
+                var qRaid = invController.Inventory.QuestRaidItems;
+                var qStash = invController.Inventory.QuestStashItems;
+                if (qRaid != null && qStash != null)
+                {
+                    var dest = item.IsChildOf(qRaid) ? qStash : qRaid;
+                    if (TryMoveIntoContainerDirect(invController, item, dest, skipRefresh: false))
+                        return;
+                    EFT.Communications.NotificationManager.DisplayWarningNotification(Loc.T("Нет свободного места", "No free space"));
+                }
+                return;
+            }
             if (_lastQuickMoveTime.TryGetValue(item.Id, out float lastT) && Time.unscaledTime - lastT < 0.40f)
                 return;
             _lastQuickMoveTime[item.Id] = Time.unscaledTime;
@@ -2111,6 +2185,12 @@ namespace FastMenu
             }
         }
 
+        private void OnDestroy()
+        {
+            if (Item != null && ReferenceEquals(CustomDragState.DraggedItem, Item) && !Input.GetMouseButton(0))
+                CustomDragState.EndDrag();
+        }
+
         public void OnBeginDrag(PointerEventData eventData)
         {
             if (eventData.button != PointerEventData.InputButton.Left || Item == null) return;
@@ -2128,6 +2208,10 @@ namespace FastMenu
             }
             if (CustomDragState.IsLockedOwnDogtag(InvController, Item)) return;
             if (CustomDragState.IsRaidLoadingLocked && CustomDragState.IsInEquipment(InvController, Item)) return;
+            if (CustomDragState.IsActuallyInRaid && Item.Parent?.Container is EFT.InventoryLogic.Slot pSlot &&
+                (pSlot.ParentItem is Weapon || pSlot.ParentItem is Mod) &&
+                (pSlot.Locked || (Item is Mod m && !m.RaidModdable)))
+                return;
             FastMenuWidgets.HideTooltip();
             _cg = GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
             _cg.blocksRaycasts = false;
@@ -2598,6 +2682,7 @@ namespace FastMenu
             public bool Examined, HasChildren, SellMode, QuestNeed, Folded, Insured;
             public string SellTraderId = "";
             public string DurKey = "";
+            public string IconKey = "";
             public EItemPinLockState PinLock;
         }
         private readonly Dictionary<string, RectTransform> _tileById = new();
@@ -2856,6 +2941,7 @@ namespace FastMenu
                 QuestNeed = FastMenuWidgets.IsItemNeededForQuest(item),
                 SellTraderId = CustomDragState.ActiveSellTrader?.Id ?? (CustomDragState.BestSellPriceProvider != null ? "__ALL__" : ""),
                 DurKey = durKey,
+                IconKey = CustomDragState.GetIconCacheKey(item),
                 PinLock = item.PinLockState,
                 Folded = folded,
                 Insured = CustomDragState.TradingSession?.InsuranceCompany?.Insured(item.Id) == true
@@ -2930,12 +3016,15 @@ namespace FastMenu
                                             prev.QuestNeed != meta.QuestNeed ||
                                             prev.SellTraderId != meta.SellTraderId ||
                                             prev.DurKey != meta.DurKey ||
+                                            prev.IconKey != meta.IconKey ||
                                             prev.PinLock != meta.PinLock ||
                                             prev.W != meta.W ||
                                             prev.H != meta.H ||
                                             prev.Folded != meta.Folded;
                         if (needsRebuild)
                         {
+                            if (prev.IconKey != meta.IconKey)
+                                CustomDragState.InvalidateItemIcon(item);
                             _tileOutlines.RemoveAll(t => t.Item != null && t.Item.Id == item.Id);
                             rt.gameObject.SetActive(false);
                             Destroy(rt.gameObject);
@@ -3089,7 +3178,7 @@ namespace FastMenu
             inrt.offsetMin = new Vector2(1f, 1f);
             inrt.offsetMax = new Vector2(-1f, -1f);
             var inImg = innerGo.GetComponent<Image>();
-            inImg.color = new Color(0.10f, 0.11f, 0.12f, 0.96f);
+            inImg.color = FastMenuWidgets.GetItemTileBackgroundColor(item);
             inImg.raycastTarget = false;
 
             var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
