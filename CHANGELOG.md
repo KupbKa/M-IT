@@ -4,9 +4,7 @@
 
 ### New Features
 - **In-Raid Floor Vicinity (`FLOOR` / `ПОЛ`):**
-  [![Video Showcase — Floor Interaction](https://img.youtube.com/vi/7oca1XE5lgk/maxresdefault.jpg)](https://youtu.be/7oca1XE5lgk)
-
-  *Video Showcase (Floor Interaction):* https://youtu.be/7oca1XE5lgk
+  - Video Showcase (Floor Interaction): https://youtu.be/7oca1XE5lgk
   - Added a **`FLOOR` (`ПОЛ`)** button in the in-raid inventory header (with mode configuration in `Settings -> Mods`) to view all loose loot, containers, and weapons lying on the ground around the player.
   - **Direct Drag-and-Drop Pickup:** Pick up items by dragging them directly from the Floor Vicinity window — or straight by their on-screen/world icons — into your pockets, rig, backpack, or weapon slots.
   - **Disassemble Weapons on the Floor:** Inspect weapons lying on the ground and strip/take attachments and parts directly from them without having to pick up the entire weapon first.
