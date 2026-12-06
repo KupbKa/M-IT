@@ -2,6 +2,8 @@
 
 **M&IT** is a fast, lightweight, unified UI overhaul for **SPT 4.x** built to replace slow vanilla menu transitions with an instant, single-window interface — plus a full customizable in-raid HUD.
 
+🎥 **Full Mod Showcase (All M&IT Features):** https://youtu.be/vQkds6Jc5Zg — complete overview demonstrating everything the mod can do (unified menu, stash & loadout tools, 3D weapon workbench, in-raid HUD, Floor Vicinity looting, and more).
+
 <p align="center">
   <a href="#features">Features</a> •
   <a href="#screenshots">Screenshots</a> •
@@ -136,7 +138,6 @@ In raid, toggle **`БЛК` / `LCK`** in the inventory header to drag, resize, an
 
 - **Other UI / HUD mods:** Independently toggle **Enable Custom Menu (M&IT)** and **Enable In-Raid UI** in *Settings → Mods* or `F12`.
 - **Extended Pockets / Special Slots mods:** Supported automatically with horizontal scrolling.
-- **WeaponCustomizer:** Built-in attachment sliding is included as an optional toggle (inspired by tyfon7's WeaponCustomizer).
 
 ---
 
