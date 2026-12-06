@@ -160,7 +160,6 @@ namespace FastMenu
             cbrt.offsetMax = Vector2.zero;
             _claimBtn.gameObject.SetActive(false);
 
-            try { _social?.UpdateDialogueList(() => { if (this != null && gameObject != null) Refresh(); }); } catch { }
             Refresh();
         }
 
@@ -258,14 +257,27 @@ namespace FastMenu
         }
 
         private bool _requestedDialogueListUpdate;
+        private bool _isUpdatingDialogueList;
 
         public void Refresh()
         {
             if (_listContent == null || _social?.Dialogues == null) return;
-            if (!_requestedDialogueListUpdate || !_social.Dialogues.Any())
+            if (!_requestedDialogueListUpdate && !_isUpdatingDialogueList)
             {
                 _requestedDialogueListUpdate = true;
-                try { _social.UpdateDialogueList(() => { if (this != null && gameObject != null) Refresh(); }); } catch { }
+                _isUpdatingDialogueList = true;
+                try
+                {
+                    _social.UpdateDialogueList(() =>
+                    {
+                        _isUpdatingDialogueList = false;
+                        if (this != null && gameObject != null) Refresh();
+                    });
+                }
+                catch
+                {
+                    _isUpdatingDialogueList = false;
+                }
             }
             for (int i = _listContent.childCount - 1; i >= 0; i--)
                 Destroy(_listContent.GetChild(i).gameObject);

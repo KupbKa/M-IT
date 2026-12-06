@@ -193,6 +193,7 @@ namespace FastMenu
         private TextMeshProUGUI _skillsToggleBtnLbl = null!;
         private TextMeshProUGUI _questHeaderLbl = null!;
         private RectTransform _questTasksContainer = null!;
+        private TextMeshProUGUI _menuProfCheckLbl = null!;
 
         private float _nextContextRefresh;
         private string _lastContextKey = "";
@@ -358,6 +359,18 @@ namespace FastMenu
                     RefreshState(true);
                     SetStatus("Интерфейс обновлён.");
                 });
+            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест лута на полу", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    InRaidInventoryHUD.TriggerFloorVicinityDiagnostic();
+                    SetStatus("Тест лута на полу запущен (см. D:\\SPT\\floor_diag.txt)");
+                });
+            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест схрон/торговцы", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    _ = RunMenuTraderDiagAsync();
+                    SetStatus("Тест торговцев и страховки запущен (см. D:\\SPT\\menu_diag.txt)");
+                });
 
             // --- 2b. УРОВЕНЬ И НАВЫКИ ---
             AddSectionHeader(body, "УРОВЕНЬ И НАВЫКИ");
@@ -445,6 +458,30 @@ namespace FastMenu
                     SetStatus(hv != null ? hv.DevInstantBuildCurrentArea() : "Раздел Убежище не открыт.");
                 });
 
+            // --- 3.5 СТРЕСС-ТЕСТ И ПРОФАЙЛЕР МЕНЮ ---
+            AddSectionHeader(body, "СТРЕСС-ТЕСТ И ПРОФАЙЛЕР МЕНЮ");
+            var stressRow = FastMenuWidgets.CreateRect("StressDevRow", body, Vector2.zero, Vector2.one, Color.clear);
+            stressRow.AddComponent<LayoutElement>().preferredHeight = 32f;
+            var hlgStress = stressRow.AddComponent<HorizontalLayoutGroup>();
+            hlgStress.spacing = 6f;
+            hlgStress.childControlWidth = true;
+            hlgStress.childControlHeight = true;
+            hlgStress.childForceExpandWidth = true;
+
+            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Забить профиль (кейсы+квесты)", 11.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, SeedHeavyProfileStressTest);
+            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Бенчмарк лагов (мс + GC)", 11.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, RunMenuLagBenchmark);
+
+            _menuProfCheckLbl = AddToggleRow(body, "Профайлер Update() в лог", () =>
+            {
+                FastMenuUI.EnableMenuProfiler = !FastMenuUI.EnableMenuProfiler;
+                RefreshToggleLabels();
+                SetStatus(FastMenuUI.EnableMenuProfiler
+                    ? "Профайлер меню ВКЛ (смотри BepInEx/LogOutput.log)"
+                    : "Профайлер меню ВЫКЛ");
+            });
+
             // --- 4. ЗАДАЧИ ВЫБРАННОГО КВЕСТА ---
             AddSectionHeader(body, "ЗАДАЧИ ВЫБРАННОГО КВЕСТА");
             _questHeaderLbl = FastMenuWidgets.CreateText(body, _font, "Откройте раздел Квесты и выберите квест", 12f,
@@ -497,6 +534,195 @@ namespace FastMenu
             UpdateCheckLabel(_hungerCheckLbl, DevModeState.NoHungerDehydration, "  └ Не умирать от голода и воды");
             UpdateCheckLabel(_staminaCheckLbl, DevModeState.InfiniteStamina, "Бесконечная выносливость");
             UpdateCheckLabel(_weightCheckLbl, DevModeState.NoOverweight, "Без перегруза");
+            UpdateCheckLabel(_menuProfCheckLbl, FastMenuUI.EnableMenuProfiler, "Профайлер Update() в лог");
+        }
+
+        private void SeedHeavyProfileStressTest()
+        {
+            var invCtrl = CustomDragState.InvController;
+            var stashGrid = invCtrl?.Inventory?.Stash?.Grid;
+            var factory = Singleton<ItemFactory>.Instantiated ? Singleton<ItemFactory>.Instance : null;
+            if (invCtrl == null || stashGrid == null || factory == null)
+            {
+                SetStatus("Сначала зайдите в главное меню с загруженным профилем.");
+                return;
+            }
+
+            // Pick real container templates dynamically: large cases/bags & 1x1 filler items
+            var containerTpls = new List<string>();
+            var smallItemTpls = new List<string>();
+            foreach (var kv in factory.ItemTemplates)
+            {
+                var tpl = kv.Value;
+                if (tpl == null || tpl.QuestItem) continue;
+                if (tpl is CompoundItemTemplate cit && cit.Grids != null && cit.Grids.Length > 0)
+                {
+                    int cap = cit.Grids.Sum(g => g.GridWidth * g.GridHeight);
+                    if (cap >= 16 && tpl.Width <= 4 && tpl.Height <= 4 && containerTpls.Count < 16)
+                        containerTpls.Add(tpl._id);
+                }
+                else if (tpl.Width == 1 && tpl.Height == 1 && !(tpl is CompoundItemTemplate) && smallItemTpls.Count < 24)
+                {
+                    smallItemTpls.Add(tpl._id);
+                }
+                if (containerTpls.Count >= 16 && smallItemTpls.Count >= 24) break;
+            }
+
+            if (containerTpls.Count == 0 || smallItemTpls.Count == 0)
+            {
+                SetStatus("Не найдены шаблоны контейнеров/предметов в ItemFactory.");
+                return;
+            }
+
+            int createdContainers = 0;
+            int createdItems = 0;
+            int maxDepth = 4;
+
+            void PopulateRecursive(EFT.InventoryLogic.Grid targetGrid, int depth, int maxContainersAtLevel)
+            {
+                if (depth < maxDepth)
+                {
+                    for (int c = 0; c < maxContainersAtLevel; c++)
+                    {
+                        string cTpl = containerTpls[(depth * 3 + c) % containerTpls.Count];
+                        var cont = factory.CreateItem(MongoID.Generate(), cTpl, null) as CompoundItem;
+                        if (cont == null || cont.Grids == null || cont.Grids.Length == 0) continue;
+                        var res = targetGrid.AddAnywhere(cont, EErrorHandlingType.Ignore);
+                        if (!res.Succeeded) continue;
+                        createdContainers++;
+                        foreach (var subGrid in cont.Grids)
+                        {
+                            if (subGrid != null)
+                                PopulateRecursive(subGrid, depth + 1, depth == 0 ? 3 : 2);
+                        }
+                    }
+                }
+
+                // Fill remaining space in this grid with 1x1 items
+                for (int i = 0; i < 80; i++)
+                {
+                    string sTpl = smallItemTpls[(createdItems + i) % smallItemTpls.Count];
+                    var it = factory.CreateItem(MongoID.Generate(), sTpl, null);
+                    if (it == null) continue;
+                    var res = targetGrid.AddAnywhere(it, EErrorHandlingType.Ignore);
+                    if (!res.Succeeded) break;
+                    createdItems++;
+                }
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            PopulateRecursive(stashGrid, 0, 8);
+
+            // Activate up to 50 quests in QuestController
+            int activatedQuests = 0;
+            var qc = CustomDragState.QuestController;
+            if (qc?.Quests != null)
+            {
+                System.Reflection.MethodInfo? setStatusMi = null;
+                foreach (var q in qc.Quests)
+                {
+                    if (q == null || activatedQuests >= 50) break;
+                    if (q.QuestStatus == EQuestStatus.Locked || q.QuestStatus == EQuestStatus.AvailableForStart)
+                    {
+                        try
+                        {
+                            setStatusMi ??= AccessTools.Method(q.GetType(), "SetStatus");
+                            setStatusMi?.Invoke(q, new object[] { EQuestStatus.Started, true, false });
+                            activatedQuests++;
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            sw.Stop();
+            FastMenuUI.MarkNavScanDirty();
+            UnityEngine.Object.FindObjectOfType<CustomStashView>()?.Refresh();
+            CustomDragState.OnRefreshRequested?.Invoke();
+            string msg = $"Стресс-профиль готов за {sw.Elapsed.TotalMilliseconds:F0}мс: контейнеров +{createdContainers} (глубина {maxDepth}), предметов +{createdItems}, квестов +{activatedQuests}.";
+            FastMenuPlugin.Log.LogInfo($"[StressTest] {msg}");
+            SetStatus(msg);
+        }
+
+        private void RunMenuLagBenchmark()
+        {
+            var invCtrl = CustomDragState.InvController;
+            var qc = CustomDragState.QuestController;
+            var session = CustomDragState.EftSession;
+            var socialNet = AccessTools.Property(session?.GetType(), "SocialNetwork")?.GetValue(session) as SocialNetwork;
+            if (invCtrl == null)
+            {
+                SetStatus("Нет активного InventoryController.");
+                return;
+            }
+
+            int totalItems = 0;
+            var stash = invCtrl.Inventory?.Stash;
+            if (stash != null)
+            {
+                foreach (var _ in stash.GetAllItems()) totalItems++;
+            }
+            int activeQuests = qc?.Quests?.Count(q => q != null && q.QuestStatus == EQuestStatus.Started) ?? 0;
+
+            const int iters = 5;
+            double sumQuests = 0, sumSellJunk = 0, sumMsg = 0, sumHideout = 0;
+            long memBefore = GC.GetTotalMemory(false);
+            int gc0Before = GC.CollectionCount(0);
+
+            var sw = new System.Diagnostics.Stopwatch();
+            for (int i = 0; i < iters; i++)
+            {
+                sw.Restart();
+                _ = CustomQuestsView.GetNavCounts(qc, invCtrl);
+                sw.Stop();
+                sumQuests += sw.Elapsed.TotalMilliseconds;
+
+                sw.Restart();
+                _ = FastMenuWidgets.CountMarkedForSaleInInventory(invCtrl);
+                sw.Stop();
+                sumSellJunk += sw.Elapsed.TotalMilliseconds;
+
+                sw.Restart();
+                _ = CustomMessagesView.GetTotalUnreadAndRewardCounts(socialNet);
+                sw.Stop();
+                sumMsg += sw.Elapsed.TotalMilliseconds;
+
+                sw.Restart();
+                _ = CustomHideoutView.GetReadyProductionCount(session);
+                sw.Stop();
+                sumHideout += sw.Elapsed.TotalMilliseconds;
+            }
+
+            long memAfter = GC.GetTotalMemory(false);
+            int gc0Delta = GC.CollectionCount(0) - gc0Before;
+
+            double avgQ = sumQuests / iters;
+            double avgSJ = sumSellJunk / iters;
+            double avgM = sumMsg / iters;
+            double avgH = sumHideout / iters;
+            double avgTotal = avgQ + avgSJ + avgM + avgH;
+            double allocKb = Math.Max(0L, memAfter - memBefore) / 1024.0 / iters;
+
+            string report =
+                $"=== Menu Lag Benchmark ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===\n" +
+                $"Stash items (GetAllItems): {totalItems} | Active quests: {activeQuests}\n" +
+                $"Avg per 3.5s tick ({iters} runs):\n" +
+                $"  Quests.GetNavCounts:      {avgQ:F2} ms\n" +
+                $"  CountMarkedForSale:       {avgSJ:F2} ms\n" +
+                $"  Messages.UnreadAndReward: {avgM:F2} ms\n" +
+                $"  Hideout.ReadyCount:       {avgH:F2} ms\n" +
+                $"  TOTAL BLINK TICK:         {avgTotal:F2} ms | Alloc ~{allocKb:F0} KB/tick | GC0 +{gc0Delta}\n";
+
+            FastMenuPlugin.Log.LogInfo("\n" + report);
+            try
+            {
+                string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(BepInEx.Paths.PluginPath, "..", "..", "FastMenuMod", "selftest"));
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "menu_lag_benchmark.txt"), report);
+            }
+            catch { }
+
+            SetStatus($"Тик={avgTotal:F1}мс (Квесты={avgQ:F1}, Схрон={avgSJ:F1}, Сообщ={avgM:F1}) | {totalItems} предм, {activeQuests} кв.");
         }
 
         private static void UpdateCheckLabel(TextMeshProUGUI? lbl, bool active, string title)
@@ -509,6 +735,125 @@ namespace FastMenu
         private void SetStatus(string text)
         {
             if (_statusLbl != null) _statusLbl.text = text;
+        }
+
+        private async System.Threading.Tasks.Task RunMenuTraderDiagAsync()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"=== MENU / TRADER / INSURANCE DIAGNOSTIC {DateTime.Now:HH:mm:ss} ===");
+            try
+            {
+                var session = CustomDragState.EftSession;
+                var tSession = CustomDragState.TradingSession;
+                var inv = CustomDragState.InvController;
+                sb.AppendLine($"Session={(session != null)} Trading={(tSession != null)} Inv={(inv != null)} Lv={session?.Profile?.Info?.Level}");
+
+                if (session != null)
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var ft = session.FlushOperationQueue();
+                    var done = await System.Threading.Tasks.Task.WhenAny(ft, System.Threading.Tasks.Task.Delay(4000));
+                    sb.AppendLine($"FlushOperationQueue: completed={ReferenceEquals(done, ft)} ms={sw.ElapsedMilliseconds}");
+                }
+
+                var traders = tSession?.Traders?.Where(t => t != null).ToList();
+                sb.AppendLine($"Traders count={traders?.Count ?? 0}");
+                if (traders != null)
+                {
+                    foreach (var tr in traders)
+                    {
+                        sb.AppendLine($"  Trader {tr.Id} '{tr.LocalizedName}' LL={tr.LoyaltyLevel} assort={(tr.CurrentAssortment != null)} txInProg={tr.CurrentAssortment?.TransactionInProgress}");
+                    }
+                }
+
+                var stash = inv?.Inventory?.Stash;
+                var stashItems = stash?.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash)).ToList() ?? new List<Item>();
+                sb.AppendLine($"Stash items={stashItems.Count}");
+
+                // Test magazine sell price on Prapor & Mechanic
+                var mag = stashItems.OfType<Magazine>().FirstOrDefault();
+                if (mag != null && traders != null)
+                {
+                    sb.AppendLine($"Test Mag: '{mag.LocalizedShortName()}' id={mag.Id} count={mag.Count}/{mag.MaxCount}");
+                    foreach (var tid in new[] { "54cb50c76803fa8b248b4571", "5a7c2eca46aef81a7ca2145d" })
+                    {
+                        var tr = traders.FirstOrDefault(t => t.Id == tid);
+                        if (tr?.CurrentAssortment != null)
+                        {
+                            bool canSell = tr.CurrentAssortment.CanPrepareItemToSell(mag);
+                            var pr = tr.GetUserItemPrice(mag);
+                            sb.AppendLine($"  SellCheck '{tr.LocalizedName}': canSell={canSell} price={(pr.HasValue ? $"{pr.Value.Amount} {pr.Value.CurrencyId}" : "null")}");
+                        }
+                    }
+                }
+
+                // Test buying 1 cheap item from Prapor or Therapist
+                var buyTrader = traders?.FirstOrDefault(t => t.Id == "54cb50c76803fa8b248b4571" && t.CurrentAssortment != null)
+                             ?? traders?.FirstOrDefault(t => t.CurrentAssortment != null);
+                if (buyTrader?.CurrentAssortment != null)
+                {
+                    var assort = buyTrader.CurrentAssortment;
+                    var grid = (buyTrader.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                    Item? cheapItem = null;
+                    if (grid != null)
+                    {
+                        foreach (var kv in grid.ItemCollection)
+                        {
+                            var it = kv.Key;
+                            if (it == null) continue;
+                            var reqs = assort.GetSchemeForItem(it);
+                            if (reqs != null && reqs.Count > 0 && reqs[0].Count == 1 && reqs[0][0]._tpl == "5449016a4bdc2d6f028b456f" && reqs[0][0].count <= 5000)
+                            {
+                                cheapItem = it;
+                                break;
+                            }
+                        }
+                    }
+                    if (cheapItem != null)
+                    {
+                        assort.SelectItem(cheapItem);
+                        assort.CurrentQuantity = 1;
+                        bool prep = CustomDragState.PrepareTraderRequisites(assort, stashItems);
+                        sb.AppendLine($"BuyTest '{buyTrader.LocalizedName}' item='{cheapItem.LocalizedShortName()}' prep={prep}");
+                        if (prep)
+                        {
+                            var pt = assort.Purchase();
+                            var pDone = await System.Threading.Tasks.Task.WhenAny(pt, System.Threading.Tasks.Task.Delay(6000));
+                            if (ReferenceEquals(pDone, pt))
+                            {
+                                var r = await pt;
+                                sb.AppendLine($"  Purchase result: Succeed={r.Succeed} Failed={r.Failed} Error='{r.Error}'");
+                            }
+                            else sb.AppendLine("  Purchase TIMEOUT 6s");
+                        }
+                    }
+                }
+
+                // Test insurance on 1 item
+                var ic = tSession?.InsuranceCompany;
+                var insItem = stashItems.FirstOrDefault(it => ic != null && ic.ItemTypeAvailableForInsurance(it) && !ic.Insured(it.Id));
+                sb.AppendLine($"InsuranceCompany={(ic != null)} SelectedInsurer={ic?.SelectedInsurerId} testItem='{insItem?.LocalizedShortName() ?? "none"}'");
+                if (tSession != null && ic != null && insItem != null)
+                {
+                    string insId = string.IsNullOrEmpty(ic.SelectedInsurerId) ? "54cb50c76803fa8b248b4571" : ic.SelectedInsurerId;
+                    var tcs = new System.Threading.Tasks.TaskCompletionSource<string>();
+                    tSession.InsureItems(new[] { insItem.Id }, insId, r =>
+                    {
+                        tcs.TrySetResult($"Succeed={r.Succeed} Error='{r.Error}'");
+                    });
+                    var iDone = await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(6000));
+                    sb.AppendLine($"  Direct InsureItems: {(ReferenceEquals(iDone, tcs.Task) ? await tcs.Task : "TIMEOUT 6s")}");
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"EXCEPTION: {ex}");
+            }
+
+            string text = sb.ToString();
+            System.IO.File.WriteAllText(@"D:\SPT\menu_diag.txt", text);
+            FastMenuPlugin.Log.LogInfo(text);
+            SetStatus("Тест завершён -> D:\\SPT\\menu_diag.txt");
         }
 
         private void RefreshState(bool force = false)

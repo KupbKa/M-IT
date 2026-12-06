@@ -82,6 +82,7 @@ namespace FastMenu
         private TextMeshProUGUI? _hoverCalloutMod;
         private int _hoveredGuidedSlotIdx = -1;
         private readonly List<(RectTransform Rt, Image Img)> _hoverProximityDots = new();
+        private readonly List<(RectTransform Rt, Image Img, WeaponModOffsetDotHandler Handler)> _customizerBlueDots = new();
         private bool _isUserRotatingPreview;
 
         private static string GetSlotLinesPrefKey()
@@ -431,11 +432,49 @@ namespace FastMenu
             _autoStepTxt = _autoStepBtn.GetComponentInChildren<TextMeshProUGUI>();
 
             _weaponHeader = FastMenuWidgets.CreateText(guidedTopBar.transform, _font, Loc.T("Выберите оружие в «Список сборок»", "Select weapon in \"Preset List\""), 13f,
-                new Vector2(0.260f, 0.05f), new Vector2(0.690f, 0.95f),
+                new Vector2(0.260f, 0.05f), new Vector2(0.524f, 0.95f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
+            var saveOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СОХР. ПОЗИЦИИ", "SAVE PART POS"), 10f,
+                FastMenuWidgets.BtnNormal, new Color(0.40f, 0.82f, 1f, 1f), () =>
+                {
+                    AttachmentOffsetStore.Save();
+                    if (_editingWeapon != null)
+                        CustomDragState.InvalidateItemIcon(_editingWeapon);
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    if (_weaponHeader != null)
+                        _weaponHeader.text = $"<color=#5CB8FF>{Loc.T("Координаты деталей сохранены", "Part positions saved")}</color>";
+                });
+            var sort = saveOffsetsBtn.GetComponent<RectTransform>();
+            sort.anchorMin = new Vector2(0.530f, 0.23f);
+            sort.anchorMax = new Vector2(0.610f, 0.77f);
+            sort.offsetMin = Vector2.zero;
+            sort.offsetMax = Vector2.zero;
+            saveOffsetsBtn.gameObject.SetActive(FastMenuPlugin.EnableWeaponCustomizer != null && FastMenuPlugin.EnableWeaponCustomizer.Value);
+
+            var resetOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СБРОС СДВИГА", "RESET POS"), 10f,
+                FastMenuWidgets.BtnNormal, new Color(0.40f, 0.82f, 1f, 1f), () =>
+                {
+                    if (_editingWeapon == null) return;
+                    AttachmentOffsetStore.ClearWeaponOffsets(_editingWeapon.StringTemplateId);
+                    var po = _weaponPreview != null
+                        ? HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform
+                        : null;
+                    if (po != null) AttachmentOffsetStore.ApplyOffsets(po.gameObject, _editingWeapon);
+                    CustomDragState.InvalidateItemIcon(_editingWeapon);
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    if (_weaponHeader != null)
+                        _weaponHeader.text = $"<color=#5CB8FF>{Loc.T("Смещения обвесов сброшены", "Attachment offsets reset")}</color>";
+                });
+            var rort = resetOffsetsBtn.GetComponent<RectTransform>();
+            rort.anchorMin = new Vector2(0.616f, 0.23f);
+            rort.anchorMax = new Vector2(0.694f, 0.77f);
+            rort.offsetMin = Vector2.zero;
+            rort.offsetMax = Vector2.zero;
+            resetOffsetsBtn.gameObject.SetActive(FastMenuPlugin.EnableWeaponCustomizer != null && FastMenuPlugin.EnableWeaponCustomizer.Value);
+
             _weaponPriceText = FastMenuWidgets.CreateText(guidedTopBar.transform, _font, "", 12.5f,
-                new Vector2(0.695f, 0.05f), new Vector2(0.822f, 0.95f),
+                new Vector2(0.698f, 0.05f), new Vector2(0.844f, 0.95f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
             _weaponPriceText.raycastTarget = false;
 
@@ -455,18 +494,10 @@ namespace FastMenu
             _buyBuildHover.Font = _font;
             _buyBuildHover.Text = "";
             var bbrt = _buyBuildBtn.GetComponent<RectTransform>();
-            bbrt.anchorMin = new Vector2(0.828f, 0.23f);
-            bbrt.anchorMax = new Vector2(0.908f, 0.77f);
+            bbrt.anchorMin = new Vector2(0.850f, 0.23f);
+            bbrt.anchorMax = new Vector2(0.990f, 0.77f);
             bbrt.offsetMin = Vector2.zero;
             bbrt.offsetMax = Vector2.zero;
-
-            var saveTopBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.Eft("SAVE", "СОХРАНИТЬ", "SAVE"), 11f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, SaveCurrentBuild);
-            var svrt = saveTopBtn.GetComponent<RectTransform>();
-            svrt.anchorMin = new Vector2(0.914f, 0.23f);
-            svrt.anchorMax = new Vector2(0.990f, 0.77f);
-            svrt.offsetMin = Vector2.zero;
-            svrt.offsetMax = Vector2.zero;
 
             _historyBar = FastMenuWidgets.CreateRect("BuildHistoryBar", _guidedRoot.transform,
                 new Vector2(0.35f, 0.882f), new Vector2(0.99f, 0.910f), Color.clear);
@@ -1019,7 +1050,7 @@ namespace FastMenu
             SyncActiveGuidedSlot();
         }
 
-        private static Transform? FindBoneTransformBySlotPath(Transform? root, string? slotPath)
+        internal static Transform? FindBoneTransformBySlotPath(Transform? root, string? slotPath)
         {
             if (root == null || string.IsNullOrEmpty(slotPath)) return null;
             var parts = slotPath!.Split('/');
@@ -1247,6 +1278,8 @@ namespace FastMenu
                     _weaponPreview.SetupItemPreview(_editingWeapon, null, null, _ =>
                     {
                         EnsurePreviewCameraAndRawActive();
+                        var po = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
+                        if (po != null && _editingWeapon != null) AttachmentOffsetStore.ApplyOffsets(po.gameObject, _editingWeapon);
                         CaptureUserCameraPose();
                         _autoZoomPending = true;
                         _autoZoomUntil = Time.unscaledTime + 1.4f;
@@ -1259,6 +1292,8 @@ namespace FastMenu
                     _weaponPreview.SetupItemPreview(_editingWeapon, null, null, _ =>
                     {
                         EnsurePreviewCameraAndRawActive();
+                        var po = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
+                        if (po != null && _editingWeapon != null) AttachmentOffsetStore.ApplyOffsets(po.gameObject, _editingWeapon);
                         RestoreFrozenGhostCamera();
                     }, false, null, true);
                 }
@@ -1544,6 +1579,149 @@ namespace FastMenu
                 if (_hoverProximityDots[i].Rt != null && _hoverProximityDots[i].Rt.gameObject.activeSelf)
                     _hoverProximityDots[i].Rt.gameObject.SetActive(false);
             }
+            HideCustomizerBlueDots();
+        }
+
+        private void HideCustomizerBlueDots()
+        {
+            for (int i = 0; i < _customizerBlueDots.Count; i++)
+            {
+                if (_customizerBlueDots[i].Rt != null && _customizerBlueDots[i].Rt.gameObject.activeSelf)
+                    _customizerBlueDots[i].Rt.gameObject.SetActive(false);
+            }
+        }
+
+        private void UpdateCustomizerBlueDots(Transform posObj, Camera cam, Rect rawRect, Vector2 mouseLocal, bool mouseInPreview, bool rotating)
+        {
+            if (FastMenuPlugin.EnableWeaponCustomizer == null || !FastMenuPlugin.EnableWeaponCustomizer.Value ||
+                _editingWeapon == null || _previewRawRt == null)
+            {
+                HideCustomizerBlueDots();
+                return;
+            }
+
+            const float maxDotDist = 165f;
+            WeaponModOffsetDotHandler? activeDragHandler = null;
+            int activeDragIdx = -1;
+            for (int k = 0; k < _customizerBlueDots.Count; k++)
+            {
+                if (_customizerBlueDots[k].Handler != null && _customizerBlueDots[k].Handler.IsDragging)
+                {
+                    activeDragHandler = _customizerBlueDots[k].Handler;
+                    activeDragIdx = k;
+                    break;
+                }
+            }
+
+            if (activeDragHandler != null)
+            {
+                for (int k = 0; k < _customizerBlueDots.Count; k++)
+                {
+                    var (dotRt, dotImg, _) = _customizerBlueDots[k];
+                    if (dotRt == null) continue;
+                    if (k == activeDragIdx && activeDragHandler.Bone != null)
+                    {
+                        var vp = cam.WorldToViewportPoint(activeDragHandler.Bone.position);
+                        if (vp.z > 0.01f)
+                        {
+                            dotRt.anchoredPosition = new Vector2((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height) + new Vector2(10f, -10f);
+                            dotRt.sizeDelta = new Vector2(12f, 12f);
+                            dotImg.color = new Color(0.40f, 0.85f, 1f, 1f);
+                            dotImg.raycastTarget = true;
+                            if (!dotRt.gameObject.activeSelf) dotRt.gameObject.SetActive(true);
+                        }
+                    }
+                    else if (dotRt.gameObject.activeSelf)
+                    {
+                        dotRt.gameObject.SetActive(false);
+                    }
+                }
+                return;
+            }
+
+            int used = 0;
+            for (int i = 0; i < _guidedSlots.Count; i++)
+            {
+                var slot = _guidedSlots[i].Slot;
+                if (slot?.ContainedItem == null) continue;
+                if (!AttachmentOffsetStore.IsSlotMovable(_guidedSlots[i].Path, slot)) continue;
+
+                var bone = FindBoneTransformBySlotPath(posObj, _guidedSlots[i].Path);
+                if (bone == null) continue;
+                var vp = cam.WorldToViewportPoint(bone.position);
+                if (vp.z <= 0.01f) continue;
+
+                Vector2 pt = new Vector2((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height) + new Vector2(10f, -10f);
+                float d = mouseInPreview ? Vector2.Distance(mouseLocal, pt) : float.MaxValue;
+
+                bool isDraggingThis = false;
+                for (int k = 0; k < _customizerBlueDots.Count; k++)
+                {
+                    if (_customizerBlueDots[k].Handler != null && _customizerBlueDots[k].Handler.IsDragging &&
+                        ReferenceEquals(_customizerBlueDots[k].Handler.ModItem, slot.ContainedItem))
+                    {
+                        isDraggingThis = true;
+                        break;
+                    }
+                }
+
+                if (isDraggingThis || (!rotating && d < maxDotDist))
+                {
+                    if (used >= _customizerBlueDots.Count)
+                    {
+                        var dotGo = FastMenuWidgets.CreateRect($"CustomizerBlueDot_{used}", _previewRawRt,
+                            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Color(0.28f, 0.68f, 1f, 0.9f));
+                        var dImg = dotGo.GetComponent<Image>();
+                        dImg.raycastTarget = true;
+                        var dRt = dotGo.GetComponent<RectTransform>();
+                        var handler = dotGo.AddComponent<WeaponModOffsetDotHandler>();
+                        _customizerBlueDots.Add((dRt, dImg, handler));
+                    }
+
+                    var (dotRt, dotImg, h) = _customizerBlueDots[used++];
+                    if (!dotRt.gameObject.activeSelf) dotRt.gameObject.SetActive(true);
+                    dotRt.anchoredPosition = pt;
+                    dotImg.raycastTarget = !rotating;
+
+                    h.Weapon = _editingWeapon;
+                    h.SlotPath = _guidedSlots[i].Path;
+                    h.ModItem = slot.ContainedItem;
+                    h.Bone = bone;
+                    h.WeaponRoot = posObj;
+                    h.Cam = cam;
+                    h.OnStatusText = msg =>
+                    {
+                        if (_weaponHeader != null)
+                            _weaponHeader.text = $"<color=#5CB8FF>{msg}</color>";
+                    };
+                    h.OnCommitAndRefreshIcon = () =>
+                    {
+                        if (_editingWeapon != null)
+                            CustomDragState.InvalidateItemIcon(_editingWeapon);
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                    };
+
+                    if (isDraggingThis || d < 14f)
+                    {
+                        dotRt.sizeDelta = new Vector2(12f, 12f);
+                        dotImg.color = new Color(0.40f, 0.85f, 1f, 1f);
+                    }
+                    else
+                    {
+                        float t = 1f - (d / maxDotDist);
+                        float alpha = Mathf.Clamp01(t * t * 1.25f);
+                        float sz = Mathf.Lerp(4.5f, 9f, t);
+                        dotRt.sizeDelta = new Vector2(sz, sz);
+                        dotImg.color = new Color(0.28f, 0.68f, 1f, alpha);
+                    }
+                }
+            }
+
+            for (int i = used; i < _customizerBlueDots.Count; i++)
+            {
+                if (_customizerBlueDots[i].Rt != null && _customizerBlueDots[i].Rt.gameObject.activeSelf)
+                    _customizerBlueDots[i].Rt.gameObject.SetActive(false);
+            }
         }
 
         private void UpdateHoverSlotMarker()
@@ -1634,6 +1812,8 @@ namespace FastMenu
                 if (_hoverProximityDots[i].Rt != null && _hoverProximityDots[i].Rt.gameObject.activeSelf)
                     _hoverProximityDots[i].Rt.gameObject.SetActive(false);
             }
+
+            UpdateCustomizerBlueDots(posObj, cam, rawRect, mouseLocal, mouseInPreview, rotating);
 
             if (bestIdx < 0)
             {

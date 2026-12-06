@@ -179,6 +179,7 @@ namespace FastMenu
             box.SetActive(false);
             var input = box.AddComponent<TMP_InputField>();
             var area = CreateRect("TextArea", box.transform, Vector2.zero, Vector2.one, Color.clear);
+            area.GetComponent<Image>().raycastTarget = false;
             area.AddComponent<RectMask2D>();
             var art = area.GetComponent<RectTransform>();
             art.offsetMin = new Vector2(6f, 2f);
@@ -191,6 +192,7 @@ namespace FastMenu
             input.textViewport = art;
             input.placeholder = ph;
             input.textComponent = txt;
+            if (font != null) input.fontAsset = font;
             input.lineType = TMP_InputField.LineType.SingleLine;
             input.richText = false;
             input.customCaretColor = true;
@@ -202,9 +204,10 @@ namespace FastMenu
             return input;
         }
 
-        public static (ScrollRect scroll, RectTransform content) CreateVerticalScroll(Transform parent, string name, float sensitivity = 38f)
+        public static (ScrollRect scroll, RectTransform content) CreateVerticalScroll(Transform parent, string name, float sensitivity = 38f, bool allowBoxSelectDrag = false)
         {
-            var scrollGo = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(RectMask2D));
+            var scrollType = allowBoxSelectDrag ? typeof(BoxSelectScrollRect) : typeof(ScrollRect);
+            var scrollGo = new GameObject(name, typeof(RectTransform), typeof(Image), scrollType, typeof(RectMask2D));
             scrollGo.transform.SetParent(parent, false);
             var sImg = scrollGo.GetComponent<Image>();
             sImg.color = Color.clear;
@@ -356,8 +359,10 @@ namespace FastMenu
             vlg.childForceExpandHeight = false;
             menu.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
+            int optionCount = 0;
             void AddOption(string label, Color textColor, Action action)
             {
+                optionCount++;
                 var btn = CreateButton(menu.transform, font, label, 12f, BtnNormal, textColor, () =>
                 {
                     CloseContextMenu();
@@ -385,6 +390,8 @@ namespace FastMenu
                     AddOption(Loc.T("ИНФО", "INSPECT"), TextBeige, () => CustomInspectWindow.Open(item, canvasRoot, font, invController));
                 if (!inRaid && !isEquipped && item is Weapon w)
                     AddOption(Loc.T("СБОРКА", "EDIT PRESET"), TextGold, () => FastMenuUI.OpenGuidedBuildForWeapon(w));
+                if ((!inRaid && ItemTagSupport.CanTagItem(item)) || (inRaid && item is Magazine))
+                    AddOption(Loc.T("ТЕГ", "TAG"), TextBeige, () => ItemTagSupport.OpenTagEditorWindow(canvasRoot, font, invController, item));
                 if (!inRaid && CustomDragState.OnRepairItemsRequested != null &&
                     ReferenceEquals(item.Owner, invController) && CanRepairItemOrChildren(item))
                 {
@@ -679,11 +686,24 @@ namespace FastMenu
                              ItemManipulator.IsPinLockStateAllowed(EItemPinLockState.Free, item.CurrentAddress, invController))
                         AddOption(Loc.T("РАЗБЛОКИРОВАТЬ", "UNLOCK"), TextGold, () => ApplySinglePinLock(EItemPinLockState.Free));
                 }
+
+                var stashRootSell = invController.Inventory?.Stash;
+                if (!inRaid && stashRootSell != null &&
+                    item.PinLockState != EItemPinLockState.Locked &&
+                    !CustomDragState.IsLockedOwnDogtag(invController, item) &&
+                    !CustomTradersView.IsItemSoldOrPending(item.Id) &&
+                    item.GetAllParentItems().Any(p => p == stashRootSell))
+                {
+                    AddOption(Loc.T("ПРОДАТЬ", "SELL"), TextGold, () =>
+                    {
+                        CustomTradersView.EnqueueSellBestPrice(new List<Item> { item }, invController);
+                    });
+                }
             }
 
             if (inRaid)
             {
-                if (invController.CanThrow(item))
+                if (invController.CanThrow(item) && !CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invController, item))
                 {
                     AddOption(Loc.Eft("DISCARD", "ВЫБРОСИТЬ", "DISCARD").ToUpperInvariant(), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
                     {
@@ -734,6 +754,9 @@ namespace FastMenu
                     nrt.offsetMax = Vector2.zero;
                 });
             }
+
+            if (optionCount == 0)
+                CloseContextMenu();
         }
 
         public static void ShowMultiItemContextMenu(Transform canvasRoot, TMP_FontAsset? font, InventoryController invController, List<Item> rawItems, Vector2 screenPos, bool isCharacterView = false)
@@ -796,24 +819,6 @@ namespace FastMenu
                 });
             }
 
-            // 2. Продать по лучшей цене (очередь торговцам)
-            if (!inRaid && stashRoot != null)
-            {
-                var sellable = items.Where(it =>
-                    it.PinLockState != EItemPinLockState.Locked &&
-                    !CustomDragState.IsLockedOwnDogtag(invController, it) &&
-                    !CustomTradersView.IsItemSoldOrPending(it.Id) &&
-                    it.GetAllParentItems().Any(p => p == stashRoot)).ToList();
-                if (sellable.Count > 0)
-                {
-                    AddOption(Loc.T($"ПРОДАТЬ ({sellable.Count})", $"SELL ({sellable.Count})"), TextGold, () =>
-                    {
-                        CustomTradersView.EnqueueSellBestPrice(sellable, invController);
-                        CustomDragState.ClearSelection();
-                    });
-                }
-            }
-
             // 2b. Починить выделенные предметы (только в инвентаре / схроне / на персонаже)
             if (!inRaid && CustomDragState.OnRepairItemsRequested != null)
             {
@@ -864,7 +869,7 @@ namespace FastMenu
                     try
                     {
                         foreach (var it in equippedItems)
-                            CustomDragState.QuickMove(invController, it);
+                            CustomDragState.QuickMove(invController, it, allowGroup: false);
                     }
                     finally
                     {
@@ -974,10 +979,28 @@ namespace FastMenu
                 if (canUnlock.Count > 0) AddOption(Loc.T($"РАЗБЛОКИРОВАТЬ ({canUnlock.Count})", $"UNLOCK ({canUnlock.Count})"), TextGold, () => ApplyPinLock(canUnlock, EItemPinLockState.Free));
             }
 
+            // Продать по лучшей цене (после Заблокировать)
+            if (!inRaid && stashRoot != null)
+            {
+                var sellable = items.Where(it =>
+                    it.PinLockState != EItemPinLockState.Locked &&
+                    !CustomDragState.IsLockedOwnDogtag(invController, it) &&
+                    !CustomTradersView.IsItemSoldOrPending(it.Id) &&
+                    it.GetAllParentItems().Any(p => p == stashRoot)).ToList();
+                if (sellable.Count > 0)
+                {
+                    AddOption(Loc.T($"ПРОДАТЬ ({sellable.Count})", $"SELL ({sellable.Count})"), TextGold, () =>
+                    {
+                        CustomTradersView.EnqueueSellBestPrice(sellable, invController);
+                        CustomDragState.ClearSelection();
+                    });
+                }
+            }
+
             // 7. Выбросить (только в рейде)
             if (inRaid)
             {
-                var throwable = items.Where(it => invController.CanThrow(it)).ToList();
+                var throwable = items.Where(it => invController.CanThrow(it) && !CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invController, it)).ToList();
                 if (throwable.Count > 0)
                 {
                     AddOption(Loc.T($"ВЫБРОСИТЬ ({throwable.Count})", $"DISCARD ({throwable.Count})"), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
@@ -1040,6 +1063,64 @@ namespace FastMenu
         }
 
 
+        public static (float Ergonomics, float Recoil, int Accuracy, float Velocity) GetRecursiveModStats(Item? item)
+        {
+            if (item == null) return (0f, 0f, 0, 0f);
+            float ergo = 0f, rec = 0f, vel = 0f;
+            int acc = 0;
+            if (item is Mod m)
+            {
+                ergo += m.Ergonomics;
+                rec += m.Recoil;
+                acc += m.Accuracy;
+                vel += m.Velocity;
+            }
+            if (item is CompoundItem ci && ci.Slots != null)
+            {
+                for (int i = 0; i < ci.Slots.Length; i++)
+                {
+                    var child = ci.Slots[i]?.ContainedItem;
+                    if (child == null) continue;
+                    var (ce, cr, ca, cv) = GetRecursiveModStats(child);
+                    ergo += ce;
+                    rec += cr;
+                    acc += ca;
+                    vel += cv;
+                }
+            }
+            return (ergo, rec, acc, vel);
+        }
+
+        public static void ShowSimpleTooltip(Transform canvasRoot, TMP_FontAsset? font, string title, string body, Vector2 screenPos)
+        {
+            HideTooltip();
+            if (canvasRoot == null) return;
+
+            var tip = CreatePanel("ItemTooltip", canvasRoot, Vector2.zero, Vector2.zero,
+                new Color(0.04f, 0.045f, 0.055f, 0.96f), BorderOlive);
+            tip.GetComponent<Image>().raycastTarget = false;
+            var rt = tip.GetComponent<RectTransform>();
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.zero;
+            rt.position = screenPos + new Vector2(18f, -18f);
+            rt.sizeDelta = new Vector2(280f, 70f);
+            _activeTooltip = tip;
+
+            string text = $"<color=#E0C060><b>{title}</b></color>";
+            if (!string.IsNullOrEmpty(body))
+                text += $"\n<color=#D8D4C8>{body}</color>";
+            var tmp = CreateText(tip.transform, font, text, 11.5f,
+                new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.94f),
+                TextAlignmentOptions.TopLeft, TextBeige);
+            tmp.enableWordWrapping = true;
+            tmp.raycastTarget = false;
+            Canvas.ForceUpdateCanvases();
+            var pref = tmp.GetPreferredValues(text, 260f, 0f);
+            rt.sizeDelta = new Vector2(Mathf.Clamp(pref.x + 24f, 200f, 340f), Mathf.Clamp(pref.y + 18f, 44f, 220f));
+            tip.transform.SetAsLastSibling();
+        }
+
         public static void ShowTooltip(Transform canvasRoot, TMP_FontAsset? font, Item item, Vector2 screenPos, string? extraLine = null, bool hideWeightAndRagfair = false, bool singleUnitOffer = false, bool isBarter = false)
         {
             HideTooltip();
@@ -1057,12 +1138,11 @@ namespace FastMenu
             _activeTooltip = tip;
 
             string body = $"{Loc.ItemName(item)}";
+            if (ItemTagSupport.TryGetItemTag(item, out var tagLbl, out var tagCol, out _))
+                body += $"\n<color=#{ColorUtility.ToHtmlStringRGB(tagCol)}><b>[{tagLbl}]</b></color>";
             if (IsWeaponInoperable(item, out var missingParts))
                 body += Loc.T($"\n<color=#FF4848>⚠ Оружие не может стрелять! Нет детали: {string.Join(", ", missingParts)}</color>", $"\n<color=#FF4848>⚠ Weapon cannot fire! Missing part: {string.Join(", ", missingParts)}</color>");
-            if (InRaidInventoryHUD.IsOpen && item is Mod modItem &&
-                item.Parent?.Container is EFT.InventoryLogic.Slot parentSlot &&
-                (parentSlot.ParentItem is Weapon || parentSlot.ParentItem is Mod) &&
-                !modItem.RaidModdable)
+            if (CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(CustomDragState.InvController, item))
             {
                 body += Loc.T("\n<color=#FF6050>⚠ В рейде нельзя снять с оружия</color>", "\n<color=#FF6050>⚠ Cannot be removed from weapon in raid</color>");
             }
@@ -1145,6 +1225,37 @@ namespace FastMenu
                 {
                     int knownCnt = RaidMagAmmoKnowledge.GetKnownTopCount(tipMag, CustomDragState.InvController);
                     AppendMagazineAmmoLines(ref body, tipMag, knownCnt, Loc.T("Патроны:", "Loaded:"));
+                }
+                if (item is Mod)
+                {
+                    var (ergo, rec, acc, vel) = GetRecursiveModStats(item);
+                    var modStats = new List<string>();
+                    if (Mathf.Abs(ergo) > 0.01f)
+                    {
+                        string col = ergo > 0 ? "#7CC850" : "#E05050";
+                        string sign = ergo > 0 ? "+" : "";
+                        modStats.Add($"{Loc.T("Эргономика:", "Ergonomics:")} <color={col}>{sign}{ergo:0.#}</color>");
+                    }
+                    if (Mathf.Abs(rec) > 0.01f)
+                    {
+                        string col = rec < 0 ? "#7CC850" : "#E05050";
+                        string sign = rec > 0 ? "+" : "";
+                        modStats.Add($"{Loc.T("Отдача:", "Recoil:")} <color={col}>{sign}{rec:0.#}%</color>");
+                    }
+                    if (acc != 0)
+                    {
+                        string col = acc > 0 ? "#7CC850" : "#E05050";
+                        string sign = acc > 0 ? "+" : "";
+                        modStats.Add($"{Loc.T("Точность:", "Accuracy:")} <color={col}>{sign}{acc}%</color>");
+                    }
+                    if (Mathf.Abs(vel) > 0.05f)
+                    {
+                        string col = vel > 0 ? "#7CC850" : "#E05050";
+                        string sign = vel > 0 ? "+" : "";
+                        modStats.Add($"{Loc.T("Скорость:", "Muzzle vel.:")} <color={col}>{sign}{vel:0.#}%</color>");
+                    }
+                    if (modStats.Count > 0)
+                        body += "\n" + string.Join("  |  ", modStats);
                 }
             }
 
@@ -1559,6 +1670,7 @@ namespace FastMenu
             if (!set.Remove(itemId))
                 set.Add(itemId);
             SaveMarkedForSale();
+            FastMenuUI.MarkNavScanDirty();
             OnJunkMarksChanged?.Invoke();
         }
 
@@ -1661,10 +1773,33 @@ namespace FastMenu
         public static void AttachShortNameBadge(Transform parent, Item? item, TMP_FontAsset? font)
         {
             if (parent == null || item == null) return;
-            string shortName = item is AmmoBox ab && ab.Cartridges?.Items?.FirstOrDefault() is Ammo boxAm
-                ? Loc.ItemShortName(boxAm)
-                : Loc.ItemShortName(item);
+            bool hasTag = ItemTagSupport.TryGetItemTag(item, out string tagName, out Color tagColor, out Color tagShadowColor);
+            string shortName = hasTag
+                ? tagName
+                : (item is AmmoBox ab && ab.Cartridges?.Items?.FirstOrDefault() is Ammo boxAm
+                    ? Loc.ItemShortName(boxAm)
+                    : Loc.ItemShortName(item));
             if (string.IsNullOrWhiteSpace(shortName)) return;
+
+            if (hasTag)
+            {
+                var shGo = new GameObject("ShortNameBadgeShadow", typeof(RectTransform), typeof(TextMeshProUGUI));
+                shGo.transform.SetParent(parent, false);
+                var shRt = shGo.GetComponent<RectTransform>();
+                shRt.anchorMin = new Vector2(0.04f, 0.72f);
+                shRt.anchorMax = new Vector2(0.96f, 0.96f);
+                shRt.offsetMin = new Vector2(1.3f, -1.3f);
+                shRt.offsetMax = new Vector2(1.3f, -1.3f);
+                var shTmp = shGo.GetComponent<TextMeshProUGUI>();
+                if (font != null) shTmp.font = font;
+                shTmp.text = $"<b>{shortName}</b>";
+                shTmp.fontSize = 9.5f;
+                shTmp.alignment = TextAlignmentOptions.TopLeft;
+                shTmp.color = tagShadowColor;
+                shTmp.enableWordWrapping = false;
+                shTmp.overflowMode = TextOverflowModes.Ellipsis;
+                shTmp.raycastTarget = false;
+            }
 
             var go = new GameObject("ShortNameBadge", typeof(RectTransform), typeof(TextMeshProUGUI));
             go.transform.SetParent(parent, false);
@@ -1675,10 +1810,10 @@ namespace FastMenu
             rt.offsetMax = Vector2.zero;
             var tmp = go.GetComponent<TextMeshProUGUI>();
             if (font != null) tmp.font = font;
-            tmp.text = shortName;
-            tmp.fontSize = 8.5f;
+            tmp.text = hasTag ? $"<b>{shortName}</b>" : shortName;
+            tmp.fontSize = hasTag ? 9.5f : 8.5f;
             tmp.alignment = TextAlignmentOptions.TopLeft;
-            tmp.color = TextBeige;
+            tmp.color = hasTag ? tagColor : TextBeige;
             tmp.enableWordWrapping = false;
             tmp.overflowMode = TextOverflowModes.Ellipsis;
             tmp.raycastTarget = false;

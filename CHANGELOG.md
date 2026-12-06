@@ -1,5 +1,73 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.0.6] — 2026-12-06
+
+### New Features
+- **In-Raid Floor Vicinity (`FLOOR` / `ПОЛ`):**
+  - Added a **`FLOOR` (`ПОЛ`)** button in the in-raid inventory header (with mode configuration in `Settings -> Mods`) to view all loose loot, containers, and weapons lying on the ground around the player.
+  - **Direct Drag-and-Drop Pickup:** Pick up items by dragging them directly from the Floor Vicinity window — or straight by their on-screen/world icons — into your pockets, rig, backpack, or weapon slots.
+  - **Disassemble Weapons on the Floor:** Inspect weapons lying on the ground and strip/take attachments and parts directly from them without having to pick up the entire weapon first.
+  - Supports dragging, resizing, and synchronized 2D/3D display of nearby floor items.
+
+### Fixes & Stability
+- **Server Connection / SSL & Timeout Fix:**
+  - Fixed an infinite `/client/mail/dialog/list` request loop in `CustomMessagesView` (triggered on fresh profiles with 0 dialogues) and removed redundant 10-second `UpdateDialogueList` polling in `FastMenuUI`, preventing `SPT.Server.exe` HTTPS pool saturation (`Backend error: Unable to complete SSL connection` / purchase & insurance timeouts).
+  - Added timeouts and SSL-error retry handling in `CustomMissingBuyWindow`, and ensured the close (`X`) button remains responsive while requests are in flight.
+  - Skipped unnecessary Flea Market (`GetOffers`) queries in `CustomMedicineWindow` when the player level is below the Flea Market unlock level.
+  - Unified character insurance handling (`InsureListWithCompany` -> `CustomDragState.InsureItemsAsync`).
+- **Quest Gear (`QUEST GEAR` / `ОДЕТЬ ПО КВЕСТАМ`) Overhaul:**
+  - Replaced bulk auto-selection of all matching items with a **per-type Quest Loadout Picker**: groups quest requirements by equipment type (Weapon, Face Cover, Tactical Rig, Headwear, etc.), shows the **top 3 cheapest available options** per type (all unselected/grey by default), and enforces **1 item per type**.
+  - Fixed full localization of quest names (`Loc.QuestName`), item short names (`Loc.ItemShortName`), and trader names (`Loc.TraderName`) in Quest Gear windows when Mod Language differs from the game's language.
+- **Localization & UI Fixes:**
+  - Localized startup and Hideout loading progress texts (`StartupBlockerPatches`) via `Loc.T(...)` so Russian text no longer appears in English mode.
+  - Added a red restart notice in `Settings -> Mod Language` when the language option is changed, indicating that a game restart is required for the change to take full effect.
+  - Fixed Controls keybind row reuse, Floor Vicinity window parenting/dragging/3D & 2D sync, and disabled the map-loading cancel button.
+- **Release Cleanup:**
+  - Hidden the unfinished **MAP / КАРТА** button in both the main menu navigation bar and the in-raid inventory header.
+  - Disabled developer hotkeys (`Ctrl+Shift+F9` and `Alt+Shift+F9`).
+
+## [2.0.5] — 2026-12-05
+
+### Performance & Bug Fixes
+- **Menu Stutter Fix (~100x faster idle ticks):**
+  - Cached heavy inventory-scanning nav badge calculations (`CustomQuestsView.GetNavCounts`, `CountMarkedForSaleInInventory`, `SortingTable.HasItems`) in `FastMenuUI.Update()` so they only recompute when inventory/quests actually change (`_navScanDirty`) instead of every 3.5 seconds.
+  - Optimized `CustomQuestsView.GetNavCounts` to index stash items once by unique `TemplateId` + FiR flag instead of scanning the full item list per quest condition (reduced 15,668-item stash scan from ~83 ms to ~11.6 ms on change and ~0.00 ms in idle).
+- **In-Raid Multi-Select & HUD Fixes:**
+  - Dropping multiple selected items onto the ground backdrop in raid now discards all non-blocked items sequentially instead of stopping after the first item.
+  - Box selection (`CustomBoxSelectArea`) can now be started from any empty screen space in raid, Character equipment/containers, and Stash — and automatically disables in raid while `БЛК` (`LCK`) window editing mode is unlocked so windows drag cleanly.
+  - Fixed Stamina & `AlwaysBodyHealthHud` appearing prematurely during pre-raid profile sync, added dynamic English localization for Stamina (`LEGS`/`ARMS`/`SPD`) and `AlwaysBodyHealthHud` limbs, and added a compact **`ВЫН`** (`STM`) toggle button between `QSL` and `TASKS`.
+  - Fixed enemy rig/pocket item icon duplication on move (`IconImage` instead of root hitbox), immediate in-raid magazine tag refresh, and `TMP_InputField` keyboard input in the in-raid Settings search bar.
+  - Locked the Sorting Table immediately upon pressing Start Game (`OnPlayClicked` / Phase 1 raid loading).
+
+## [2.0.4] — 2026-12-05
+
+### New Features & Improvements
+- **WeaponCustomizer Integration (Inspired by tyfon7's WeaponCustomizer):**
+  - Added an F12/Mods toggle (**Attachment fine-tuning / Подгонка обвесов**) allowing visual sliding of attachments along the central barrel axis in the 3D weapon workbench (foregrips, flashlights/lasers, optic mounts, sights without a mount, buffer-tube stocks; excluding dovetail optics/mounts and recoil pads).
+  - Applies in 3D preview, weapon icons, and in-raid (`Ctrl + LMB` on blue square to slide, `RMB` to reset part, `RESET POS` button to reset all).
+- **Container & Magazine Tagging (EFT-Style + Custom Dual HSV Palettes):**
+  - Added EFT-style `TAG` (`ТЕГ`) editing for containers, magazines, rigs, and backpacks (plus in-raid `TAG` support for magazines), with dual HSV color pickers for both label text and drop shadow and live text preview.
+- **In-Raid Weapon Modding Mode & Disassembly:**
+  - Unified in-raid weapon modding into a 3-way setting (**Off (Vanilla)** / **With Multitool** in pockets, rig, or special slots / **Always (No Multitool)**).
+  - Fixed removing required/vital parts (such as handguards with attached mods) into backpacks/rigs (`MovePathCheck` & `CanBeMoved` bypass when modding is allowed).
+- **In-Raid HUD Customization & Layout Tools:**
+  - Added unified drag, resize, and font-size editing for all raid HUD overlays (**Tasks**, **HP HUD**, **Stamina/Speed**, **Quick Slots**, **Mag Load/Unload**, **Fire Mode/Ammo**, **Action Prompt**), controlled centrally by the **`БЛК`** (`LCK`) toggle in the inventory header (`RMB` on `БЛК` resets all window positions, sizes, and fonts to defaults).
+  - Added semi-transparent inventory mode when `БЛК` is unlocked with LMB cycling through overlapping windows under the cursor.
+  - Added drag-to-heal directly onto limb bars in the standalone **HP HUD** (`AlwaysBodyHealthHud`), compact inventory height when **HP HUD** is moved to the top bar, and auto-fitting frames for **Fire Mode** toasts.
+  - Positioned enemy gear, enemy weapons, enemy rig/backpack, and ground container loot neatly in the top-right corner by default.
+- **Inspect Deltas & Quick Quantity Popups:**
+  - Added recursive child-mod stat totals and inline stat deltas (`Ergo`, `Vert/Horiz Recoil`, `Weight`) when inspecting or dragging weapon mods, plus direct quantity popup on Flea Market & Trader clicks.
+- **Memory Cleanup Optimization (Adapted from SPT Speedups by Kaz):**
+  - Added an optional toggle (**Memory Cleanup Optimization (SPT Speedups — Kaz)**) replacing 4 consecutive full GC passes in `InGameMemoryManagement.Collect` with a single `GC.Collect()` and skipping redundant cleanups within 60s when under 256 MB allocated.
+
+### Fixes
+- **Mods Settings Tab:** Unified `M&IT` settings in `Settings -> Mods` directly with BepInEx `Config` (`F12`), collapsible in the installed mods list with working cycle buttons for string lists.
+- **Slot Expansion via Sorting Table:** Installing parts that expand a stash weapon/item now automatically moves it to the Sorting Table to expand and returns it to the stash (or leaves it on the Sorting Table if full), removing redundant error notices.
+- **Special Slots & 3D Preview:** Fixed immediate UI refresh when moving items in/out of Special Slots in raid, eliminated the 1-frame pockets scrollbar flash, and skipped rebuilding the character 3D model when moving items in Special Slots.
+- **Empty Slot Quick-Buy:** Clicking empty weapon/rig/armor slots now opens the quick-buy/equip picker instead of barter offers.
+
+---
+
 ## [2.0.3] — 2026-12-04
 
 ### New Features & Improvements

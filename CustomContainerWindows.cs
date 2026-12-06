@@ -238,6 +238,9 @@ namespace FastMenu
         private RectTransform? _gridsHostRt;
         private readonly List<(EFT.InventoryLogic.Grid Grid, RectTransform Rt, RectTransform PreviewRt, Image PreviewImg)> _gridViews = new();
         private string _statsOnlyText = "";
+        private string _baseBodyText = "";
+        private Item? _lastDeltaDragItem;
+        private Slot? _lastDeltaHoveredSlot;
 
         public static void Open(Item item, Transform canvasRoot, TMP_FontAsset? font, InventoryController? invController = null, string? positionPrefsKey = null)
         {
@@ -443,6 +446,9 @@ namespace FastMenu
             string body = string.IsNullOrEmpty(desc)
                 ? (string.IsNullOrEmpty(statsText) ? fullName : $"{fullName}\n{statsText}")
                 : $"{fullName}\n{statsText}\n\n<color=#B8B2A2>{desc}</color>";
+            _baseBodyText = body;
+            _lastDeltaDragItem = null;
+            _lastDeltaHoveredSlot = null;
             _descTxt.text = body;
             _descTxt.gameObject.SetActive(_showInfo);
 
@@ -576,6 +582,13 @@ namespace FastMenu
             }
 
             var dragged = CustomDragState.DraggedItem;
+            var hoveredSlot = CustomSlotHoverHandler.HoveredSlot;
+            if (_descTxt != null && (!ReferenceEquals(dragged, _lastDeltaDragItem) || !ReferenceEquals(hoveredSlot, _lastDeltaHoveredSlot)))
+            {
+                _lastDeltaDragItem = dragged;
+                _lastDeltaHoveredSlot = hoveredSlot;
+                UpdateInfoDragDeltaText(dragged, hoveredSlot);
+            }
             foreach (var (grid, rt, prevRt, prevImg) in _gridViews)
             {
                 if (dragged == null || _invController == null ||
@@ -601,10 +614,17 @@ namespace FastMenu
             }
         }
 
-        internal static string BuildDetailedStatsText(Item item)
+        internal static string BuildDetailedStatsText(Item item, float dWeight = 0f, float dErgo = 0f, float dRecPct = 0f)
         {
             var lines = new List<string>();
-            lines.Add($"{Loc.Eft("Weight", "Вес", "Weight")}: <color=#E0C060>{item.TotalWeight:0.##} {Loc.T("кг", "kg")}</color>");
+            string wDeltaStr = "";
+            if (Mathf.Abs(dWeight) > 0.001f)
+            {
+                string wCol = dWeight < 0f ? "#7CC850" : "#E05050";
+                string wSign = dWeight > 0f ? "+" : "";
+                wDeltaStr = $" (<color={wCol}>{wSign}{dWeight:0.##}</color>)";
+            }
+            lines.Add($"{Loc.Eft("Weight", "Вес", "Weight")}: <color=#E0C060>{item.TotalWeight:0.##} {Loc.T("кг", "kg")}</color>{wDeltaStr}");
 
             var rep = item.GetItemComponent<RepairableComponent>();
             if (rep != null)
@@ -623,10 +643,62 @@ namespace FastMenu
                     lines.Add($"{Loc.T("Режимы огня", "Fire modes")}: <color=#E0C060>{string.Join(", ", modeNames)}</color>");
                 }
                 float moa = w.GetTotalCenterOfImpact(true) * 34.3775f;
-                lines.Add($"{Loc.Eft("Ergonomics", "Эргономика", "Ergonomics")}: <color=#7CC850>{w.ErgonomicsTotal:0.#}</color>  |  {Loc.T("Точность (MOA)", "Accuracy (MOA)")}: <color=#E0C060>{moa:0.00}</color>  |  {Loc.T("Дальность", "Sighting range")}: {w.GetSightingRange():0} {Loc.T("м", "m")}");
+                string eDeltaStr = "";
+                if (Mathf.Abs(dErgo) > 0.01f)
+                {
+                    string eCol = dErgo > 0f ? "#7CC850" : "#E05050";
+                    string eSign = dErgo > 0f ? "+" : "";
+                    eDeltaStr = $" (<color={eCol}>{eSign}{dErgo:0.#}</color>)";
+                }
+                lines.Add($"{Loc.Eft("Ergonomics", "Эргономика", "Ergonomics")}: <color=#7CC850>{w.ErgonomicsTotal:0.#}</color>{eDeltaStr}  |  {Loc.T("Точность (MOA)", "Accuracy (MOA)")}: <color=#E0C060>{moa:0.00}</color>  |  {Loc.T("Дальность", "Sighting range")}: {w.GetSightingRange():0} {Loc.T("м", "m")}");
                 float vertRecoil = (w.Template?.RecoilForceUp ?? 0f) * (1f + w.RecoilDelta);
                 float horizRecoil = w.RecoilForceBack * (1f + w.RecoilDelta);
-                lines.Add($"{Loc.T("Отдача", "Recoil")}: {Loc.T("верт.", "vert.")} <color=#E0C060>{vertRecoil:0}</color>  |  {Loc.T("гориз.", "horiz.")} <color=#E0C060>{horizRecoil:0}</color>  |  {Loc.T("нач. скор.", "muzzle vel.")}: {w.TotalVelocity:0} {Loc.T("м/с", "m/s")}");
+                string vDeltaStr = "";
+                string hDeltaStr = "";
+                if (Mathf.Abs(dRecPct) > 0.01f)
+                {
+                    float dVert = (w.Template?.RecoilForceUp ?? 0f) * (dRecPct / 100f);
+                    float dHoriz = w.RecoilForceBack * (dRecPct / 100f);
+                    string rCol = dRecPct < 0f ? "#7CC850" : "#E05050";
+                    if (Mathf.Abs(dVert) > 0.01f)
+                        vDeltaStr = $" (<color={rCol}>{(dVert > 0f ? "+" : "")}{dVert:0.#}</color>)";
+                    if (Mathf.Abs(dHoriz) > 0.01f)
+                        hDeltaStr = $" (<color={rCol}>{(dHoriz > 0f ? "+" : "")}{dHoriz:0.#}</color>)";
+                }
+                lines.Add($"{Loc.T("Отдача", "Recoil")}: {Loc.T("верт.", "vert.")} <color=#E0C060>{vertRecoil:0}</color>{vDeltaStr}  |  {Loc.T("гориз.", "horiz.")} <color=#E0C060>{horizRecoil:0}</color>{hDeltaStr}  |  {Loc.T("нач. скор.", "muzzle vel.")}: {w.TotalVelocity:0} {Loc.T("м/с", "m/s")}");
+            }
+            else if (item is Mod)
+            {
+                var (ergo, rec, acc, vel) = FastMenuWidgets.GetRecursiveModStats(item);
+                var modStats = new List<string>();
+                if (Mathf.Abs(ergo) > 0.01f || Mathf.Abs(dErgo) > 0.01f)
+                {
+                    string col = ergo > 0 ? "#7CC850" : (ergo < 0 ? "#E05050" : "#9E9888");
+                    string sign = ergo > 0 ? "+" : "";
+                    string de = Mathf.Abs(dErgo) > 0.01f ? $" (<color={(dErgo > 0 ? "#7CC850" : "#E05050")}>{(dErgo > 0 ? "+" : "")}{dErgo:0.#}</color>)" : "";
+                    modStats.Add($"{Loc.T("Эргономика", "Ergonomics")}: <color={col}>{sign}{ergo:0.#}</color>{de}");
+                }
+                if (Mathf.Abs(rec) > 0.01f || Mathf.Abs(dRecPct) > 0.01f)
+                {
+                    string col = rec < 0 ? "#7CC850" : (rec > 0 ? "#E05050" : "#9E9888");
+                    string sign = rec > 0 ? "+" : "";
+                    string dr = Mathf.Abs(dRecPct) > 0.01f ? $" (<color={(dRecPct < 0 ? "#7CC850" : "#E05050")}>{(dRecPct > 0 ? "+" : "")}{dRecPct:0.#}%</color>)" : "";
+                    modStats.Add($"{Loc.T("Отдача", "Recoil")}: <color={col}>{sign}{rec:0.#}%</color>{dr}");
+                }
+                if (acc != 0)
+                {
+                    string col = acc > 0 ? "#7CC850" : "#E05050";
+                    string sign = acc > 0 ? "+" : "";
+                    modStats.Add($"{Loc.T("Точность", "Accuracy")}: <color={col}>{sign}{acc}%</color>");
+                }
+                if (Mathf.Abs(vel) > 0.05f)
+                {
+                    string col = vel > 0 ? "#7CC850" : "#E05050";
+                    string sign = vel > 0 ? "+" : "";
+                    modStats.Add($"{Loc.T("Скорость", "Muzzle vel.")}: <color={col}>{sign}{vel:0.#}%</color>");
+                }
+                if (modStats.Count > 0)
+                    lines.Add(string.Join("  |  ", modStats));
             }
             else if (item is Ammo ammo)
             {
@@ -727,6 +799,129 @@ namespace FastMenu
             _ => eff.ToString()
         };
 
+        private void UpdateInfoDragDeltaText(Item? dragged, Slot? hoveredSlot)
+        {
+            if (_descTxt == null) return;
+            if (dragged == null || _item is not CompoundItem ci || ReferenceEquals(dragged, _item))
+            {
+                _descTxt.text = _baseBodyText;
+                return;
+            }
+
+            float dErgo = 0f, dRecPct = 0f, dWeight = 0f;
+            bool hasDelta = false;
+
+            // Case 1: Dragging an installed part OFF this inspected item -> show removal delta
+            if (dragged.IsChildOf(ci))
+            {
+                var (remErgo, remRec, _, _) = FastMenuWidgets.GetRecursiveModStats(dragged);
+                dErgo = -remErgo;
+                dRecPct = -remRec;
+                dWeight = -dragged.TotalWeight;
+                hasDelta = true;
+            }
+            else
+            {
+                // Case 2: Dragging a compatible part onto this inspected item (hovered slot or first compatible unlocked slot)
+                var allSlots = new List<Slot>();
+                CollectSlotsRecursive(ci, allSlots);
+
+                Slot? targetSlot = null;
+                if (hoveredSlot != null && allSlots.Contains(hoveredSlot) && !hoveredSlot.Locked &&
+                    hoveredSlot.Filters.CheckItemFilter(dragged) && !ReferenceEquals(hoveredSlot.ContainedItem, dragged))
+                {
+                    targetSlot = hoveredSlot;
+                }
+                else
+                {
+                    for (int i = 0; i < allSlots.Count; i++)
+                    {
+                        var s = allSlots[i];
+                        if (s == null || s.Locked) continue;
+                        if (ReferenceEquals(s.ContainedItem, dragged)) continue;
+                        if (s.Filters.CheckItemFilter(dragged))
+                        {
+                            targetSlot = s;
+                            break;
+                        }
+                    }
+                }
+
+                if (targetSlot != null)
+                {
+                    var existing = targetSlot.ContainedItem;
+                    var (newErgo, newRec, _, _) = FastMenuWidgets.GetRecursiveModStats(dragged);
+                    var (oldErgo, oldRec, _, _) = FastMenuWidgets.GetRecursiveModStats(existing);
+                    dErgo = newErgo - oldErgo;
+                    dRecPct = newRec - oldRec;
+                    dWeight = dragged.TotalWeight - (existing != null ? existing.TotalWeight : 0f);
+                    hasDelta = true;
+                }
+            }
+
+            if (!hasDelta)
+            {
+                _descTxt.text = _baseBodyText;
+                return;
+            }
+
+            string fullName = $"<color=#E0C060>{Loc.ItemName(_item)}</color>";
+            string statsWithDelta = BuildDetailedStatsText(_item, dWeight, dErgo, dRecPct);
+            string desc = Loc.ItemDesc(_item);
+            _descTxt.text = string.IsNullOrEmpty(desc)
+                ? (string.IsNullOrEmpty(statsWithDelta) ? fullName : $"{fullName}\n{statsWithDelta}")
+                : $"{fullName}\n{statsWithDelta}\n\n<color=#B8B2A2>{desc}</color>";
+        }
+
+        private static List<string> GetCompatibleTemplateIdsForSlot(Slot slot)
+        {
+            var result = new List<string>();
+            if (slot?.Filters == null) return result;
+            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+            if (factory == null) return result;
+
+            var allowedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var excludedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < slot.Filters.Length; i++)
+            {
+                var f = slot.Filters[i];
+                if (f?.Filter != null)
+                {
+                    for (int j = 0; j < f.Filter.Length; j++)
+                        allowedRoots.Add(f.Filter[j].ToString());
+                }
+                if (f?.ExcludedFilter != null)
+                {
+                    for (int j = 0; j < f.ExcludedFilter.Length; j++)
+                        excludedRoots.Add(f.ExcludedFilter[j].ToString());
+                }
+            }
+            if (allowedRoots.Count == 0) return result;
+
+            foreach (var kv in factory.ItemTemplates)
+            {
+                var tpl = kv.Value;
+                if (tpl == null || tpl._type != NodeType.Item || tpl.QuestItem) continue;
+                string id = kv.Key.ToString();
+                if (excludedRoots.Contains(id)) continue;
+
+                bool matched = false;
+                bool excluded = false;
+                string? cur = id;
+                int guard = 0;
+                while (!string.IsNullOrEmpty(cur) && guard++ < 16)
+                {
+                    if (excludedRoots.Contains(cur)) { excluded = true; break; }
+                    if (allowedRoots.Contains(cur)) matched = true;
+                    if (!factory.ItemTemplates.TryGetValue(cur, out var pt) || pt == null) break;
+                    cur = pt.ParentId;
+                }
+                if (!matched || excluded) continue;
+                result.Add(id);
+            }
+            return result;
+        }
+
         private static void CollectSlotsRecursive(CompoundItem parent, List<Slot> result)
         {
             if (parent == null) return;
@@ -751,6 +946,7 @@ namespace FastMenu
             var activeLoot = InRaidInventoryHUD.ActiveLootContainer;
             if (_invController?.Inventory != null && _item != null &&
                 !(activeLoot != null && _item == activeLoot) &&
+                !(CustomDragState.IsActuallyInRaid && InRaidInventoryHUD.IsReachableFloorVicinityItem(_item)) &&
                 !_item.GetAllParentItems().Any(p => p == _invController.Inventory.Stash ||
                                                     p == _invController.Inventory.Equipment ||
                                                     (activeLoot != null && p == activeLoot)))
@@ -771,6 +967,10 @@ namespace FastMenu
             }
 
             RebuildLayoutAndSize(slots.Count, packW, packH);
+
+            bool isOwnedInMenu = !CustomDragState.IsActuallyInRaid && _invController != null && _item != null &&
+                ReferenceEquals(_item.Owner, _invController) &&
+                _item.GetAllParentItems().Any(p => p == _invController.Inventory?.Stash || p == _invController.Inventory?.Equipment);
 
             if (_slotsContent != null)
             {
@@ -893,19 +1093,26 @@ namespace FastMenu
                         var dz = tile.AddComponent<CustomDropZone>();
                         dz.OnDropAction = ped =>
                         {
+                            FastMenuWidgets.HideTooltip();
                             var dragged = CustomDragState.DraggedItem;
                             if (dragged == null || capturedSlot.Locked) return;
+                            if (CustomDragState.IsWeaponModBlockedInRaid(_invController, capturedSlot, dragged)) return;
                             if (capturedSlot.ContainedItem != null)
                             {
                                 var existing = capturedSlot.ContainedItem;
+                                if (CustomDragState.IsWeaponModBlockedInRaid(_invController, capturedSlot, existing)) return;
                                 if (ReferenceEquals(dragged, existing) || dragged.CurrentAddress == null) return;
                                 if (!capturedSlot.Filters.CheckItemFilter(dragged)) return;
                                 var swapRes = ItemManipulator.Swap(dragged, capturedSlot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
                                 ModTrace.Log("SWAP_PLATE", $"slot={capturedSlot.ID} dragged={dragged.LocalizedShortName()} existing={existing.LocalizedShortName()} succeed={swapRes.Succeeded}");
                                 if (swapRes.Succeeded)
                                 {
+                                    var floorSrcRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(dragged) : null;
+                                    var floorDstRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(capturedSlot.ParentItem) : null;
                                     CustomDragState.EndDrag();
                                     _ = _invController.TryRunNetworkTransaction(swapRes, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                                    if (floorSrcRoot != null) InRaidInventoryHUD.RefreshFloorItemVisuals(floorSrcRoot);
+                                    if (floorDstRoot != null && floorDstRoot != floorSrcRoot) InRaidInventoryHUD.RefreshFloorItemVisuals(floorDstRoot);
                                     Refresh();
                                     CustomDragState.OnRefreshRequested?.Invoke();
                                 }
@@ -929,6 +1136,26 @@ namespace FastMenu
                             if (CustomDragState.TryMove(_invController, dragged, capturedSlot.CreateItemAddress()))
                                 Refresh();
                         };
+
+                        var hoverSlot = tile.AddComponent<CustomSlotHoverHandler>();
+                        hoverSlot.Slot = capturedSlot;
+                        hoverSlot.CanvasRoot = _canvasRoot;
+                        hoverSlot.Font = _font;
+                        if (contained == null && !slot.Locked && isOwnedInMenu)
+                        {
+                            string capturedLabel = slotLabel;
+                            hoverSlot.OnEmptySlotLeftClick = () =>
+                            {
+                                CustomMedicineWindow.OpenCustomSlot(
+                                    capturedSlot,
+                                    $"{Loc.ItemShortName(_item!)} — {capturedLabel}",
+                                    _invController!,
+                                    _canvasRoot,
+                                    _font,
+                                    CustomDragState.EftSession?.Profile,
+                                    () => { if (this != null) Refresh(); });
+                            };
+                        }
                     }
                 }
             }
@@ -1229,8 +1456,10 @@ namespace FastMenu
             if (ReferenceEquals(cur, slot.ParentItem)) return false;
 
             var invCtrl = InvControllerGetter != null ? InvControllerGetter() : InvController;
+            if (CustomDragState.IsWeaponModBlockedInRaid(invCtrl, slot, cur)) return false;
             if (slot.ContainedItem != null)
             {
+                if (CustomDragState.IsWeaponModBlockedInRaid(invCtrl, slot, slot.ContainedItem)) return false;
                 if (ReferenceEquals(cur, slot.ContainedItem) || cur.CurrentAddress == null || invCtrl == null) return false;
                 if (!slot.Filters.CheckItemFilter(cur)) return false;
                 return ItemManipulator.Swap(cur, slot.CreateItemAddress(), slot.ContainedItem, cur.CurrentAddress, invCtrl, true).Succeeded;
@@ -1243,6 +1472,42 @@ namespace FastMenu
                 return ItemManipulator.SplitExact(stAmmo, 1, slot.CreateItemAddress(), invCtrl, invCtrl, true).Succeeded;
 
             return ItemManipulator.Move(cur, slot.CreateItemAddress(), invCtrl, true).Succeeded;
+        }
+    }
+
+    internal class CustomSlotHoverHandler : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
+    {
+        public static Slot? HoveredSlot { get; private set; }
+        public Slot? Slot;
+        public Transform? CanvasRoot;
+        public TMP_FontAsset? Font;
+        public Action? OnEmptySlotLeftClick;
+
+        private void OnDisable()
+        {
+            if (ReferenceEquals(HoveredSlot, Slot))
+                HoveredSlot = null;
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Left && !eventData.dragging &&
+                CustomDragState.DraggedItem == null && OnEmptySlotLeftClick != null)
+            {
+                FastMenuWidgets.HideTooltip();
+                OnEmptySlotLeftClick();
+            }
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            HoveredSlot = Slot;
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            if (ReferenceEquals(HoveredSlot, Slot))
+                HoveredSlot = null;
         }
     }
 }

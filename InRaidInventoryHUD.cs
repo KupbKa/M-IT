@@ -40,6 +40,327 @@ namespace FastMenu
 
         private RectTransform _playerBodyRt = null!;
         private GameObject? _lootPanelGo;
+        private Image? _groundDropImg;
+        private CustomBoxSelectArea? _rootBoxSelect;
+        private GameObject? _inRaidMapWinGo;
+        private CustomPencilMapView? _inRaidMapView;
+        private static bool _floorVicinityMode = PlayerPrefs.GetInt("FastMenu_InRaid_ShowFloorVicinity", 0) == 1;
+        private static void SetFloorVicinityMode(bool on)
+        {
+            _floorVicinityMode = on;
+            PlayerPrefs.SetInt("FastMenu_InRaid_ShowFloorVicinity", on ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+        private static readonly HashSet<string> _revealedFloorItemIds = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, bool> _activeFloorReachable = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> _pickedUpFloorItemIds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (Vector3 Pos, int StableCount)> _floorItemMotion = new(StringComparer.OrdinalIgnoreCase);
+        private GameObject? _floorVicinityGo;
+        private readonly List<(Item Item, GameObject Host, GameObject Placeholder, RectTransform? FillRt, bool Reachable)> _floorSearchQueue = new();
+        private readonly List<(RectTransform Rt, Vector3 WorldPos)> _floorWorldPins = new();
+        private float _floorSearchElapsed;
+        private float _floorRefreshAfterThrowAt;
+        private float _nextFloorSigScanAt;
+        private int _lastFloorSig;
+        private bool _floorDirty;
+
+        public static void NotifyFloorItemPickedUp(Item? item) => NotifyFloorItemPickedUp(item, force: false);
+
+        public static void NotifyFloorItemPickedUp(Item? item, bool force)
+        {
+            if (item == null) return;
+            if (force || item.CurrentAddress == null || item.StackObjectsCount <= 0 ||
+                (_instance?._invController != null && (item.Owner == _instance._invController || item.IsChildOf(_instance._invController.Inventory.Equipment))))
+            {
+                _pickedUpFloorItemIds.Add(item.Id);
+                if (_instance != null)
+                {
+                    _instance._dirty = true;
+                    _instance._floorDirty = true;
+                }
+            }
+        }
+
+        public static void TriggerFloorVicinityDiagnostic()
+        {
+            if (_instance != null)
+                _instance.StartCoroutine(_instance.RunFloorVicinityDiagnosticCoroutine());
+            else
+            {
+                var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                var mp = gw?.MainPlayer;
+                if (mp?.InventoryController != null)
+                {
+                    Show(mp.HealthController, mp.InventoryController, null, null);
+                    _instance?.StartCoroutine(_instance.RunFloorVicinityDiagnosticCoroutine());
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator RunFloorVicinityDiagnosticCoroutine()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"=== FLOOR VICINITY DIAGNOSTIC {DateTime.Now:HH:mm:ss} ===");
+            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            var mp = gw?.MainPlayer;
+            if (gw?.LootItems == null || mp == null || _invController == null)
+            {
+                sb.AppendLine("ABORT: gw/mp/invController is null");
+                System.IO.File.WriteAllText(@"D:\SPT\floor_diag.txt", sb.ToString());
+                yield break;
+            }
+
+            SetFloorVicinityMode(true);
+            RebuildAll();
+            yield return null;
+
+            void DumpNearby(string label)
+            {
+                sb.AppendLine($"--- {label} | mode={FastMenuPlugin.GetFloorVicinityMode()} | floorMode={_floorVicinityMode} | sig={_lastFloorSig} | go={_floorVicinityGo?.name ?? "null"} ---");
+                if (_floorVicinityGo != null)
+                {
+                    var body = _floorVicinityGo.transform.Find("Body");
+                    Transform container = body != null ? body : _floorVicinityGo.transform;
+                    sb.AppendLine($"  UI children in {(body != null ? "Body" : "Root")}: {container.childCount}");
+                    for (int c = 0; c < container.childCount; c++)
+                    {
+                        var ch = container.GetChild(c);
+                        var rt = ch as RectTransform;
+                        sb.AppendLine($"    [{c}] {ch.name} active={ch.gameObject.activeSelf} pos={rt?.anchoredPosition} size={rt?.sizeDelta}");
+                    }
+                }
+                Vector3 pPos = mp.Position;
+                for (int i = 0; i < gw.LootItems.Count; i++)
+                {
+                    var li = gw.LootItems.GetByIndex(i);
+                    if (li == null || li.Item == null) continue;
+                    float dist = Vector3.Distance(li.transform.position, pPos);
+                    if (dist > 3.0f) continue;
+                    bool ready = IsFloorLootItemReady(gw, mp, li, pPos, updateMotion: false, out float dSq);
+                    bool los = HasLineOfSightToLootItem(gw, mp, li);
+                    bool reach = IsFloorItemReachableFromCamera(mp, li);
+                    _floorItemMotion.TryGetValue(li.Item.Id, out var mot);
+                    sb.AppendLine($"  Loot[{i}] id={li.Item.Id} name='{li.Item.LocalizedShortName()}' dist={dist:0.00}m owner={li.Item.Owner?.GetType().Name} isPlayer={li.Item.Owner == _invController} pickedSet={_pickedUpFloorItemIds.Contains(li.Item.Id)} lastOwner={li.LastOwner?.GetType().Name} mot=({mot.Pos},{mot.StableCount}) los={los} reach={reach} ready={ready}");
+                }
+            }
+
+            DumpNearby("INITIAL");
+
+            // 1. Find a small item to throw
+            Item? testItem = null;
+            var equip = _invController.Inventory?.Equipment;
+            if (equip != null)
+            {
+                foreach (var slotId in new[] { EquipmentSlot.Pockets, EquipmentSlot.TacticalVest, EquipmentSlot.Backpack })
+                {
+                    if (equip.GetSlot(slotId)?.ContainedItem is CompoundItem ci)
+                    {
+                        foreach (var sub in ci.GetAllItems())
+                        {
+                            if (sub != null && sub != ci && _invController.CanThrow(sub) && !(sub is CompoundItem))
+                            {
+                                testItem = sub;
+                                break;
+                            }
+                        }
+                    }
+                    if (testItem != null) break;
+                }
+            }
+
+            if (testItem != null)
+            {
+                string tid = testItem.Id;
+                sb.AppendLine($">>> THROWING '{testItem.LocalizedShortName()}' (id={tid})");
+                _pickedUpFloorItemIds.Remove(tid);
+                _floorItemMotion.Remove(tid);
+                _invController.ThrowItem(testItem, false, null);
+                RebuildAll();
+
+                for (int step = 1; step <= 8; step++)
+                {
+                    yield return new WaitForSecondsRealtime(0.20f);
+                    DumpNearby($"AFTER_THROW_{step * 0.20f:0.00}s");
+                }
+
+                // 2. Pick up a reachable floor item (<= 1.35m) via QuickMove
+                EFT.Interactive.LootItem? reachableLi = null;
+                for (int i = 0; i < gw.LootItems.Count; i++)
+                {
+                    var li = gw.LootItems.GetByIndex(i);
+                    if (li?.Item == null || li is EFT.Interactive.Corpse || li.Item is InventoryEquipment) continue;
+                    if (li.Item.Owner == _invController) continue;
+                    if (IsFloorItemReachableFromCamera(mp, li) && !(li.Item is CompoundItem))
+                    {
+                        reachableLi = li;
+                        break;
+                    }
+                }
+                if (reachableLi != null)
+                {
+                    sb.AppendLine($">>> QUICK_MOVING REACHABLE '{reachableLi.Item.LocalizedShortName()}' (id={reachableLi.Item.Id})");
+                    CustomDragState.QuickMove(_invController, reachableLi.Item);
+                    yield return new WaitForSecondsRealtime(0.45f);
+                    DumpNearby("AFTER_PICKUP");
+                }
+                else
+                {
+                    sb.AppendLine(">>> QUICK_MOVING BACK THROWN ITEM");
+                    CustomDragState.QuickMove(_invController, testItem);
+                    yield return new WaitForSecondsRealtime(0.45f);
+                    DumpNearby("AFTER_PICKUP");
+                }
+
+                // 3. Test opening a floor CompoundItem (backpack/rig) via CustomInspectWindow
+                for (int i = 0; i < gw.LootItems.Count; i++)
+                {
+                    var li = gw.LootItems.GetByIndex(i);
+                    if (li?.Item is CompoundItem floorCont && !(li is EFT.Interactive.Corpse) && !(floorCont is InventoryEquipment) && IsFloorItemReachableFromCamera(mp, li))
+                    {
+                        CustomInspectWindow.Open(floorCont, transform, _font, _invController);
+                        yield return null;
+                        var openWin = CustomInspectWindow.GetOpenWindows().FirstOrDefault(w => w != null && w.gameObject.name == $"InspectWin_{floorCont.Id}");
+                        sb.AppendLine($">>> INSPECT_FLOOR_CONTAINER '{floorCont.LocalizedShortName()}' opened={(openWin != null)} active={openWin?.gameObject.activeInHierarchy}");
+                        if (openWin != null) Destroy(openWin.gameObject);
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                sb.AppendLine("NO_DISPOSABLE_ITEM_TO_THROW");
+            }
+
+            // 3. Test Mode 2
+            string origMode = FastMenuPlugin.FloorVicinityMode.Value;
+            FastMenuPlugin.FloorVicinityMode.Value = "Иконки прямо на полу";
+            RebuildAll();
+            yield return new WaitForSecondsRealtime(0.25f);
+            DumpNearby("MODE_2_WORLD_PINS");
+            FastMenuPlugin.FloorVicinityMode.Value = origMode;
+            RebuildAll();
+
+            string report = sb.ToString();
+            System.IO.File.WriteAllText(@"D:\SPT\floor_diag.txt", report);
+            FastMenuPlugin.Log.LogInfo(report);
+        }
+
+        public static void ClearRevealedFloorItems()
+        {
+            _revealedFloorItemIds.Clear();
+            _pickedUpFloorItemIds.Clear();
+        }
+        public static Item? FindRootFloorItem(Item? item)
+        {
+            var cur = item;
+            for (int depth = 0; cur != null && depth < 12; depth++)
+            {
+                if (_activeFloorReachable.ContainsKey(cur.Id))
+                    return cur;
+                var next = cur.Parent?.Container?.ParentItem;
+                if (next == null || ReferenceEquals(next, cur))
+                    break;
+                cur = next;
+            }
+            return null;
+        }
+
+        public static void RefreshFloorItemVisuals(Item? rootItem)
+        {
+            if (rootItem == null) return;
+            if (!(rootItem is Weapon || rootItem is Headwear)) return;
+            CustomDragState.InvalidateItemIcon(rootItem);
+            if (_instance != null)
+            {
+                _instance._floorDirty = true;
+                _instance._dirty = true;
+                _instance.StartCoroutine(_instance.RebuildFloorLoot3DModelCoroutine(rootItem));
+            }
+        }
+
+        private System.Collections.IEnumerator RebuildFloorLoot3DModelCoroutine(Item rootItem)
+        {
+            yield return null;
+            CustomDragState.InvalidateItemIcon(rootItem);
+            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            var mp = gw?.MainPlayer;
+            if (gw?.LootItems == null || mp == null) yield break;
+
+            EFT.Interactive.LootItem? targetLi = null;
+            for (int i = 0; i < gw.LootItems.Count; i++)
+            {
+                var li = gw.LootItems.GetByIndex(i);
+                if (li != null && li.Item == rootItem)
+                {
+                    targetLi = li;
+                    break;
+                }
+            }
+            if (targetLi == null) yield break;
+
+            Vector3 pos = targetLi.transform.position;
+            Quaternion rot = targetLi.transform.rotation;
+            try
+            {
+                gw.DestroyLoot(targetLi);
+                var setupMethod = HarmonyLib.AccessTools.Method(typeof(GameWorld), "SetupItem",
+                    new[] { typeof(Item), typeof(IPlayer), typeof(Vector3), typeof(Quaternion) });
+                var rebuilt = setupMethod?.Invoke(gw, new object[] { rootItem, mp, pos, rot }) as EFT.Interactive.LootItem;
+                if (rebuilt != null)
+                {
+                    rebuilt.transform.SetPositionAndRotation(pos, rot);
+                    var rb = rebuilt.GetComponent<Rigidbody>();
+                    if (rb != null)
+                    {
+                        rb.velocity = Vector3.zero;
+                        rb.angularVelocity = Vector3.zero;
+                        rb.isKinematic = true;
+                        rb.Sleep();
+                    }
+                    _floorItemMotion[rootItem.Id] = (pos, 10);
+                }
+                _revealedFloorItemIds.Add(rootItem.Id);
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[FloorVicinity] RebuildFloorLoot3DModel failed for {rootItem.LocalizedShortName()}: {ex.Message}");
+            }
+            _floorDirty = true;
+            _dirty = true;
+        }
+
+        private static bool TryGetFloorVicinityReachable(Item? item, out bool reachable)
+        {
+            reachable = false;
+            var cur = item;
+            for (int depth = 0; cur != null && depth < 12; depth++)
+            {
+                if (_activeFloorReachable.TryGetValue(cur.Id, out reachable))
+                    return true;
+                var next = cur.Parent?.Container?.ParentItem;
+                if (next == null || ReferenceEquals(next, cur))
+                    break;
+                cur = next;
+            }
+            return false;
+        }
+
+        public static bool IsKnownFloorVicinityItem(Item? item) => TryGetFloorVicinityReachable(item, out _);
+
+        public static bool IsReachableFloorVicinityItem(Item? item) => TryGetFloorVicinityReachable(item, out bool ok) && ok;
+
+        public static void ShowFloorVicinity(Player mp)
+        {
+            if (FastMenuPlugin.GetFloorVicinityMode() == 0 || mp?.InventoryController == null) return;
+            SetFloorVicinityMode(true);
+            var gpo = mp.GetComponent<GamePlayerOwner>() ?? UnityEngine.Object.FindObjectOfType<GamePlayerOwner>();
+            if (gpo != null)
+            {
+                try { gpo.ShowInventoryScreenLoot(null!, () => { }, false); } catch { }
+            }
+            if (!IsOpen)
+                Show(mp.HealthController, mp.InventoryController, null, mp.QuestController);
+        }
         private Vector2? _savedLootPos;
         private Action? _prevRefreshCb;
         private struct InRaidTileMeta
@@ -50,6 +371,7 @@ namespace FastMenu
             public bool Examined, Unknown, Searching, HasChildren, CheckingMag, CheckedMag;
             public string DurKey;
             public string IconKey;
+            public string TagKey;
         }
 
         private bool _enemyRigOpen;
@@ -95,6 +417,9 @@ namespace FastMenu
                 _instance._healthController = healthController;
                 _instance._invController = controller;
                 _instance._questController = questController;
+                _instance._rootBoxSelect = _instance.gameObject.GetComponent<CustomBoxSelectArea>() ?? _instance.gameObject.AddComponent<CustomBoxSelectArea>();
+                _instance._rootBoxSelect.GridRect = _instance.transform as RectTransform;
+                _instance._rootBoxSelect.InvController = controller;
                 bool lootChanged = !ReferenceEquals(_instance._lootItem, lootItem);
                 _instance._lootItem = lootItem;
                 _instance._openedFloorInspectId = null;
@@ -130,6 +455,9 @@ namespace FastMenu
             _instance._healthController = healthController;
             _instance._invController = controller;
             _instance._questController = questController;
+            _instance._rootBoxSelect = go.AddComponent<CustomBoxSelectArea>();
+            _instance._rootBoxSelect.GridRect = go.transform as RectTransform;
+            _instance._rootBoxSelect.InvController = controller;
             _instance._lootItem = lootItem;
             _instance._enemyRigOpen = false;
             _instance._enemyBpOpen = false;
@@ -144,6 +472,8 @@ namespace FastMenu
                 foreach (var cw in CustomInspectWindow.GetOpenWindows().ToList())
                     cw?.Refresh();
             };
+            CustomDragState.OnItemMoved -= NotifyFloorItemPickedUp;
+            CustomDragState.OnItemMoved += NotifyFloorItemPickedUp;
             CustomDragState.InvController = controller;
 
             controller.AddItemEvent += _ => { if (_instance != null) _instance._dirty = true; };
@@ -158,6 +488,7 @@ namespace FastMenu
             InRaidTasksOverlay.SetQuestController(questController);
             InRaidTasksOverlay.Show();
             InRaidQuickSlotsOverlay.Show();
+            InRaidMagLoader.EnsureForInventoryEdit();
             InRaidExfilPrompt.EnsureInitializedForRaid();
         }
 
@@ -494,6 +825,14 @@ namespace FastMenu
                 string? posKey = slotType == EquipmentSlot.TacticalVest
                     ? "FastMenu_InRaid_EnemyRig"
                     : (slotType == EquipmentSlot.Backpack ? "FastMenu_InRaid_EnemyBackpack" : null);
+                if (!string.IsNullOrEmpty(posKey) && !PlayerPrefs.HasKey($"{posKey}_X"))
+                {
+                    float defX = 410f;
+                    float defY = slotType == EquipmentSlot.TacticalVest ? 350f : 30f;
+                    PlayerPrefs.SetFloat($"{posKey}_X", defX);
+                    PlayerPrefs.SetFloat($"{posKey}_Y", defY);
+                    PlayerPrefs.Save();
+                }
                 CustomInspectWindow.Open(target, transform, _font, _invController, posKey);
             }
         }
@@ -539,9 +878,94 @@ namespace FastMenu
             FastMenuColorGradeHelper.ApplyToAll3DCameras();
         }
 
+        private void ShowResetHudConfirmPopup()
+        {
+            var old = transform.Find("ResetRaidHudConfirmPopup");
+            if (old != null) Destroy(old.gameObject);
+
+            var modal = FastMenuWidgets.CreatePanel("ResetRaidHudConfirmPopup", transform,
+                Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.62f), Color.clear);
+            var box = FastMenuWidgets.CreatePanel("Box", modal.transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.05f, 0.055f, 0.065f, 0.98f), FastMenuWidgets.TextGold);
+            var brt = box.GetComponent<RectTransform>();
+            brt.sizeDelta = new Vector2(400f, 136f);
+
+            var msg = FastMenuWidgets.CreateText(box.transform, _font,
+                Loc.T("Сбросить положение, размер и шрифт всех окон и панелей на стандартные?",
+                      "Reset position, size, and font of all windows and panels to defaults?"),
+                12f, new Vector2(0.06f, 0.42f), new Vector2(0.94f, 0.90f),
+                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+            msg.enableWordWrapping = true;
+
+            var yesBtn = FastMenuWidgets.CreateButton(box.transform, _font,
+                Loc.T("ДА", "YES"), 12f, FastMenuWidgets.BtnDanger, Color.white, () =>
+                {
+                    Destroy(modal);
+                    ResetAllRaidLayoutToDefaults();
+                });
+            var yrt = yesBtn.GetComponent<RectTransform>();
+            yrt.anchorMin = new Vector2(0.12f, 0.12f);
+            yrt.anchorMax = new Vector2(0.46f, 0.36f);
+            yrt.offsetMin = Vector2.zero;
+            yrt.offsetMax = Vector2.zero;
+
+            var noBtn = FastMenuWidgets.CreateButton(box.transform, _font,
+                Loc.T("НЕТ", "NO"), 12f, FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(modal));
+            var nrt = noBtn.GetComponent<RectTransform>();
+            nrt.anchorMin = new Vector2(0.54f, 0.12f);
+            nrt.anchorMax = new Vector2(0.88f, 0.36f);
+            nrt.offsetMin = Vector2.zero;
+            nrt.offsetMax = Vector2.zero;
+        }
+
+        private void ResetAllRaidLayoutToDefaults()
+        {
+            foreach (var winId in new[] { "Gear", "Weapons", "Secured", "Rig", "Backpack", "EnemyGear", "EnemyWeapons", "Loot" })
+            {
+                PlayerPrefs.DeleteKey($"FastMenu_InRaid_{winId}_X");
+                PlayerPrefs.DeleteKey($"FastMenu_InRaid_{winId}_Y");
+                PlayerPrefs.DeleteKey($"FastMenu_InRaidLock_{winId}");
+            }
+            foreach (var pk in new[] { "FastMenu_InRaid_EnemyRig", "FastMenu_InRaid_EnemyBackpack" })
+            {
+                PlayerPrefs.DeleteKey($"{pk}_X");
+                PlayerPrefs.DeleteKey($"{pk}_Y");
+            }
+            _savedSubPositions.Clear();
+            _savedLootPos = null;
+
+            foreach (var key in new[] { "Tasks", "HpHud", "Stamina", "QuickSlots", "MagLoad", "FireMode", "ActionPrompt" })
+            {
+                PlayerPrefs.DeleteKey($"FastMenu_{key}_X");
+                PlayerPrefs.DeleteKey($"FastMenu_{key}_Y");
+                PlayerPrefs.DeleteKey($"FastMenu_{key}_W");
+                PlayerPrefs.DeleteKey($"FastMenu_{key}_H");
+                PlayerPrefs.DeleteKey($"FastMenu_{key}_Font");
+                PlayerPrefs.DeleteKey($"FastMenu_InRaidLock_{key}");
+            }
+            PlayerPrefs.DeleteKey("FastMenu_InRaidTasksRight");
+            PlayerPrefs.DeleteKey("FastMenu_ShowInRaidTasks");
+            PlayerPrefs.DeleteKey("FastMenu_ShowInRaidQuickBar");
+            PlayerPrefs.DeleteKey("FastMenu_AlwaysLimbHud");
+            PlayerPrefs.DeleteKey("FastMenu_InRaidHideLocks");
+            PlayerPrefs.Save();
+
+            InRaidTasksOverlay.Hide();
+            InRaidTasksOverlay.Show();
+            InRaidQuickSlotsOverlay.Hide();
+            InRaidQuickSlotsOverlay.Show();
+            InRaidMinimalHud.ResetInstanceForLayout();
+            InRaidMagLoader.ResetInstanceForLayout();
+            RebuildAll();
+        }
+
         public static void CloseHUD()
         {
             if (_instance == null) return;
+            _instance._floorSearchQueue.Clear();
+            _instance._floorSearchElapsed = 0f;
+            PencilMapTracker.SaveIfDirty();
             LastClosedTime = Time.unscaledTime;
             LastClosedFrame = Time.frameCount;
             _instance.SaveSubWindowPositions();
@@ -631,6 +1055,59 @@ namespace FastMenu
             {
                 CloseHUD();
                 return;
+            }
+
+            if (Time.frameCount > _openedFrame &&
+                FastMenuPlugin.GetFloorVicinityMode() != 0 &&
+                Input.GetKeyDown(FastMenuPlugin.FloorVicinityKey.Value))
+            {
+                var esKey = UnityEngine.EventSystems.EventSystem.current;
+                var selObj = esKey != null ? esKey.currentSelectedGameObject : null;
+                if (selObj == null || selObj.GetComponent<TMP_InputField>() == null)
+                {
+                    if (_floorVicinityMode)
+                    {
+                        SetFloorVicinityMode(false);
+                        if (_floorVicinityGo != null) Destroy(_floorVicinityGo);
+                        _floorVicinityGo = null;
+                        _subWindowRts.Remove("FloorVicinity");
+                        _floorSearchQueue.Clear();
+                        _dirty = true;
+                    }
+                    else
+                    {
+                        SetFloorVicinityMode(true);
+                        _dirty = true;
+                    }
+                }
+            }
+
+            TickFloorVicinitySearch();
+            UpdateFloorWorldPins();
+            if (_floorRefreshAfterThrowAt > 0f && Time.unscaledTime >= _floorRefreshAfterThrowAt)
+            {
+                _floorRefreshAfterThrowAt = 0f;
+                if (_floorVicinityMode) _dirty = true;
+            }
+            if (_floorVicinityMode && FastMenuPlugin.GetFloorVicinityMode() != 0 && Time.unscaledTime >= _nextFloorSigScanAt)
+            {
+                _nextFloorSigScanAt = Time.unscaledTime + 0.12f;
+                bool modeMismatch = (FastMenuPlugin.GetFloorVicinityMode() == 2 && (_floorVicinityGo == null || _floorVicinityGo.name != "InRaidFloorWorldOverlay")) ||
+                                    (FastMenuPlugin.GetFloorVicinityMode() == 1 && (_floorVicinityGo == null || _floorVicinityGo.name != "InRaidWin_FloorVicinity"));
+                if (modeMismatch)
+                {
+                    _floorDirty = true;
+                    _dirty = true;
+                }
+                else
+                {
+                    int sig = ComputeNearbyFloorSignature(gw, mp);
+                    if (sig != _lastFloorSig)
+                    {
+                        _floorDirty = true;
+                        _dirty = true;
+                    }
+                }
             }
 
             if (Input.GetKeyDown(KeyCode.F) && CustomDragState.HoveredItem != null)
@@ -751,8 +1228,39 @@ namespace FastMenu
             if (_dirty && !CustomWindowDragHeader.IsAnyWindowDragging && CustomDragState.DraggedItem == null)
             {
                 _dirty = false;
+                bool needFloor = _floorDirty;
+                _floorDirty = false;
                 if (!TryDifferentialRefresh())
                     RebuildAll();
+                else if (needFloor)
+                    RefreshFloorVicinityPanelOnly();
+            }
+            else if (_floorDirty && !CustomWindowDragHeader.IsAnyWindowDragging && CustomDragState.DraggedItem == null)
+            {
+                _floorDirty = false;
+                RefreshFloorVicinityPanelOnly();
+            }
+
+            bool isDraggingItem = CustomDragState.DraggedItem != null;
+            bool backdropHit = isDraggingItem || (FastMenuPlugin.EnableMultiSelectAndSwap.Value && HideAllLockButtons);
+            if (_groundDropImg != null && _groundDropImg.raycastTarget != backdropHit)
+                _groundDropImg.raycastTarget = backdropHit;
+
+            if (!HideAllLockButtons && CustomDragState.DraggedItem == null)
+            {
+                if (Input.GetMouseButtonDown(0))
+                    _lmbDownPos = Input.mousePosition;
+                else if (Input.GetMouseButtonUp(0) && Vector2.Distance(_lmbDownPos, Input.mousePosition) <= 6f)
+                {
+                    var evSys = UnityEngine.EventSystems.EventSystem.current;
+                    var sel = evSys != null ? evSys.currentSelectedGameObject : null;
+                    bool hitInteractiveControl = sel != null && (
+                        sel.GetComponent<Button>() != null ||
+                        sel.GetComponent<TMP_InputField>() != null ||
+                        sel.GetComponent<TasksResizeHandle>() != null);
+                    if (!hitInteractiveControl)
+                        CycleWindowUnderCursor(Input.mousePosition);
+                }
             }
 
             CustomDragState.UpdateGhost();
@@ -817,10 +1325,119 @@ namespace FastMenu
         {
             foreach (var kv in _subWindowRts)
             {
-                if (kv.Value != null)
-                    _savedSubPositions[kv.Key] = kv.Value.anchoredPosition;
+                if (kv.Value == null) continue;
+                _savedSubPositions[kv.Key] = kv.Value.anchoredPosition;
+                PlayerPrefs.SetFloat($"FastMenu_InRaid_{kv.Key}_X", kv.Value.anchoredPosition.x);
+                PlayerPrefs.SetFloat($"FastMenu_InRaid_{kv.Key}_Y", kv.Value.anchoredPosition.y);
             }
             if (_lootPanelGo != null) _savedLootPos = _lootPanelGo.GetComponent<RectTransform>().anchoredPosition;
+            PlayerPrefs.Save();
+        }
+
+        private bool ThrowSingleItemToFloor(InventoryController invCtrl, Item it, Action<IResult>? onDone = null)
+        {
+            if (invCtrl == null || it == null) return false;
+            if (_activeFloorReachable.ContainsKey(it.Id)) return false;
+            if (CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invCtrl, it)) return false;
+
+            if (it.Owner == invCtrl && invCtrl.CanThrow(it))
+            {
+                _pickedUpFloorItemIds.Remove(it.Id);
+                _floorItemMotion.Remove(it.Id);
+                invCtrl.ThrowItem(it, false, onDone != null ? new Comfort.Common.Callback(r => onDone(r)) : null);
+                return true;
+            }
+
+            if (it.Owner != invCtrl)
+            {
+                var floorParent = FindRootFloorItem(it);
+                var ownerCtrl = (it.Owner as ItemController) ?? invCtrl;
+                var rem = ItemManipulator.Remove(it, ownerCtrl, true);
+                if (rem.Succeeded)
+                {
+                    _pickedUpFloorItemIds.Remove(it.Id);
+                    _floorItemMotion.Remove(it.Id);
+                    _ = ownerCtrl.TryRunNetworkTransaction(rem, res =>
+                    {
+                        if (res.Succeed)
+                        {
+                            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                            var mp = gw?.MainPlayer;
+                            if (gw != null && mp != null)
+                            {
+                                try
+                                {
+                                    var throwMethod = HarmonyLib.AccessTools.Method(typeof(GameWorld), "ThrowItem",
+                                        new[] { typeof(Item), typeof(IPlayer), typeof(Vector3?) });
+                                    throwMethod?.Invoke(gw, new object?[] { it, mp, null });
+                                }
+                                catch { }
+                            }
+                            if (floorParent != null && floorParent != it)
+                                RefreshFloorItemVisuals(floorParent);
+                            if (this != null)
+                            {
+                                _nextFloorSigScanAt = Time.unscaledTime + 0.12f;
+                                _floorDirty = true;
+                                _dirty = true;
+                            }
+                        }
+                        onDone?.Invoke(res);
+                    });
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private async void ThrowItemsSequentiallyAsync(InventoryController invCtrl, List<Item> items)
+        {
+            if (invCtrl == null || items == null || items.Count == 0) return;
+
+            var itemSet = new HashSet<Item>(items);
+            var filtered = new List<Item>(items.Count);
+            foreach (var it in items)
+            {
+                if (it == null) continue;
+                bool hasSelectedAncestor = false;
+                foreach (var other in itemSet)
+                {
+                    if (other != null && other != it && it.IsChildOf(other))
+                    {
+                        hasSelectedAncestor = true;
+                        break;
+                    }
+                }
+                if (!hasSelectedAncestor) filtered.Add(it);
+            }
+
+            foreach (var it in filtered)
+            {
+                if (this == null || !gameObject.activeInHierarchy || invCtrl == null) break;
+                if (_activeFloorReachable.ContainsKey(it.Id)) continue;
+                if (CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invCtrl, it))
+                    continue;
+
+                var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                try
+                {
+                    if (!ThrowSingleItemToFloor(invCtrl, it, _ => tcs.TrySetResult(true)))
+                        tcs.TrySetResult(false);
+                }
+                catch
+                {
+                    tcs.TrySetResult(false);
+                }
+                await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(1200));
+                await System.Threading.Tasks.Task.Yield();
+            }
+
+            CustomDragState.ClearSelection();
+            if (this != null && gameObject.activeInHierarchy)
+            {
+                if (_floorVicinityMode) _floorRefreshAfterThrowAt = Time.unscaledTime + 0.22f;
+                RebuildAll();
+            }
         }
 
         private void RebuildAll()
@@ -838,6 +1455,7 @@ namespace FastMenu
                     child.name == "ItemTooltip" ||
                     child.name == "TransitTransferWindow" ||
                     child.name == "ItemContextMenu" ||
+                    child.name == "InRaidPencilMapWindow" ||
                     child.name.StartsWith("Fullscreen3D_", StringComparison.Ordinal) ||
                     child.name.StartsWith("FullscreenChar3D_", StringComparison.Ordinal))
                 {
@@ -850,20 +1468,43 @@ namespace FastMenu
             _gridTileById.Clear();
             _renderedGrids.Clear();
             _trackedSlots.Clear();
+            _floorSearchQueue.Clear();
+            _floorWorldPins.Clear();
+            _activeFloorReachable.Clear();
+            _floorSearchElapsed = 0f;
+            _floorVicinityGo = null;
             _liveHpBars.Clear();
             _liveItemBadges.Clear();
             _liveSummaryHpTxt = null;
             _subWindowRts.Clear();
+            _subWindowCanvasGroups.Clear();
 
             var groundDrop = FastMenuWidgets.CreateRect("GroundDropBackdrop", transform, Vector2.zero, Vector2.one, Color.clear);
-            groundDrop.AddComponent<CustomDropZone>().OnDropAction = _ =>
+            _groundDropImg = groundDrop.GetComponent<Image>();
+            if (_groundDropImg != null) _groundDropImg.raycastTarget = CustomDragState.DraggedItem != null || (FastMenuPlugin.EnableMultiSelectAndSwap.Value && HideAllLockButtons);
+            groundDrop.AddComponent<CustomDropZone>().OnDropAction = ped =>
             {
                 var dragged = CustomDragState.DraggedItem;
                 if (dragged == null || _invController == null) return;
+                if (dragged is EFT.InventoryLogic.Meds && InRaidMinimalHud.TryDropMedOnLimbAtScreenPos(ped.position))
+                    return;
+
+                bool isGroup = FastMenuPlugin.EnableMultiSelectAndSwap.Value && !CustomDragState.IsSplitDrag && CustomDragState.DraggedGroup.Count > 1;
+                var groupSnapshot = isGroup ? CustomDragState.DraggedGroup.Where(i => i != null).ToList() : null;
                 CustomDragState.EndDrag();
-                if (_invController.CanThrow(dragged))
+
+                if (groupSnapshot != null && groupSnapshot.Count > 1)
                 {
-                    _invController.ThrowItem(dragged, false, null);
+                    var throwable = groupSnapshot
+                        .Where(i => i != null && !_activeFloorReachable.ContainsKey(i.Id))
+                        .ToList();
+                    if (throwable.Count > 0)
+                        ThrowItemsSequentiallyAsync(_invController, throwable);
+                }
+                else if (!_activeFloorReachable.ContainsKey(dragged.Id) &&
+                         ThrowSingleItemToFloor(_invController, dragged))
+                {
+                    if (_floorVicinityMode) _nextFloorSigScanAt = Time.unscaledTime + 0.12f;
                     RebuildAll();
                 }
             };
@@ -899,6 +1540,11 @@ namespace FastMenu
                     BuildContainerLootPanel(_lootItem);
             }
 
+            if (_floorVicinityMode && FastMenuPlugin.GetFloorVicinityMode() != 0)
+            {
+                BuildFloorVicinityPanel();
+                if (_floorVicinityGo != null) _floorVicinityGo.transform.SetAsLastSibling();
+            }
             foreach (var ov in preservedOverlays)
             {
                 if (ov != null)
@@ -948,7 +1594,8 @@ namespace FastMenu
                 CheckingMag = _checkingMagId == it.Id,
                 CheckedMag = it is Magazine mgc && _invController != null && _invController.CheckedMagazine(mgc),
                 DurKey = durKey,
-                IconKey = GetItemIconSignature(it)
+                IconKey = GetItemIconSignature(it),
+                TagKey = ItemTagSupport.GetItemTagKey(it)
             };
         }
 
@@ -1030,7 +1677,8 @@ namespace FastMenu
                                            prev.BoundKey == meta.BoundKey &&
                                            prev.CheckingMag == meta.CheckingMag &&
                                            prev.CheckedMag == meta.CheckedMag &&
-                                           prev.DurKey == meta.DurKey;
+                                           prev.DurKey == meta.DurKey &&
+                                           prev.TagKey == meta.TagKey;
                         if (contentSame && prev.X == meta.X && prev.Y == meta.Y && prev.Rot == meta.Rot)
                         {
                             if (prev.IconKey != meta.IconKey && !meta.Unknown)
@@ -1089,6 +1737,79 @@ namespace FastMenu
             return true;
         }
 
+        public static bool HideAllLockButtons
+        {
+            get => PlayerPrefs.GetInt("FastMenu_InRaidHideLocks", 1) == 1;
+            set
+            {
+                PlayerPrefs.SetInt("FastMenu_InRaidHideLocks", value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
+
+        private readonly List<GameObject> _subLockButtons = new();
+        private readonly List<CanvasGroup> _subWindowCanvasGroups = new();
+        private Vector2 _lmbDownPos;
+        private Vector2 _lastCyclePos;
+        private int _cycleIdx;
+
+        private void RefreshAllLockButtonsVisibility()
+        {
+            bool hide = HideAllLockButtons;
+            for (int i = _subLockButtons.Count - 1; i >= 0; i--)
+            {
+                if (_subLockButtons[i] == null) { _subLockButtons.RemoveAt(i); continue; }
+                _subLockButtons[i].SetActive(!hide);
+            }
+            for (int i = _subWindowCanvasGroups.Count - 1; i >= 0; i--)
+            {
+                if (_subWindowCanvasGroups[i] == null) { _subWindowCanvasGroups.RemoveAt(i); continue; }
+                _subWindowCanvasGroups[i].alpha = hide ? 1f : 0.38f;
+            }
+            if (hide)
+                InRaidOverlayEditFrame.RestoreAllSortingOrders();
+            InRaidOverlayEditFrame.RefreshAll();
+        }
+
+        private void CycleWindowUnderCursor(Vector2 screenPos)
+        {
+            var candidates = new List<(RectTransform Rt, InRaidOverlayEditFrame? Overlay)>();
+            foreach (var kv in _subWindowRts)
+            {
+                if (kv.Value != null && kv.Value.gameObject.activeInHierarchy &&
+                    RectTransformUtility.RectangleContainsScreenPoint(kv.Value, screenPos, null))
+                {
+                    candidates.Add((kv.Value, null));
+                }
+            }
+            foreach (var ov in InRaidOverlayEditFrame.GetAllActiveUnderPoint(screenPos))
+                candidates.Add((ov.RootRt, ov));
+
+            if (candidates.Count == 0) return;
+
+            // Stable ordering by instance ID so cycling is deterministic
+            candidates.Sort((a, b) => a.Rt.GetInstanceID().CompareTo(b.Rt.GetInstanceID()));
+
+            if (candidates.Count == 1)
+                _cycleIdx = 0;
+            else if (Vector2.Distance(screenPos, _lastCyclePos) <= 14f)
+                _cycleIdx = (_cycleIdx + 1) % candidates.Count;
+            else
+                _cycleIdx = 0;
+            _lastCyclePos = screenPos;
+
+            var chosen = candidates[_cycleIdx];
+            InRaidOverlayEditFrame.RestoreAllSortingOrders();
+            if (chosen.Overlay != null)
+            {
+                chosen.Overlay.BringToFrontInEditMode();
+            }
+            else
+            {
+                chosen.Rt.SetAsLastSibling();
+            }
+        }
+
         private RectTransform CreateInRaidSubWindow(string winId, string title, Vector2 defaultPos, float w, float h, bool includeControls)
         {
             var panel = FastMenuWidgets.CreatePanel($"InRaidWin_{winId}", transform,
@@ -1106,6 +1827,9 @@ namespace FastMenu
             prt.anchoredPosition = pos;
             prt.sizeDelta = new Vector2(w, h + 28f);
             _subWindowRts[winId] = prt;
+            var cg = panel.GetComponent<CanvasGroup>() ?? panel.AddComponent<CanvasGroup>();
+            cg.alpha = HideAllLockButtons ? 1f : 0.38f;
+            _subWindowCanvasGroups.Add(cg);
             panel.AddComponent<BringWindowToFrontOnDown>().TargetWindow = prt;
 
             var header = FastMenuWidgets.CreatePanel("Header", panel.transform,
@@ -1123,15 +1847,17 @@ namespace FastMenu
             dh.OnDragEnded = SaveSubWindowPositions;
 
             FastMenuWidgets.CreateText(header.transform, _font, title, 11f,
-                new Vector2(0.03f, 0f), new Vector2(includeControls ? 0.36f : 0.86f, 1f),
+                new Vector2(0.02f, 0f), new Vector2(includeControls ? 0.28f : 0.86f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
             float lockRightOffset = includeControls ? -27f : -3f;
+            Color lockBtnLockedCol = new Color(0.05f, 0.055f, 0.06f, 0.98f);
+            Color lockBtnUnlockedCol = FastMenuWidgets.BtnDanger;
             TextMeshProUGUI? lockTxt = null;
             Image? lockBg = null;
             var lockBtn = FastMenuWidgets.CreateButton(header.transform, _font, isLocked ? "🔒" : "🔓", 10.5f,
-                isLocked ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
-                isLocked ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim, () =>
+                isLocked ? lockBtnLockedCol : lockBtnUnlockedCol,
+                isLocked ? FastMenuWidgets.TextGold : Color.white, () =>
                 {
                     bool next = !dh.IsLocked;
                     dh.IsLocked = next;
@@ -1140,10 +1866,10 @@ namespace FastMenu
                     if (lockTxt != null)
                     {
                         lockTxt.text = next ? "🔒" : "🔓";
-                        lockTxt.color = next ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim;
+                        lockTxt.color = next ? FastMenuWidgets.TextGold : Color.white;
                     }
                     if (lockBg != null)
-                        lockBg.color = next ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                        lockBg.color = next ? lockBtnLockedCol : lockBtnUnlockedCol;
                 });
             lockTxt = lockBtn.GetComponentInChildren<TextMeshProUGUI>();
             lockBg = lockBtn.GetComponent<Image>();
@@ -1153,6 +1879,8 @@ namespace FastMenu
             lrt.pivot = new Vector2(1f, 0.5f);
             lrt.offsetMin = new Vector2(lockRightOffset - 22f, 0f);
             lrt.offsetMax = new Vector2(lockRightOffset, 0f);
+            _subLockButtons.Add(lockBtn.gameObject);
+            if (HideAllLockButtons) lockBtn.gameObject.SetActive(false);
 
             if (includeControls)
             {
@@ -1174,8 +1902,8 @@ namespace FastMenu
                 c3drt.anchorMin = new Vector2(1f, 0.1f);
                 c3drt.anchorMax = new Vector2(1f, 0.9f);
                 c3drt.pivot = new Vector2(1f, 0.5f);
-                c3drt.offsetMin = new Vector2(-284f, 0f);
-                c3drt.offsetMax = new Vector2(-252f, 0f);
+                c3drt.offsetMin = new Vector2(-237f, 0f);
+                c3drt.offsetMax = new Vector2(-208f, 0f);
 
                 var quickToggleBtn = FastMenuWidgets.CreateButton(header.transform, _font,
                     Loc.T("ОБД", "QSL"), 9.5f, FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
@@ -1187,32 +1915,20 @@ namespace FastMenu
                 qtrt.anchorMin = new Vector2(1f, 0.1f);
                 qtrt.anchorMax = new Vector2(1f, 0.9f);
                 qtrt.pivot = new Vector2(1f, 0.5f);
-                qtrt.offsetMin = new Vector2(-248f, 0f);
-                qtrt.offsetMax = new Vector2(-174f, 0f);
+                qtrt.offsetMin = new Vector2(-202f, 0f);
+                qtrt.offsetMax = new Vector2(-170f, 0f);
 
-                bool tasksRight = InRaidTasksOverlay.IsRightSide;
-                Button? moveLeftBtn = null;
-                Button? moveRightBtn = null;
-
-                void RefreshSideButtons()
-                {
-                    bool right = InRaidTasksOverlay.IsRightSide;
-                    if (moveLeftBtn != null) moveLeftBtn.gameObject.SetActive(right);
-                    if (moveRightBtn != null) moveRightBtn.gameObject.SetActive(!right);
-                }
-
-                moveLeftBtn = FastMenuWidgets.CreateButton(header.transform, _font, "<", 10f,
-                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                var staminaToggleBtn = FastMenuWidgets.CreateButton(header.transform, _font,
+                    Loc.T("ВЫН", "STM"), 9.5f, FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     {
-                        InRaidTasksOverlay.SetRightSide(false);
-                        RefreshSideButtons();
+                        InRaidMinimalHud.ShowStaminaHud = !InRaidMinimalHud.ShowStaminaHud;
                     });
-                var mlrt = moveLeftBtn.GetComponent<RectTransform>();
-                mlrt.anchorMin = new Vector2(1f, 0.1f);
-                mlrt.anchorMax = new Vector2(1f, 0.9f);
-                mlrt.pivot = new Vector2(1f, 0.5f);
-                mlrt.offsetMin = new Vector2(-170f, 0f);
-                mlrt.offsetMax = new Vector2(-150f, 0f);
+                var strt = staminaToggleBtn.GetComponent<RectTransform>();
+                strt.anchorMin = new Vector2(1f, 0.1f);
+                strt.anchorMax = new Vector2(1f, 0.9f);
+                strt.pivot = new Vector2(1f, 0.5f);
+                strt.offsetMin = new Vector2(-167f, 0f);
+                strt.offsetMax = new Vector2(-135f, 0f);
 
                 var tasksToggleBtn = FastMenuWidgets.CreateButton(header.transform, _font,
                     Loc.Eft("TASKS", "ЗАДАЧИ", "TASKS"), 9.5f, FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
@@ -1224,23 +1940,35 @@ namespace FastMenu
                 ttrt.anchorMin = new Vector2(1f, 0.1f);
                 ttrt.anchorMax = new Vector2(1f, 0.9f);
                 ttrt.pivot = new Vector2(1f, 0.5f);
-                ttrt.offsetMin = new Vector2(-148f, 0f);
-                ttrt.offsetMax = new Vector2(-72f, 0f);
+                ttrt.offsetMin = new Vector2(-132f, 0f);
+                ttrt.offsetMax = new Vector2(-78f, 0f);
 
-                moveRightBtn = FastMenuWidgets.CreateButton(header.transform, _font, ">", 10f,
-                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                TextMeshProUGUI? hideLockTxt = null;
+                Image? hideLockBg = null;
+                bool hlInit = HideAllLockButtons;
+                var hideLocksBtn = FastMenuWidgets.CreateButton(header.transform, _font,
+                    Loc.T("БЛК", "LCK"), 8f,
+                    hlInit ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnNormal,
+                    hlInit ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextGold, () =>
                     {
-                        InRaidTasksOverlay.SetRightSide(true);
-                        RefreshSideButtons();
+                        bool next = !HideAllLockButtons;
+                        HideAllLockButtons = next;
+                        if (hideLockTxt != null)
+                            hideLockTxt.color = next ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextGold;
+                        if (hideLockBg != null)
+                            hideLockBg.color = next ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnNormal;
+                        RefreshAllLockButtonsVisibility();
                     });
-                var mrrt = moveRightBtn.GetComponent<RectTransform>();
-                mrrt.anchorMin = new Vector2(1f, 0.1f);
-                mrrt.anchorMax = new Vector2(1f, 0.9f);
-                mrrt.pivot = new Vector2(1f, 0.5f);
-                mrrt.offsetMin = new Vector2(-70f, 0f);
-                mrrt.offsetMax = new Vector2(-50f, 0f);
-
-                RefreshSideButtons();
+                hideLockTxt = hideLocksBtn.GetComponentInChildren<TextMeshProUGUI>();
+                hideLockBg = hideLocksBtn.GetComponent<Image>();
+                var hlrt = hideLocksBtn.GetComponent<RectTransform>();
+                hlrt.anchorMin = new Vector2(1f, 0.1f);
+                hlrt.anchorMax = new Vector2(1f, 0.9f);
+                hlrt.pivot = new Vector2(1f, 0.5f);
+                hlrt.offsetMin = new Vector2(-75f, 0f);
+                hlrt.offsetMax = new Vector2(-52f, 0f);
+                var rClick = hideLocksBtn.gameObject.AddComponent<InRaidRightClickTrigger>();
+                rClick.OnRightClick = ShowResetHudConfirmPopup;
 
                 var closeBtn = FastMenuWidgets.CreateButton(header.transform, _font, "X", 10.5f,
                     FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, CloseHUD);
@@ -1277,7 +2005,7 @@ namespace FastMenu
             ComputePocketsBounds(pockets, includeSpecialSlots: true, out pocketsW, out pocketsH);
 
             float gearW = 336f;
-            float gearH = 292f;
+            float gearH = InRaidMinimalHud.ShowAlwaysLimbHud ? 218f : 292f;
             float weapY = -(pocketsH + 8f);
             float weapW = Math.Max(302f, pocketsW) + 12f;
             float weapH = (pocketsH + 8f + 200f) + 4f;
@@ -1336,11 +2064,17 @@ namespace FastMenu
             float winH = Math.Clamp(Math.Max(48f, ph) + 40f, 88f, 520f);
 
             _lootPanelGo = FastMenuWidgets.CreatePanel("InRaidContainerLoot", transform,
-                new Vector2(0.5f, 0.62f), new Vector2(0.5f, 0.62f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.04f, 0.045f, 0.05f, 0.92f), FastMenuWidgets.BorderOlive);
             var lrt = _lootPanelGo.GetComponent<RectTransform>();
+            lrt.pivot = Vector2.zero;
             lrt.sizeDelta = new Vector2(winW, winH);
-            lrt.anchoredPosition = _savedLootPos ?? Vector2.zero;
+            if (_savedLootPos.HasValue)
+                lrt.anchoredPosition = _savedLootPos.Value;
+            else if (PlayerPrefs.HasKey("FastMenu_InRaid_Loot_X"))
+                lrt.anchoredPosition = new Vector2(PlayerPrefs.GetFloat("FastMenu_InRaid_Loot_X"), PlayerPrefs.GetFloat("FastMenu_InRaid_Loot_Y"));
+            else
+                lrt.anchoredPosition = new Vector2(1920f - winW - 12f, 1080f - winH - 10f);
 
             var header = FastMenuWidgets.CreatePanel("Header", _lootPanelGo.transform,
                 new Vector2(0f, 1f), new Vector2(1f, 1f),
@@ -1351,7 +2085,14 @@ namespace FastMenu
             hrt.offsetMax = Vector2.zero;
             var ldh = header.AddComponent<CustomWindowDragHeader>();
             ldh.TargetWindow = lrt;
-            ldh.OnDragEnded = SaveSubWindowPositions;
+            ldh.OnDragEnded = () =>
+            {
+                if (lrt == null) return;
+                _savedLootPos = lrt.anchoredPosition;
+                PlayerPrefs.SetFloat("FastMenu_InRaid_Loot_X", lrt.anchoredPosition.x);
+                PlayerPrefs.SetFloat("FastMenu_InRaid_Loot_Y", lrt.anchoredPosition.y);
+                PlayerPrefs.Save();
+            };
             _lootPanelGo.AddComponent<BringWindowToFrontOnDown>().TargetWindow = lrt;
 
             FastMenuWidgets.CreateText(header.transform, _font, loot.LocalizedName(), 12f,
@@ -1391,19 +2132,20 @@ namespace FastMenu
             float weapW = Math.Max(302f, pocketsW) + 12f;
             float weapH = (pocketsH + 8f + 200f) + 4f;
 
-            float topY = Math.Max(390f, 1080f - Math.Max(gearH, weapH) - 36f);
-            float curX = 12f;
             float gap = 8f;
+            float enemyGearX = 1920f - gearW - 12f;
+            float enemyGearY = 1080f - (gearH + 28f) - 10f;
+            float enemyWeapX = 1920f - weapW - 12f;
+            float enemyWeapY = enemyGearY - (weapH + 28f) - gap;
 
-            // 1. Enemy Gear + clickable Rig & Backpack slots
-            var enemyGearBody = CreateInRaidSubWindow("EnemyGear", Loc.T("ЭКИПИРОВКА ВРАГА", "ENEMY GEAR"), new Vector2(curX, topY), gearW, gearH, includeControls: false);
+            // 1. Enemy Gear + clickable Rig & Backpack slots (top-right corner)
+            var enemyGearBody = CreateInRaidSubWindow("EnemyGear", Loc.T("ЭКИПИРОВКА ВРАГА", "ENEMY GEAR"), new Vector2(enemyGearX, enemyGearY), gearW, gearH, includeControls: false);
             BuildGearBlock(enemyGearBody, enemyEquip, 0f, showHp: false);
             CreateEquipSlot(enemyGearBody, enemyEquip, Loc.Eft("TACTICAL RIG", "РАЗГРУЗКА", "TACTICAL RIG"), EquipmentSlot.TacticalVest, 4f, -214f, 2, 2);
             CreateEquipSlot(enemyGearBody, enemyEquip, Loc.Eft("BACKPACK", "РЮКЗАК", "BACKPACK"), EquipmentSlot.Backpack, 114f, -214f, 2, 2);
-            curX += gearW + gap;
 
-            // 2. Enemy Weapons & Pockets
-            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", Loc.T("ОРУЖИЕ И КАРМАНЫ ВРАГА", "ENEMY WEAPONS & POCKETS"), new Vector2(curX, topY), weapW, weapH, includeControls: false);
+            // 2. Enemy Weapons & Pockets (directly below Enemy Gear)
+            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", Loc.T("ОРУЖИЕ И КАРМАНЫ ВРАГА", "ENEMY WEAPONS & POCKETS"), new Vector2(enemyWeapX, enemyWeapY), weapW, weapH, includeControls: false);
             BuildPocketsBlock(enemyWeapBody, pockets, 0f, 0f, includeSpecialSlots: false);
             CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, weapY, 4, 2);
             CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, weapY, 2, 2);
@@ -1463,6 +2205,61 @@ namespace FastMenu
                 sumTxt.raycastTarget = false;
                 _liveSummaryHpTxt = sumTxt;
 
+                bool showMapBtn = false;
+                bool showFloorBtn = FastMenuPlugin.GetFloorVicinityMode() != 0;
+                if (showMapBtn && showFloorBtn)
+                {
+                    var mapBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.T("КАРТА", "MAP"), 8.5f,
+                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ToggleInRaidMapWindow);
+                    var mbrt = mapBtn.GetComponent<RectTransform>();
+                    mbrt.anchorMin = new Vector2(0f, 1f);
+                    mbrt.anchorMax = new Vector2(0f, 1f);
+                    mbrt.pivot = new Vector2(0f, 1f);
+                    mbrt.anchoredPosition = new Vector2(baseX + 224f, -173f);
+                    mbrt.sizeDelta = new Vector2(50f, 18f);
+
+                    var floorBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.T("ПОЛ", "FLOOR"), 8.5f,
+                        _floorVicinityMode ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                        FastMenuWidgets.TextGold, () =>
+                        {
+                            SetFloorVicinityMode(!_floorVicinityMode);
+                            RebuildAll();
+                        });
+                    var fbrt = floorBtn.GetComponent<RectTransform>();
+                    fbrt.anchorMin = new Vector2(0f, 1f);
+                    fbrt.anchorMax = new Vector2(0f, 1f);
+                    fbrt.pivot = new Vector2(0f, 1f);
+                    fbrt.anchoredPosition = new Vector2(baseX + 276f, -173f);
+                    fbrt.sizeDelta = new Vector2(50f, 18f);
+                }
+                else if (showMapBtn)
+                {
+                    var mapBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.T("КАРТА", "MAP"), 8.5f,
+                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ToggleInRaidMapWindow);
+                    var mbrt = mapBtn.GetComponent<RectTransform>();
+                    mbrt.anchorMin = new Vector2(0f, 1f);
+                    mbrt.anchorMax = new Vector2(0f, 1f);
+                    mbrt.pivot = new Vector2(0f, 1f);
+                    mbrt.anchoredPosition = new Vector2(baseX + 224f, -173f);
+                    mbrt.sizeDelta = new Vector2(102f, 18f);
+                }
+                else if (showFloorBtn)
+                {
+                    var floorBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.T("ПОЛ", "FLOOR"), 8.5f,
+                        _floorVicinityMode ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                        FastMenuWidgets.TextGold, () =>
+                        {
+                            SetFloorVicinityMode(!_floorVicinityMode);
+                            RebuildAll();
+                        });
+                    var fbrt = floorBtn.GetComponent<RectTransform>();
+                    fbrt.anchorMin = new Vector2(0f, 1f);
+                    fbrt.anchorMax = new Vector2(0f, 1f);
+                    fbrt.pivot = new Vector2(0f, 1f);
+                    fbrt.anchoredPosition = new Vector2(baseX + 224f, -173f);
+                    fbrt.sizeDelta = new Vector2(102f, 18f);
+                }
+
                 TextMeshProUGUI? hpHudTxt = null;
                 Image? hpHudImg = null;
                 string GetHpHudLabel(bool on) => on ? Loc.T("ХП HUD: ВКЛ", "HP HUD: ON") : Loc.T("ХП HUD: ВЫКЛ", "HP HUD: OFF");
@@ -1472,6 +2269,15 @@ namespace FastMenu
                     {
                         bool next = !InRaidMinimalHud.ShowAlwaysLimbHud;
                         InRaidMinimalHud.ShowAlwaysLimbHud = next;
+                        float deltaH = next ? 74f : -74f;
+                        if (_subWindowRts.TryGetValue("Gear", out var gearWinRt) && gearWinRt != null)
+                        {
+                            var p = gearWinRt.anchoredPosition + new Vector2(0f, deltaH);
+                            _savedSubPositions["Gear"] = p;
+                            PlayerPrefs.SetFloat("FastMenu_InRaid_Gear_X", p.x);
+                            PlayerPrefs.SetFloat("FastMenu_InRaid_Gear_Y", p.y);
+                            PlayerPrefs.Save();
+                        }
                         if (hpHudTxt != null)
                         {
                             hpHudTxt.text = GetHpHudLabel(next);
@@ -1479,6 +2285,7 @@ namespace FastMenu
                         }
                         if (hpHudImg != null)
                             hpHudImg.color = next ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                        RebuildAll();
                     });
                 hpHudTxt = hpHudBtn.GetComponentInChildren<TextMeshProUGUI>();
                 hpHudImg = hpHudBtn.GetComponent<Image>();
@@ -1486,16 +2293,473 @@ namespace FastMenu
                 hbrt.anchorMin = new Vector2(0f, 1f);
                 hbrt.anchorMax = new Vector2(0f, 1f);
                 hbrt.pivot = new Vector2(0f, 1f);
-                hbrt.anchoredPosition = new Vector2(baseX + 4f, -212f);
-                hbrt.sizeDelta = new Vector2(104f, 16f);
+                hbrt.anchoredPosition = new Vector2(baseX + 224f, -194f);
+                hbrt.sizeDelta = new Vector2(102f, 18f);
 
-                CreateHpBar(parent, EBodyPart.Head, Loc.T("ГОЛОВА", "HEAD"), baseX + 114f, -212f);
-                CreateHpBar(parent, EBodyPart.RightArm, Loc.T("П.РУКА", "R.ARM"), baseX + 4f, -238f);
-                CreateHpBar(parent, EBodyPart.Chest, Loc.T("ГРУДЬ", "THORAX"), baseX + 114f, -238f);
-                CreateHpBar(parent, EBodyPart.LeftArm, Loc.T("Л.РУКА", "L.ARM"), baseX + 224f, -238f);
-                CreateHpBar(parent, EBodyPart.RightLeg, Loc.T("П.НОГА", "R.LEG"), baseX + 4f, -264f);
-                CreateHpBar(parent, EBodyPart.Stomach, Loc.T("ЖИВОТ", "STOMACH"), baseX + 114f, -264f);
-                CreateHpBar(parent, EBodyPart.LeftLeg, Loc.T("Л.НОГА", "L.LEG"), baseX + 224f, -264f);
+                if (!InRaidMinimalHud.ShowAlwaysLimbHud)
+                {
+                    CreateHpBar(parent, EBodyPart.Head, Loc.T("ГОЛОВА", "HEAD"), baseX + 114f, -216f);
+                    CreateHpBar(parent, EBodyPart.RightArm, Loc.T("П.РУКА", "R.ARM"), baseX + 4f, -240f);
+                    CreateHpBar(parent, EBodyPart.Chest, Loc.T("ГРУДЬ", "THORAX"), baseX + 114f, -240f);
+                    CreateHpBar(parent, EBodyPart.LeftArm, Loc.T("Л.РУКА", "L.ARM"), baseX + 224f, -240f);
+                    CreateHpBar(parent, EBodyPart.RightLeg, Loc.T("П.НОГА", "R.LEG"), baseX + 4f, -266f);
+                    CreateHpBar(parent, EBodyPart.Stomach, Loc.T("ЖИВОТ", "STOMACH"), baseX + 114f, -266f);
+                    CreateHpBar(parent, EBodyPart.LeftLeg, Loc.T("Л.НОГА", "L.LEG"), baseX + 224f, -266f);
+                }
+            }
+        }
+
+        private void ToggleInRaidMapWindow()
+        {
+            if (_inRaidMapWinGo != null)
+            {
+                bool next = !_inRaidMapWinGo.activeSelf;
+                _inRaidMapWinGo.SetActive(next);
+                if (next)
+                {
+                    _inRaidMapWinGo.transform.SetAsLastSibling();
+                    _inRaidMapView?.Refresh();
+                }
+                return;
+            }
+
+            _inRaidMapWinGo = FastMenuWidgets.CreatePanel("InRaidPencilMapWindow", transform,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.05f, 0.055f, 0.06f, 0.98f), FastMenuWidgets.BorderOlive);
+            var wrt = _inRaidMapWinGo.GetComponent<RectTransform>();
+            wrt.sizeDelta = new Vector2(780f, 600f);
+            wrt.anchoredPosition = Vector2.zero;
+
+            var drag = _inRaidMapWinGo.AddComponent<DevToolsDragBar>();
+            drag.TargetWindow = wrt;
+
+            _inRaidMapView = _inRaidMapWinGo.AddComponent<CustomPencilMapView>();
+            _inRaidMapView.Init(transform, _font, inRaidMode: true, onClose: () =>
+            {
+                if (_inRaidMapWinGo != null) _inRaidMapWinGo.SetActive(false);
+            });
+            _inRaidMapWinGo.transform.SetAsLastSibling();
+        }
+
+        private static bool HasLineOfSightToLootItem(GameWorld gw, Player mp, EFT.Interactive.LootItem li)
+        {
+            Vector3 cam = Camera.main != null ? Camera.main.transform.position : (mp.Position + Vector3.up * 1.48f);
+            Vector3 chest = mp.Position + Vector3.up * 0.88f;
+            Vector3 targetLow = li.transform.position + Vector3.up * 0.06f;
+            Vector3 targetHigh = li.transform.position + Vector3.up * 0.18f;
+            int mask = (int)GameWorld.LootMaskObstruction;
+            if (mask == 0) mask = ~0;
+
+            bool RayBlocked(Vector3 from, Vector3 to)
+            {
+                if (!Physics.Linecast(from, to, out var hit, mask, QueryTriggerInteraction.Ignore))
+                    return false;
+                if (hit.collider == null) return false;
+                var ht = hit.collider.transform;
+                if (ht == li.transform || ht.IsChildOf(li.transform) || li.transform.IsChildOf(ht))
+                    return false;
+                var mpTr = mp.Transform?.Original;
+                if (mpTr != null && (ht == mpTr || ht.IsChildOf(mpTr) || mpTr.IsChildOf(ht)))
+                    return false;
+                return true;
+            }
+
+            return !RayBlocked(cam, targetLow) || !RayBlocked(cam, targetHigh) || !RayBlocked(chest, targetHigh);
+        }
+
+        private static bool IsFloorItemReachableFromCamera(Player mp, EFT.Interactive.LootItem li)
+        {
+            Vector3 camPos = Camera.main != null
+                ? Camera.main.transform.position
+                : (mp.Position + Vector3.up * 1.48f);
+            float vanillaReach = 1.35f;
+            try
+            {
+                if (EFTHardSettings.Instance != null && EFTHardSettings.Instance.LOOT_RAYCAST_DISTANCE > 0.2f)
+                    vanillaReach = EFTHardSettings.Instance.LOOT_RAYCAST_DISTANCE;
+            }
+            catch { }
+            float dist = Vector3.Distance(camPos, li.transform.position + Vector3.up * 0.05f);
+            return dist <= vanillaReach + 0.15f;
+        }
+
+        private bool IsFloorLootItemReady(GameWorld gw, Player mp, EFT.Interactive.LootItem? li, Vector3 pPos, bool updateMotion, out float distSq)
+        {
+            distSq = 0f;
+            if (li == null || !li.gameObject.activeInHierarchy || li.Item == null) return false;
+            if (li is EFT.Interactive.Corpse || li.Item is InventoryEquipment) return false;
+            if (_invController != null && (li.Item.Owner == _invController || li.Item.IsChildOf(_invController.Inventory.Equipment)))
+            {
+                _pickedUpFloorItemIds.Add(li.Item.Id);
+                try { gw.DestroyLoot(li); } catch { }
+                return false;
+            }
+            if (_pickedUpFloorItemIds.Contains(li.Item.Id)) return false;
+
+            Vector3 lp = li.transform.position;
+            if (Mathf.Abs(lp.y - pPos.y) > 1.8f) return false;
+            float dx = lp.x - pPos.x;
+            float dz = lp.z - pPos.z;
+            distSq = dx * dx + dz * dz;
+            if (distSq > 2.25f * 2.25f) return false;
+
+            if (_floorItemMotion.TryGetValue(li.Item.Id, out var prev))
+            {
+                if ((lp - prev.Pos).sqrMagnitude > 0.0004f)
+                {
+                    if (updateMotion) _floorItemMotion[li.Item.Id] = (lp, 0);
+                    return false;
+                }
+                int stable = Math.Min(prev.StableCount + (updateMotion ? 1 : 0), 10);
+                if (updateMotion) _floorItemMotion[li.Item.Id] = (lp, stable);
+                if (stable < 1) return false;
+            }
+            else
+            {
+                bool isStaticWorldLoot = li.LastOwner == null;
+                if (updateMotion) _floorItemMotion[li.Item.Id] = (lp, isStaticWorldLoot ? 1 : 0);
+                if (!isStaticWorldLoot) return false;
+            }
+
+            return HasLineOfSightToLootItem(gw, mp, li);
+        }
+
+        private int ComputeNearbyFloorSignature(GameWorld? gw, Player? mp)
+        {
+            if (gw?.LootItems == null || mp == null) return 0;
+            Vector3 pPos = mp.Position;
+            unchecked
+            {
+                int hash = 17;
+                for (int i = 0; i < gw.LootItems.Count; i++)
+                {
+                    var li = gw.LootItems.GetByIndex(i);
+                    if (!IsFloorLootItemReady(gw, mp, li, pPos, updateMotion: true, out _)) continue;
+                    bool reach = IsFloorItemReachableFromCamera(mp, li!);
+                    hash = hash * 31 + li!.Item.Id.GetHashCode() + (reach ? 1 : 0);
+                }
+                return hash;
+            }
+        }
+
+        private void RefreshFloorVicinityPanelOnly()
+        {
+            if (_floorVicinityGo != null)
+            {
+                Destroy(_floorVicinityGo);
+                _floorVicinityGo = null;
+            }
+            _subWindowRts.Remove("FloorVicinity");
+            _floorSearchQueue.Clear();
+            _floorWorldPins.Clear();
+            _activeFloorReachable.Clear();
+            _floorSearchElapsed = 0f;
+
+            if (_floorVicinityMode && FastMenuPlugin.GetFloorVicinityMode() != 0)
+            {
+                BuildFloorVicinityPanel();
+                if (_floorVicinityGo != null) _floorVicinityGo.transform.SetAsLastSibling();
+                foreach (var cw in CustomInspectWindow.GetOpenWindows())
+                {
+                    if (cw != null) cw.transform.SetAsLastSibling();
+                }
+            }
+        }
+
+        private void BuildFloorVicinityPanel()
+        {
+            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            var mp = gw?.MainPlayer;
+            if (gw?.LootItems == null || mp == null) return;
+
+            _activeFloorReachable.Clear();
+            _floorWorldPins.Clear();
+            _lastFloorSig = ComputeNearbyFloorSignature(gw, mp);
+
+            Vector3 pPos = mp.Position;
+            var nearby = new List<(Item Item, bool Immediate, bool Reachable, float DistSq, Vector3 WorldPos)>();
+            for (int i = 0; i < gw.LootItems.Count; i++)
+            {
+                var li = gw.LootItems.GetByIndex(i);
+                if (!IsFloorLootItemReady(gw, mp, li, pPos, updateMotion: false, out float dSq)) continue;
+
+                bool reachable = IsFloorItemReachableFromCamera(mp, li!);
+                _activeFloorReachable[li!.Item.Id] = reachable;
+
+                bool playerDropped = PencilMapTracker.IsPlayerDroppedItem(li.Item) || li.LastOwner != null;
+                bool immediate = !FastMenuPlugin.FloorVicinityUseAttention.Value || playerDropped || _revealedFloorItemIds.Contains(li.Item.Id);
+                if (immediate) _revealedFloorItemIds.Add(li.Item.Id);
+                nearby.Add((li.Item, immediate, reachable, dSq, li.transform.position + Vector3.up * 0.08f));
+            }
+
+            // Reachable & revealed items first, then nearest
+            nearby.Sort((a, b) =>
+            {
+                int r = b.Reachable.CompareTo(a.Reachable);
+                if (r != 0) return r;
+                int imm = b.Immediate.CompareTo(a.Immediate);
+                return imm != 0 ? imm : a.DistSq.CompareTo(b.DistSq);
+            });
+
+            if (FastMenuPlugin.GetFloorVicinityMode() == 2)
+            {
+                BuildFloorWorldOverlayPins(nearby);
+                return;
+            }
+
+            // Compact 2D bin-packing without gaps; children parented directly to vrt so coordinates never drift
+            const float outerPad = 6f;
+            const float headerH = 24f;
+            var metaByItem = new Dictionary<Item, (bool Immediate, bool Reachable)>(nearby.Count);
+            var rawItems = new List<Item>(nearby.Count);
+            int maxW = 5;
+            foreach (var n in nearby)
+            {
+                rawItems.Add(n.Item);
+                metaByItem[n.Item] = (n.Immediate, n.Reachable);
+                int w = Math.Max(1, n.Item.CalculateCellSize().X);
+                if (w > maxW) maxW = w;
+            }
+
+            var packed = CustomDragState.PackItemsCompactly(rawItems, maxW, out int totalRows, out int maxUsedCol);
+            float contentW = nearby.Count == 0 ? 190f : Mathf.Max(155f, maxUsedCol * SubCell + outerPad * 2f);
+            float contentH = nearby.Count == 0 ? 44f : (totalRows * SubCell + outerPad * 2f);
+            Vector2 centerPos = new Vector2((1920f - contentW) * 0.5f, (1080f - (contentH + headerH)) * 0.5f);
+
+            string title = $"{Loc.T("РЯДОМ НА ПОЛУ", "NEARBY FLOOR")} ({nearby.Count})";
+            var bodyRt = CreateInRaidSubWindow("FloorVicinity", title, centerPos, contentW, contentH, includeControls: false);
+            var panelRt = bodyRt.parent as RectTransform;
+            if (panelRt == null) return;
+            panelRt.sizeDelta = new Vector2(contentW, contentH + headerH);
+            bodyRt.offsetMin = new Vector2(outerPad, outerPad);
+            bodyRt.offsetMax = new Vector2(-outerPad, -headerH);
+            _floorVicinityGo = panelRt.gameObject;
+
+            // Always allow dragging the Nearby Floor window freely anywhere (header or background)
+            PlayerPrefs.SetInt("FastMenu_InRaidLock_FloorVicinity", 0);
+            var bodyDrag = bodyRt.gameObject.AddComponent<CustomWindowDragHeader>();
+            bodyDrag.TargetWindow = panelRt;
+            bodyDrag.IsLocked = false;
+            bodyDrag.OnDragEnded = SaveSubWindowPositions;
+
+            var panelDrag = panelRt.gameObject.AddComponent<CustomWindowDragHeader>();
+            panelDrag.TargetWindow = panelRt;
+            panelDrag.IsLocked = false;
+            panelDrag.OnDragEnded = SaveSubWindowPositions;
+
+            var header = panelRt.Find("Header");
+            if (header != null)
+            {
+                var hdrDrag = header.GetComponent<CustomWindowDragHeader>();
+                if (hdrDrag != null) hdrDrag.IsLocked = false;
+
+                var closeBtn = FastMenuWidgets.CreateButton(header, _font, "X", 10.5f,
+                    FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () =>
+                    {
+                        SetFloorVicinityMode(false);
+                        if (_floorVicinityGo != null) Destroy(_floorVicinityGo);
+                        _floorVicinityGo = null;
+                        _subWindowRts.Remove("FloorVicinity");
+                        _floorSearchQueue.Clear();
+                    });
+                var crt = closeBtn.GetComponent<RectTransform>();
+                crt.anchorMin = new Vector2(1f, 0.1f);
+                crt.anchorMax = new Vector2(1f, 0.9f);
+                crt.pivot = new Vector2(1f, 0.5f);
+                float rightOff = HideAllLockButtons ? -3f : -27f;
+                crt.offsetMin = new Vector2(rightOff - 20f, 0f);
+                crt.offsetMax = new Vector2(rightOff, 0f);
+            }
+
+            if (nearby.Count == 0)
+            {
+                var emptyTxt = FastMenuWidgets.CreateText(bodyRt, _font,
+                    Loc.T("Рядом на полу пусто", "Nothing nearby on the floor"), 11f,
+                    Vector2.zero, Vector2.one,
+                    TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                emptyTxt.raycastTarget = false;
+                return;
+            }
+
+            foreach (var (it, gx, gy, gwCells, ghCells) in packed)
+            {
+                var (immediate, reachable) = metaByItem[it];
+                float iw = gwCells * SubCell;
+                float ih = ghCells * SubCell;
+                float ix = gx * SubCell;
+                float iy = gy * SubCell;
+
+                var cellHost = new GameObject($"FloorItem_{it.Id}", typeof(RectTransform), typeof(Image), typeof(Outline));
+                cellHost.transform.SetParent(bodyRt, false);
+                var chrt = cellHost.GetComponent<RectTransform>();
+                chrt.anchorMin = new Vector2(0f, 1f);
+                chrt.anchorMax = new Vector2(0f, 1f);
+                chrt.pivot = new Vector2(0f, 1f);
+                chrt.sizeDelta = new Vector2(iw, ih);
+                chrt.anchoredPosition = new Vector2(ix, -iy);
+                var cImg = cellHost.GetComponent<Image>();
+                cImg.color = FastMenuWidgets.SlotBg;
+                cImg.raycastTarget = false;
+                var cOutl = cellHost.GetComponent<Outline>();
+                cOutl.effectColor = FastMenuWidgets.BorderOlive;
+                cOutl.effectDistance = new Vector2(1f, -1f);
+
+                var itemCg = cellHost.AddComponent<CanvasGroup>();
+                itemCg.alpha = reachable ? 1f : 0.38f;
+                itemCg.blocksRaycasts = reachable;
+
+                if (immediate)
+                {
+                    var tileGo = SpawnTileItem(cellHost.transform, it);
+                    if (reachable) AttachFloorContainerDropZone(tileGo, it);
+                }
+                else
+                {
+                    var ph = FastMenuWidgets.CreateRect("FloorSearching", cellHost.transform, Vector2.zero, Vector2.one, new Color(0.05f, 0.055f, 0.06f, 0.95f));
+                    var qTxt = FastMenuWidgets.CreateText(ph.transform, _font, "?", 18f,
+                        new Vector2(0f, 0.16f), new Vector2(1f, 1f),
+                        TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+                    qTxt.raycastTarget = false;
+
+                    var barBg = FastMenuWidgets.CreateRect("SearchBarBg", ph.transform,
+                        new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.18f), new Color(0.12f, 0.12f, 0.12f, 1f));
+                    barBg.GetComponent<Image>().raycastTarget = false;
+
+                    var fillGo = FastMenuWidgets.CreateRect("Fill", barBg.transform,
+                        Vector2.zero, new Vector2(0f, 1f), FastMenuWidgets.TextGold);
+                    fillGo.GetComponent<Image>().raycastTarget = false;
+
+                    _floorSearchQueue.Add((it, cellHost, ph, fillGo.GetComponent<RectTransform>(), reachable));
+                }
+            }
+        }
+
+        private void AttachFloorContainerDropZone(GameObject tileGo, Item targetItem)
+        {
+            if (tileGo == null || targetItem == null) return;
+            var dz = tileGo.AddComponent<CustomDropZone>();
+            dz.OnDropAction = _ =>
+            {
+                var dragged = CustomDragState.DraggedItem;
+                if (dragged == null || _invController == null || dragged == targetItem) return;
+                CustomDragState.TryDropOnItem(_invController, dragged, targetItem);
+            };
+        }
+
+        private void BuildFloorWorldOverlayPins(List<(Item Item, bool Immediate, bool Reachable, float DistSq, Vector3 WorldPos)> nearby)
+        {
+            var cam = Camera.main;
+            var root = FastMenuWidgets.CreateRect("InRaidFloorWorldOverlay", transform, Vector2.zero, Vector2.one, Color.clear);
+            root.GetComponent<Image>().raycastTarget = false;
+            _floorVicinityGo = root;
+
+            var canvas = GetComponent<Canvas>();
+            float scale = canvas != null && canvas.scaleFactor > 0.01f ? canvas.scaleFactor : 1f;
+
+            // Render larger items first so smaller items always sit on top and stay clickable
+            var orderedPins = nearby
+                .OrderByDescending(n =>
+                {
+                    var sz = n.Item.CalculateCellSize();
+                    return Math.Max(1, sz.X) * Math.Max(1, sz.Y);
+                })
+                .ThenBy(n => n.Reachable ? 1 : 0)
+                .ToList();
+
+            foreach (var (it, immediate, reachable, _, worldPos) in orderedPins)
+            {
+                Vector3 sp = cam != null ? cam.WorldToScreenPoint(worldPos) : new Vector3(0f, 0f, -1f);
+                bool vis = cam != null && sp.z > 0.1f;
+
+                var sz = it.CalculateCellSize();
+                float iw = Math.Max(1, sz.X) * SubCell * 0.88f;
+                float ih = Math.Max(1, sz.Y) * SubCell * 0.88f;
+
+                var cellHost = FastMenuWidgets.CreatePanel($"FloorWorldPin_{it.Id}", root.transform,
+                    Vector2.zero, Vector2.zero, FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+                var chrt = cellHost.GetComponent<RectTransform>();
+                chrt.pivot = new Vector2(0.5f, 0.5f);
+                chrt.sizeDelta = new Vector2(iw, ih);
+                if (vis) chrt.anchoredPosition = new Vector2(sp.x / scale, sp.y / scale);
+                cellHost.SetActive(vis);
+                cellHost.GetComponent<Image>().raycastTarget = false;
+                _floorWorldPins.Add((chrt, worldPos));
+
+                var itemCg = cellHost.AddComponent<CanvasGroup>();
+                itemCg.alpha = reachable ? 0.96f : 0.36f;
+                itemCg.blocksRaycasts = reachable;
+
+                if (immediate)
+                {
+                    var tileGo = SpawnTileItem(cellHost.transform, it);
+                    if (reachable) AttachFloorContainerDropZone(tileGo, it);
+                }
+                else
+                {
+                    var ph = FastMenuWidgets.CreateRect("FloorSearching", cellHost.transform, Vector2.zero, Vector2.one, new Color(0.05f, 0.055f, 0.06f, 0.95f));
+                    var qTxt = FastMenuWidgets.CreateText(ph.transform, _font, "?", 16f,
+                        new Vector2(0f, 0.16f), new Vector2(1f, 1f),
+                        TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+                    qTxt.raycastTarget = false;
+
+                    var barBg = FastMenuWidgets.CreateRect("SearchBarBg", ph.transform,
+                        new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.18f), new Color(0.12f, 0.12f, 0.12f, 1f));
+                    barBg.GetComponent<Image>().raycastTarget = false;
+
+                    var fillGo = FastMenuWidgets.CreateRect("Fill", barBg.transform,
+                        Vector2.zero, new Vector2(0f, 1f), FastMenuWidgets.TextGold);
+                    fillGo.GetComponent<Image>().raycastTarget = false;
+
+                    _floorSearchQueue.Add((it, cellHost, ph, fillGo.GetComponent<RectTransform>(), reachable));
+                }
+            }
+        }
+
+        private void UpdateFloorWorldPins()
+        {
+            if (_floorWorldPins.Count == 0) return;
+            var cam = Camera.main;
+            if (cam == null) return;
+            var canvas = GetComponent<Canvas>();
+            float scale = canvas != null && canvas.scaleFactor > 0.01f ? canvas.scaleFactor : 1f;
+            for (int i = 0; i < _floorWorldPins.Count; i++)
+            {
+                var (rt, wp) = _floorWorldPins[i];
+                if (rt == null) continue;
+                Vector3 sp = cam.WorldToScreenPoint(wp);
+                bool vis = sp.z > 0.1f;
+                if (rt.gameObject.activeSelf != vis) rt.gameObject.SetActive(vis);
+                if (vis) rt.anchoredPosition = new Vector2(sp.x / scale, sp.y / scale);
+            }
+        }
+
+        private void TickFloorVicinitySearch()
+        {
+            if (_floorSearchQueue.Count == 0 || FastMenuPlugin.GetFloorVicinityMode() == 0) return;
+            var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+            int attLvl = mp?.Skills?.Attention?.Level ?? 0;
+            float dur = FastMenuPlugin.FloorVicinityUseAttention.Value
+                ? Mathf.Lerp(1.65f, 0.30f, Mathf.Clamp01(attLvl / 51f))
+                : 0.01f;
+
+            _floorSearchElapsed += Time.unscaledDeltaTime;
+            var entry = _floorSearchQueue[0];
+            if (entry.FillRt != null)
+                entry.FillRt.anchorMax = new Vector2(Mathf.Clamp01(_floorSearchElapsed / dur), 1f);
+
+            if (_floorSearchElapsed >= dur)
+            {
+                _floorSearchElapsed = 0f;
+                _floorSearchQueue.RemoveAt(0);
+                if (entry.Item != null)
+                    _revealedFloorItemIds.Add(entry.Item.Id);
+                if (entry.Placeholder != null)
+                    Destroy(entry.Placeholder);
+                if (entry.Host != null && entry.Item != null && entry.Item.CurrentAddress != null)
+                {
+                    var tileGo = SpawnTileItem(entry.Host.transform, entry.Item);
+                    if (entry.Reachable) AttachFloorContainerDropZone(tileGo, entry.Item);
+                }
             }
         }
 
@@ -1526,15 +2790,8 @@ namespace FastMenu
             var capturedPart = part;
             bg.AddComponent<CustomDropZone>().OnDropAction = _ =>
             {
-                if (CustomDragState.DraggedItem is EFT.InventoryLogic.Meds med && _healthController != null)
-                {
-                    var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
-                    if (mp != null && _healthController.CanApplyItem(med, capturedPart))
-                    {
-                        CustomDragState.EndDrag();
-                        try { mp.SetInHands(med, capturedPart, 1, null); } catch { }
-                    }
-                }
+                if (CustomDragState.DraggedItem is EFT.InventoryLogic.Meds med)
+                    InRaidMinimalHud.TryApplyMedToLimb(med, capturedPart);
             };
         }
 
@@ -1624,9 +2881,20 @@ namespace FastMenu
                     {
                         var dragged = CustomDragState.DraggedItem;
                         if (dragged != null && CustomDragState.TryMove(_invController, dragged, captured.CreateItemAddress()))
+                        {
+                            CustomDragState.EndDrag();
+                            MarkDirtyIfOpen();
                             RebuildAll();
+                        }
                     };
-                    if (sp.ContainedItem != null) SpawnTileItem(sGo.transform, sp.ContainedItem);
+                    int spTrackedIdx = _trackedSlots.Count;
+                    _trackedSlots.Add((captured, captured.ContainedItem?.Id, GetItemIconSignature(captured.ContainedItem), null));
+                    if (sp.ContainedItem != null)
+                    {
+                        var spTileGo = SpawnTileItem(sGo.transform, sp.ContainedItem);
+                        var spIconImg = spTileGo.GetComponent<CustomDraggableItem>()?.IconImage;
+                        _trackedSlots[spTrackedIdx] = (captured, sp.ContainedItem.Id, GetItemIconSignature(sp.ContainedItem), spIconImg);
+                    }
                     x += SubCell + 4f;
                 }
             }
@@ -1696,6 +2964,15 @@ namespace FastMenu
                 {
                     var dragged = CustomDragState.DraggedItem;
                     if (dragged == null || slot == null) return;
+                    if (FastMenuPlugin.EnableMultiSelectAndSwap.Value && !CustomDragState.IsSplitDrag && CustomDragState.DraggedGroup.Count > 1)
+                    {
+                        if (slot.ContainedItem is CompoundItem grpContainer && grpContainer.Grids != null && grpContainer.Grids.Length > 0)
+                        {
+                            if (CustomDragState.TryDropGroupOnContainer(_invController, CustomDragState.DraggedGroup.ToList(), grpContainer))
+                                RebuildAll();
+                        }
+                        return;
+                    }
                 if (slot.ContainedItem == null)
                 {
                     if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
@@ -1759,7 +3036,8 @@ namespace FastMenu
             {
                 var tileGo = SpawnTileItem(itemHost.transform, slot.ContainedItem);
                 var contained = slot.ContainedItem;
-                _trackedSlots[trackedIdx] = (slot, contained.Id, GetItemIconSignature(contained), tileGo.GetComponent<Image>());
+                var iconImg = tileGo.GetComponent<CustomDraggableItem>()?.IconImage;
+                _trackedSlots[trackedIdx] = (slot, contained.Id, GetItemIconSignature(contained), iconImg);
                 if (equip == _lootItem && (slotType == EquipmentSlot.TacticalVest || slotType == EquipmentSlot.Backpack))
                 {
                     var btn = tileGo.AddComponent<Button>();
@@ -2094,6 +3372,12 @@ namespace FastMenu
                 if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(grt, ped.position, ped.pressEventCamera, out var lp))
                     return;
                 var (tx, ty) = CustomDragState.ComputeTopLeftCell(lp, SubCell, capturedGrid.GridWidth, capturedGrid.GridHeight, dragged, CustomDragState.DragRotation);
+                if (FastMenuPlugin.EnableMultiSelectAndSwap.Value && !CustomDragState.IsSplitDrag && CustomDragState.DraggedGroup.Count > 1)
+                {
+                    if (CustomDragState.TryDropGroupOnGrid(_invController, CustomDragState.DraggedGroup.ToList(), capturedGrid, tx, ty, CustomDragState.DragRotation))
+                        RebuildAll();
+                    return;
+                }
                 var addr = capturedGrid.CreateItemAddress(new LocationInGrid(tx, ty, CustomDragState.DragRotation));
                 if (CustomDragState.TryMove(_invController, dragged, addr, skipRefresh: true))
                 {
@@ -2101,6 +3385,391 @@ namespace FastMenu
                         RebuildAll();
                 }
             };
+        }
+    }
+
+    internal sealed class InRaidRightClickTrigger : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
+    {
+        public Action? OnRightClick;
+        public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right)
+                OnRightClick?.Invoke();
+        }
+    }
+
+    internal sealed class FloorWorldQuickLootClick : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
+    {
+        public Action? OnSimpleClick;
+        public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Left && !eventData.dragging &&
+                !Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift))
+            {
+                OnSimpleClick?.Invoke();
+            }
+        }
+    }
+
+    internal class TasksDragMoveHandle : MonoBehaviour, UnityEngine.EventSystems.IBeginDragHandler, UnityEngine.EventSystems.IDragHandler, UnityEngine.EventSystems.IEndDragHandler
+    {
+        public RectTransform? Target;
+        public bool IsLocked;
+        public Action? OnMoved;
+        public Action? OnMoveEnd;
+        private Vector2 _startPos;
+        private Vector2 _startMouse;
+
+        internal static Vector2 GetCanvasSize(Component? comp)
+        {
+            var c = comp != null ? comp.GetComponentInParent<Canvas>() : null;
+            if (c != null && c.rootCanvas != null && c.rootCanvas.GetComponent<RectTransform>() is RectTransform crt && crt.rect.width > 10f && crt.rect.height > 10f)
+                return crt.rect.size;
+            return new Vector2(1920f, 1080f);
+        }
+
+        private float GetScale()
+        {
+            var c = GetComponentInParent<Canvas>();
+            return c != null && c.scaleFactor > 0.01f ? c.scaleFactor : 1f;
+        }
+
+        public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (IsLocked || Target == null) return;
+            _startPos = Target.anchoredPosition;
+            _startMouse = eventData.position;
+        }
+
+        public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (IsLocked || Target == null) return;
+            float s = GetScale();
+            Vector2 canvasSz = GetCanvasSize(Target);
+            Vector2 delta = (eventData.position - _startMouse) / s;
+            float w = Target.sizeDelta.x;
+            float h = Target.sizeDelta.y;
+            float maxX = Math.Max(0f, canvasSz.x - w);
+            float maxY = Math.Max(h, canvasSz.y);
+            float nx = Mathf.Clamp(_startPos.x + delta.x, 0f, maxX);
+            float ny = Mathf.Clamp(_startPos.y + delta.y, h, maxY);
+            Target.anchoredPosition = new Vector2(nx, ny);
+            OnMoved?.Invoke();
+        }
+
+        public void OnEndDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (!IsLocked) OnMoveEnd?.Invoke();
+        }
+    }
+
+    internal class TasksResizeHandle : MonoBehaviour, UnityEngine.EventSystems.IBeginDragHandler, UnityEngine.EventSystems.IDragHandler, UnityEngine.EventSystems.IEndDragHandler
+    {
+        public RectTransform? Target;
+        public RectTransform? ScaleContent;
+        public Vector2 BaseContentSize;
+        public Vector2 MinSize = new Vector2(180f, 34f);
+        public Vector2 MaxSize = new Vector2(1200f, 900f);
+        public bool IsLocked;
+        public Action? OnResized;
+        public Action? OnResizeEnd;
+        private Vector2 _startSize;
+        private Vector2 _startMouse;
+
+        private float GetScale()
+        {
+            var c = GetComponentInParent<Canvas>();
+            return c != null && c.scaleFactor > 0.01f ? c.scaleFactor : 1f;
+        }
+
+        public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (IsLocked || Target == null) return;
+            _startSize = Target.sizeDelta;
+            _startMouse = eventData.position;
+        }
+
+        public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (IsLocked || Target == null) return;
+            float s = GetScale();
+            Vector2 canvasSz = TasksDragMoveHandle.GetCanvasSize(Target);
+            Vector2 delta = (eventData.position - _startMouse) / s;
+            float maxW = Math.Max(MinSize.x, canvasSz.x - Target.anchoredPosition.x);
+            float maxH = Math.Max(MinSize.y, Target.anchoredPosition.y);
+            float nw = Mathf.Clamp(_startSize.x + delta.x, MinSize.x, Math.Min(MaxSize.x, maxW));
+            float nh = Mathf.Clamp(_startSize.y - delta.y, MinSize.y, Math.Min(MaxSize.y, maxH));
+            Target.sizeDelta = new Vector2(nw, nh);
+            if (ScaleContent != null && BaseContentSize.x > 1f && BaseContentSize.y > 1f)
+                ScaleContent.localScale = new Vector3(nw / BaseContentSize.x, nh / BaseContentSize.y, 1f);
+            OnResized?.Invoke();
+        }
+
+        public void OnEndDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (!IsLocked) OnResizeEnd?.Invoke();
+        }
+    }
+
+    internal sealed class InRaidOverlayEditFrame : MonoBehaviour
+    {
+        private static readonly List<InRaidOverlayEditFrame> _allFrames = new();
+        private RectTransform _rootRt = null!;
+        private Canvas? _ownerCanvas;
+        private int _baseSortingOrder;
+        private TasksDragMoveHandle? _dragMove;
+        private TasksResizeHandle? _resizeComp;
+        private GameObject _dragOverlayGo = null!;
+
+        public RectTransform RootRt => _rootRt;
+        private GameObject? _fontInputGo;
+        private GameObject _resizeHandleGo = null!;
+        private bool _lastEditOpen;
+        private bool _lastEditable;
+
+        public static int GetFontSize(string prefKey, int defaultFontSize, int minFont = 6, int maxFont = 36)
+            => Mathf.Clamp(PlayerPrefs.GetInt($"FastMenu_{prefKey}_Font", defaultFontSize), minFont, maxFont);
+
+        /// <summary>
+        /// Auto-resizes an overlay while keeping its nearest screen corner fixed (mirroring expansion inward)
+        /// and clamping strictly inside the screen bounds.
+        /// </summary>
+        public static void ResizePreservingCorner(RectTransform? rt, Vector2 newSize)
+        {
+            if (rt == null) return;
+            Vector2 canvasSz = TasksDragMoveHandle.GetCanvasSize(rt);
+            float oldW = rt.sizeDelta.x;
+            float oldH = rt.sizeDelta.y;
+            float oldX = rt.anchoredPosition.x;
+            float oldY = rt.anchoredPosition.y;
+
+            float newW = Mathf.Clamp(newSize.x, 40f, canvasSz.x);
+            float newH = Mathf.Clamp(newSize.y, 20f, canvasSz.y);
+
+            float centerX = oldX + oldW * 0.5f;
+            float centerY = oldY - oldH * 0.5f;
+
+            float newX = centerX >= canvasSz.x * 0.5f ? (oldX + oldW - newW) : oldX;
+            float newY = centerY < canvasSz.y * 0.5f ? (oldY - oldH + newH) : oldY;
+
+            newX = Mathf.Clamp(newX, 0f, Math.Max(0f, canvasSz.x - newW));
+            newY = Mathf.Clamp(newY, newH, Math.Max(newH, canvasSz.y));
+
+            rt.sizeDelta = new Vector2(newW, newH);
+            rt.anchoredPosition = new Vector2(newX, newY);
+        }
+
+        public static InRaidOverlayEditFrame Attach(
+            RectTransform rootRt,
+            TMP_FontAsset? font,
+            string prefKey,
+            string title,
+            Vector2 defaultPos,
+            Vector2 defaultSize,
+            Vector2 minSize,
+            Vector2 maxSize,
+            RectTransform? scaleContent = null,
+            Vector2? baseContentSize = null,
+            Action? onChanged = null,
+            int defaultFontSize = 12,
+            int minFont = 6,
+            int maxFont = 36,
+            Action<int>? onFontChanged = null,
+            bool preserveOwnBg = false)
+        {
+            if (prefKey == "Tasks" && PlayerPrefs.GetInt("FastMenu_TasksResetV2", 0) == 0)
+            {
+                PlayerPrefs.DeleteKey("FastMenu_Tasks_X");
+                PlayerPrefs.DeleteKey("FastMenu_Tasks_Y");
+                PlayerPrefs.DeleteKey("FastMenu_Tasks_W");
+                PlayerPrefs.DeleteKey("FastMenu_Tasks_H");
+                PlayerPrefs.SetInt("FastMenu_TasksResetV2", 1);
+                PlayerPrefs.Save();
+            }
+
+            Vector2 canvasSz = TasksDragMoveHandle.GetCanvasSize(rootRt);
+            float initW = Mathf.Clamp(PlayerPrefs.GetFloat($"FastMenu_{prefKey}_W", defaultSize.x), minSize.x, Math.Min(maxSize.x, canvasSz.x));
+            float initH = Mathf.Clamp(PlayerPrefs.GetFloat($"FastMenu_{prefKey}_H", defaultSize.y), minSize.y, Math.Min(maxSize.y, canvasSz.y));
+            float initX = PlayerPrefs.HasKey($"FastMenu_{prefKey}_X") ? PlayerPrefs.GetFloat($"FastMenu_{prefKey}_X") : defaultPos.x;
+            float initY = PlayerPrefs.HasKey($"FastMenu_{prefKey}_Y") ? PlayerPrefs.GetFloat($"FastMenu_{prefKey}_Y") : defaultPos.y;
+
+            rootRt.anchorMin = Vector2.zero;
+            rootRt.anchorMax = Vector2.zero;
+            rootRt.pivot = new Vector2(0f, 1f);
+            rootRt.sizeDelta = new Vector2(initW, initH);
+            rootRt.anchoredPosition = new Vector2(
+                Mathf.Clamp(initX, 0f, Math.Max(0f, canvasSz.x - initW)),
+                Mathf.Clamp(initY, initH, Math.Max(initH, canvasSz.y)));
+
+            if (scaleContent != null && baseContentSize.HasValue && baseContentSize.Value.x > 1f && baseContentSize.Value.y > 1f)
+                scaleContent.localScale = new Vector3(initW / baseContentSize.Value.x, initH / baseContentSize.Value.y, 1f);
+
+            var frame = rootRt.gameObject.AddComponent<InRaidOverlayEditFrame>();
+            frame._rootRt = rootRt;
+            frame._ownerCanvas = rootRt.GetComponent<Canvas>() ?? rootRt.GetComponentInParent<Canvas>();
+            if (frame._ownerCanvas != null)
+                frame._baseSortingOrder = frame._ownerCanvas.sortingOrder;
+
+            void SaveGeometry()
+            {
+                PlayerPrefs.SetFloat($"FastMenu_{prefKey}_X", rootRt.anchoredPosition.x);
+                PlayerPrefs.SetFloat($"FastMenu_{prefKey}_Y", rootRt.anchoredPosition.y);
+                PlayerPrefs.SetFloat($"FastMenu_{prefKey}_W", rootRt.sizeDelta.x);
+                PlayerPrefs.SetFloat($"FastMenu_{prefKey}_H", rootRt.sizeDelta.y);
+                PlayerPrefs.Save();
+            }
+
+            bool isLocked = InRaidInventoryHUD.HideAllLockButtons;
+
+            // 30%-transparent red drag overlay rendered ON TOP of content when unlocked so even ScrollRects/text can be dragged anywhere
+            var dragOverlay = FastMenuWidgets.CreatePanel($"{prefKey}DragOverlay", rootRt,
+                Vector2.zero, Vector2.one,
+                new Color(0.85f, 0.15f, 0.15f, 0.30f), new Color(0.95f, 0.30f, 0.30f, 0.70f));
+            var dort = dragOverlay.GetComponent<RectTransform>();
+            dort.offsetMin = Vector2.zero;
+            dort.offsetMax = Vector2.zero;
+            frame._dragOverlayGo = dragOverlay;
+
+            var dragMove = dragOverlay.AddComponent<TasksDragMoveHandle>();
+            dragMove.Target = rootRt;
+            dragMove.IsLocked = isLocked;
+            dragMove.OnMoved = onChanged;
+            dragMove.OnMoveEnd = SaveGeometry;
+            frame._dragMove = dragMove;
+
+            var resizeGo = FastMenuWidgets.CreatePanel($"{prefKey}ResizeHandle", rootRt,
+                new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Color(0.75f, 0.62f, 0.18f, 0.95f), FastMenuWidgets.TextGold);
+            var rhrt = resizeGo.GetComponent<RectTransform>();
+            rhrt.pivot = new Vector2(1f, 0f);
+            rhrt.anchoredPosition = Vector2.zero;
+            rhrt.sizeDelta = new Vector2(14f, 14f);
+            frame._resizeHandleGo = resizeGo;
+
+            var resizeComp = resizeGo.AddComponent<TasksResizeHandle>();
+            resizeComp.Target = rootRt;
+            resizeComp.ScaleContent = scaleContent;
+            if (baseContentSize.HasValue) resizeComp.BaseContentSize = baseContentSize.Value;
+            resizeComp.MinSize = minSize;
+            resizeComp.MaxSize = maxSize;
+            resizeComp.IsLocked = isLocked;
+            resizeComp.OnResized = onChanged;
+            resizeComp.OnResizeEnd = SaveGeometry;
+            frame._resizeComp = resizeComp;
+
+            int curFont = GetFontSize(prefKey, defaultFontSize, minFont, maxFont);
+            if (onFontChanged != null)
+            {
+                var fontInput = FastMenuWidgets.CreateInputField(rootRt, font, curFont.ToString(), 9.5f,
+                    Vector2.zero, Vector2.one);
+                fontInput.contentType = TMP_InputField.ContentType.IntegerNumber;
+                var firt = fontInput.GetComponent<RectTransform>();
+                firt.anchorMin = new Vector2(1f, 0f);
+                firt.anchorMax = new Vector2(1f, 0f);
+                firt.pivot = new Vector2(1f, 0f);
+                firt.anchoredPosition = new Vector2(-16f, 0f);
+                firt.sizeDelta = new Vector2(36f, 16f);
+                fontInput.onEndEdit.AddListener(val =>
+                {
+                    if (int.TryParse(val, out int sz))
+                    {
+                        sz = Mathf.Clamp(sz, minFont, maxFont);
+                        PlayerPrefs.SetInt($"FastMenu_{prefKey}_Font", sz);
+                        PlayerPrefs.Save();
+                        fontInput.SetTextWithoutNotify(sz.ToString());
+                        onFontChanged(sz);
+                    }
+                    else
+                    {
+                        fontInput.SetTextWithoutNotify(GetFontSize(prefKey, defaultFontSize, minFont, maxFont).ToString());
+                    }
+                });
+                frame._fontInputGo = fontInput.gameObject;
+            }
+
+            frame.ApplyVisualState(false);
+            _allFrames.Add(frame);
+            return frame;
+        }
+
+        public static void RefreshAll()
+        {
+            for (int i = _allFrames.Count - 1; i >= 0; i--)
+            {
+                if (_allFrames[i] == null) { _allFrames.RemoveAt(i); continue; }
+                _allFrames[i].ApplyVisualState(_allFrames[i]._lastEditOpen);
+            }
+        }
+
+        public static List<InRaidOverlayEditFrame> GetAllActiveUnderPoint(Vector2 screenPos)
+        {
+            var res = new List<InRaidOverlayEditFrame>();
+            for (int i = _allFrames.Count - 1; i >= 0; i--)
+            {
+                var f = _allFrames[i];
+                if (f == null) { _allFrames.RemoveAt(i); continue; }
+                if (f._rootRt != null && f.gameObject.activeInHierarchy &&
+                    RectTransformUtility.RectangleContainsScreenPoint(f._rootRt, screenPos, null))
+                {
+                    res.Add(f);
+                }
+            }
+            return res;
+        }
+
+        public static void RestoreAllSortingOrders()
+        {
+            for (int i = _allFrames.Count - 1; i >= 0; i--)
+            {
+                var f = _allFrames[i];
+                if (f == null) { _allFrames.RemoveAt(i); continue; }
+                if (f._ownerCanvas != null)
+                    f._ownerCanvas.sortingOrder = f._baseSortingOrder;
+            }
+        }
+
+        public void BringToFrontInEditMode()
+        {
+            if (_ownerCanvas != null)
+                _ownerCanvas.sortingOrder = Math.Max(205, _baseSortingOrder);
+            if (_rootRt != null)
+                _rootRt.SetAsLastSibling();
+        }
+
+        private void OnDestroy() => _allFrames.Remove(this);
+
+        private void ApplyVisualState(bool open)
+        {
+            bool editable = open && !InRaidInventoryHUD.HideAllLockButtons;
+            _lastEditable = editable;
+
+            if (_dragMove != null) _dragMove.IsLocked = !editable;
+            if (_resizeComp != null) _resizeComp.IsLocked = !editable;
+
+            if (_dragOverlayGo != null)
+            {
+                _dragOverlayGo.SetActive(editable);
+                if (editable) _dragOverlayGo.transform.SetAsLastSibling();
+            }
+            if (_fontInputGo != null)
+            {
+                _fontInputGo.SetActive(editable);
+                if (editable) _fontInputGo.transform.SetAsLastSibling();
+            }
+            if (_resizeHandleGo != null)
+            {
+                _resizeHandleGo.SetActive(editable);
+                if (editable) _resizeHandleGo.transform.SetAsLastSibling();
+            }
+        }
+
+        public void SetEditMode(bool open)
+        {
+            bool editable = open && !InRaidInventoryHUD.HideAllLockButtons;
+            if (_lastEditOpen == open && _lastEditable == editable)
+                return;
+            _lastEditOpen = open;
+            ApplyVisualState(open);
         }
     }
 
@@ -2135,9 +3804,12 @@ namespace FastMenu
         private Image _viewportImg = null!;
         private RectTransform _contentRt = null!;
         private GameObject _scrollbarGo = null!;
+        private InRaidOverlayEditFrame _editFrame = null!;
         private GameObject? _hoverPopup;
         private float _nextRefreshAt;
         private string _lastSignature = "";
+
+        private static int TaskFontSize => InRaidOverlayEditFrame.GetFontSize("Tasks", 18, 8, 36);
 
         public static void SetQuestController(QuestController? qc)
         {
@@ -2152,7 +3824,7 @@ namespace FastMenu
                 DontDestroyOnLoad(go);
                 var canvas = go.GetComponent<Canvas>();
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                canvas.sortingOrder = 210;
+                canvas.sortingOrder = 190;
 
                 var scaler = go.GetComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -2195,11 +3867,32 @@ namespace FastMenu
                 _outlinedMat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.80f));
             }
 
-            // Top-right or top-left corner, completely borderless & transparent
+            // Draggable, resizable, lockable tasks overlay via shared helper
+            bool defRight = IsRightSide;
+            float defX = defRight ? (1920f - 530f - 15f) : 15f;
+            float defY = (!defRight && InRaidMinimalHud.ShowAlwaysLimbHud) ? 980f : 1040f;
+
             var root = FastMenuWidgets.CreateRect("TasksOverlayRoot", transform,
-                new Vector2(0.715f, 0.62f), new Vector2(0.992f, 0.985f), Color.clear);
+                Vector2.zero, Vector2.zero, Color.clear);
             root.GetComponent<Image>().raycastTarget = false;
             _rootRt = root.GetComponent<RectTransform>();
+
+            _editFrame = InRaidOverlayEditFrame.Attach(
+                _rootRt,
+                _font,
+                "Tasks",
+                Loc.T("ЗАДАЧИ", "TASKS"),
+                new Vector2(defX, defY),
+                new Vector2(530f, 390f),
+                new Vector2(220f, 120f),
+                new Vector2(1200f, 900f),
+                scaleContent: null,
+                baseContentSize: null,
+                onChanged: UpdateSideFromPosition,
+                defaultFontSize: 18,
+                minFont: 8,
+                maxFont: 36,
+                onFontChanged: ApplyFontSizeToChildren);
 
             // Outer-edge scrollbar (closer to screen edge: right on right side, left on left side)
             _scrollbarGo = new GameObject("RightScrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
@@ -2277,17 +3970,43 @@ namespace FastMenu
             ApplySideLayout();
         }
 
+        private void UpdateSideFromPosition()
+        {
+            if (_rootRt == null) return;
+            float centerX = _rootRt.anchoredPosition.x + _rootRt.sizeDelta.x * 0.5f;
+            bool nowRight = centerX >= 960f;
+            if (nowRight != IsRightSide)
+            {
+                PlayerPrefs.SetInt("FastMenu_InRaidTasksRight", nowRight ? 1 : 0);
+                ApplySideLayout();
+            }
+        }
+
+        private void SaveTasksGeometry()
+        {
+            if (_rootRt == null) return;
+            PlayerPrefs.SetFloat("FastMenu_TasksX", _rootRt.anchoredPosition.x);
+            PlayerPrefs.SetFloat("FastMenu_TasksY", _rootRt.anchoredPosition.y);
+            PlayerPrefs.SetFloat("FastMenu_TasksW", _rootRt.sizeDelta.x);
+            PlayerPrefs.SetFloat("FastMenu_TasksH", _rootRt.sizeDelta.y);
+            PlayerPrefs.Save();
+        }
+
+        private void ApplyFontSizeToChildren(int sz)
+        {
+            if (_contentRt == null) return;
+            foreach (var tmp in _contentRt.GetComponentsInChildren<TextMeshProUGUI>(true))
+            {
+                if (tmp != null) tmp.fontSize = sz;
+            }
+            _layoutDirty = true;
+        }
+
         private void ApplySideLayout()
         {
             if (_rootRt == null || _viewportRt == null || _scrollbarGo == null) return;
             bool right = IsRightSide;
-            bool offsetTopLeft = !right && InRaidMinimalHud.ShowAlwaysLimbHud;
-            float yMin = offsetTopLeft ? 0.54f : 0.62f;
-            float yMax = offsetTopLeft ? 0.91f : 0.985f;
-            _rootRt.anchorMin = right ? new Vector2(0.715f, yMin) : new Vector2(0.008f, yMin);
-            _rootRt.anchorMax = right ? new Vector2(0.992f, yMax) : new Vector2(0.285f, yMax);
-            _rootRt.offsetMin = Vector2.zero;
-            _rootRt.offsetMax = Vector2.zero;
+            bool invOpen = InRaidInventoryHUD.IsOpen;
 
             var sbrt = _scrollbarGo.GetComponent<RectTransform>();
             if (sbrt != null)
@@ -2297,10 +4016,12 @@ namespace FastMenu
                 sbrt.pivot = right ? new Vector2(1f, 0.5f) : new Vector2(0f, 0.5f);
                 sbrt.anchoredPosition = Vector2.zero;
                 sbrt.sizeDelta = new Vector2(14f, 0f);
+                sbrt.offsetMin = new Vector2(sbrt.offsetMin.x, 0f);
+                sbrt.offsetMax = new Vector2(sbrt.offsetMax.x, invOpen ? -26f : 0f);
             }
 
             _viewportRt.offsetMin = right ? Vector2.zero : new Vector2(18f, 0f);
-            _viewportRt.offsetMax = right ? new Vector2(-18f, 0f) : Vector2.zero;
+            _viewportRt.offsetMax = new Vector2(right ? -18f : 0f, invOpen ? -26f : 0f);
             _layoutDirty = true;
         }
 
@@ -2356,6 +4077,13 @@ namespace FastMenu
             {
                 _lastInvOpen = invOpen;
                 _layoutDirty = false;
+                _editFrame?.SetEditMode(invOpen);
+                bool right = IsRightSide;
+                if (_viewportRt != null)
+                {
+                    _viewportRt.offsetMin = right ? Vector2.zero : new Vector2(18f, 0f);
+                    _viewportRt.offsetMax = new Vector2(right ? -18f : 0f, 0f);
+                }
                 if (_scrollRect != null) _scrollRect.enabled = invOpen;
                 if (_viewportImg != null) _viewportImg.raycastTarget = invOpen;
                 if (_scrollbarGo != null && _contentRt != null && _viewportRt != null)
@@ -2486,9 +4214,10 @@ namespace FastMenu
                 emptyTxt.raycastTarget = false;
                 emptyTxt.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             }
+            int fSize = TaskFontSize;
             foreach (var (quest, line) in entries)
             {
-                var txt = FastMenuWidgets.CreateText(_contentRt, _font, line, 18f,
+                var txt = FastMenuWidgets.CreateText(_contentRt, _font, line, fSize,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, new Color(1f, 0.98f, 0.88f, 1f));
                 txt.fontStyle = FontStyles.Bold;
                 if (_outlinedMat != null) txt.fontSharedMaterial = _outlinedMat;
@@ -3392,6 +5121,19 @@ namespace FastMenu
             }
 
             InRaidMinimalHud.EnsureAndTick(mainPlayer);
+            PencilMapTracker.Tick(gw, mainPlayer);
+
+            if (!InRaidInventoryHUD.IsOpen &&
+                FastMenuPlugin.GetFloorVicinityMode() != 0 &&
+                !InRaidPauseOverlay.IsOpen &&
+                !CustomSettingsView.IsListeningForKey &&
+                Input.GetKeyDown(FastMenuPlugin.FloorVicinityKey.Value))
+            {
+                var es = UnityEngine.EventSystems.EventSystem.current;
+                var sel = es != null ? es.currentSelectedGameObject : null;
+                if (sel == null || sel.GetComponent<TMP_InputField>() == null)
+                    InRaidInventoryHUD.ShowFloorVicinity(mainPlayer);
+            }
 
             if (_transitWinGo != null && _transitGrid != null && _transitGridRt != null && _transitPrevRt != null && _transitPrevImg != null)
             {
@@ -3711,11 +5453,11 @@ namespace FastMenu
         private static void EnsureInstance()
         {
             if (_instance != null) return;
-            var go = new GameObject("FastMenu_InRaidMagLoader", typeof(Canvas), typeof(CanvasScaler));
+            var go = new GameObject("FastMenu_InRaidMagLoader", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             DontDestroyOnLoad(go);
             var c = go.GetComponent<Canvas>();
             c.renderMode = RenderMode.ScreenSpaceOverlay;
-            c.sortingOrder = 480;
+            c.sortingOrder = 216;
             var cs = go.GetComponent<CanvasScaler>();
             cs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             cs.referenceResolution = new Vector2(1920f, 1080f);
@@ -3723,6 +5465,25 @@ namespace FastMenu
             _instance = go.AddComponent<InRaidMagLoader>();
             _instance.BuildHUD();
         }
+
+        public static void EnsureForInventoryEdit()
+        {
+            if (!CustomDragState.IsActuallyInRaid) return;
+            EnsureInstance();
+        }
+
+        public static void ResetInstanceForLayout()
+        {
+            if (_instance != null)
+            {
+                Destroy(_instance.gameObject);
+                _instance = null;
+            }
+            if (CustomDragState.IsActuallyInRaid)
+                EnsureInstance();
+        }
+
+        private InRaidOverlayEditFrame? _editFrame;
 
         public static void StartLoading(InventoryController invController, Ammo ammo, Magazine mag, Weapon? queueWeapon = null)
         {
@@ -3850,22 +5611,41 @@ namespace FastMenu
             var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
                        ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
             _hudBarGo = FastMenuWidgets.CreatePanel("MagLoadProgressPanel", transform,
-                new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.04f, 0.045f, 0.055f, 0.92f), FastMenuWidgets.BorderOlive);
             var rt = _hudBarGo.GetComponent<RectTransform>();
-            rt.sizeDelta = new Vector2(360f, 38f);
-            rt.anchoredPosition = Vector2.zero;
+            _hudBarGo.GetComponent<Image>().raycastTarget = false;
 
             var bg = FastMenuWidgets.CreateRect("BarBg", _hudBarGo.transform,
                 new Vector2(0.04f, 0.14f), new Vector2(0.96f, 0.34f),
                 new Color(0.08f, 0.09f, 0.10f, 1f));
+            bg.GetComponent<Image>().raycastTarget = false;
             var fill = FastMenuWidgets.CreateRect("BarFill", bg.transform,
                 Vector2.zero, new Vector2(0f, 1f), FastMenuWidgets.TextGold);
+            fill.GetComponent<Image>().raycastTarget = false;
             _hudFillRt = fill.GetComponent<RectTransform>();
 
-            _hudText = FastMenuWidgets.CreateText(_hudBarGo.transform, font, "", 11f,
+            int magFont = InRaidOverlayEditFrame.GetFontSize("MagLoad", 11, 6, 36);
+            _hudText = FastMenuWidgets.CreateText(_hudBarGo.transform, font, "", magFont,
                 new Vector2(0.04f, 0.38f), new Vector2(0.96f, 0.94f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+            _hudText.raycastTarget = false;
+
+            _editFrame = InRaidOverlayEditFrame.Attach(
+                rt,
+                font,
+                "MagLoad",
+                Loc.T("ЗАРЯДКА", "MAG"),
+                new Vector2(780f, 190f),
+                new Vector2(360f, 38f),
+                new Vector2(200f, 28f),
+                new Vector2(900f, 140f),
+                defaultFontSize: 11,
+                minFont: 6,
+                maxFont: 36,
+                onFontChanged: sz => { if (_hudText != null) _hudText.fontSize = sz; },
+                preserveOwnBg: true);
+
             _hudBarGo.SetActive(false);
         }
 
@@ -4140,12 +5920,24 @@ namespace FastMenu
         private void Update()
         {
             var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+            bool showPreview = InRaidInventoryHUD.IsOpen && !InRaidInventoryHUD.HideAllLockButtons;
             if (_mag == null || _invController == null || (!_isUnloading && _ammo == null))
             {
-                if (_hudBarGo != null && _hudBarGo.activeSelf) _hudBarGo.SetActive(false);
+                if (_hudBarGo != null)
+                {
+                    if (_hudBarGo.activeSelf != showPreview) _hudBarGo.SetActive(showPreview);
+                    if (showPreview)
+                    {
+                        if (_hudFillRt != null) _hudFillRt.anchorMax = new Vector2(0.65f, 1f);
+                        if (_hudText != null)
+                            _hudText.text = Loc.T("ЗАРЯДКА / РАЗРЯДКА МАГАЗИНА", "MAG LOAD / UNLOAD");
+                    }
+                    _editFrame?.SetEditMode(showPreview);
+                }
                 EndHandsAndSpeedLimit();
                 return;
             }
+            _editFrame?.SetEditMode(InRaidInventoryHUD.IsOpen);
 
             if (mp == null || mp.HealthController == null || !mp.HealthController.IsAlive || _mag.Parent == null)
             {
@@ -4288,6 +6080,7 @@ namespace FastMenu
     internal class InRaidMinimalHud : MonoBehaviour
     {
         private const string PrefAlwaysLimbHud = "FastMenu_AlwaysLimbHud";
+        private const string PrefShowStaminaHud = "FastMenu_ShowStaminaHud";
         public static bool ShowAlwaysLimbHud
         {
             get => PlayerPrefs.GetInt(PrefAlwaysLimbHud, 1) != 0;
@@ -4297,12 +6090,26 @@ namespace FastMenu
                 PlayerPrefs.Save();
             }
         }
+        public static bool ShowStaminaHud
+        {
+            get => PlayerPrefs.GetInt(PrefShowStaminaHud, 1) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(PrefShowStaminaHud, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
 
         private static InRaidMinimalHud? _instance;
         private GameObject? _staminaGo;
+        private InRaidOverlayEditFrame? _staminaEditFrame;
         private RectTransform? _legsFill;
         private RectTransform? _handsFill;
         private RectTransform? _speedFill;
+        private TextMeshProUGUI? _legsLabel;
+        private TextMeshProUGUI? _handsLabel;
+        private TextMeshProUGUI? _speedLabel;
+        private bool? _lastIsRu;
         private GameObject? _extractsGo;
         private TextMeshProUGUI? _extractsTxt;
         private GameObject? _redTimerGo;
@@ -4315,11 +6122,14 @@ namespace FastMenu
         private GameObject? _fireModeGo;
         private TextMeshProUGUI? _fireModeTxt;
         private CanvasGroup? _fireModeCg;
+        private InRaidOverlayEditFrame? _fireModeEditFrame;
         private float _fireModeUntil;
         private GameObject? _actionGo;
         private TextMeshProUGUI? _actionTxt;
+        private InRaidOverlayEditFrame? _actionEditFrame;
         private EFT.GamePlayerOwner? _cachedPlayerOwner;
         private GameObject? _healthGo;
+        private InRaidOverlayEditFrame? _healthEditFrame;
         private TMP_FontAsset? _hudFont;
         private float _nextHealthTick;
         private readonly Dictionary<EBodyPart, (RectTransform BarRoot, RectTransform Fill, Image FillImg, TextMeshProUGUI HpTxt, string Label, string LastEffKey)> _limbRows = new();
@@ -4330,6 +6140,44 @@ namespace FastMenu
         private float _dotTargetAlpha;
         private float _nextDotScan;
         private int _dotLayerMask;
+
+        public static bool TryApplyMedToLimb(EFT.InventoryLogic.Meds med, EBodyPart part)
+        {
+            var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+            var hc = mp?.HealthController;
+            if (mp == null || hc == null || med == null) return false;
+            if (!hc.CanApplyItem(med, part)) return false;
+            CustomDragState.EndDrag();
+            try { mp.SetInHands(med, part, 1, null); } catch { }
+            return true;
+        }
+
+        public static bool TryDropMedOnLimbAtScreenPos(Vector2 screenPos)
+        {
+            if (_instance == null || _instance._healthGo == null || !_instance._healthGo.activeInHierarchy)
+                return false;
+            if (CustomDragState.DraggedItem is not EFT.InventoryLogic.Meds med)
+                return false;
+            foreach (var kv in _instance._limbRows)
+            {
+                var rt = kv.Value.BarRoot;
+                if (rt != null && RectTransformUtility.RectangleContainsScreenPoint(rt, screenPos, null))
+                    return TryApplyMedToLimb(med, kv.Key);
+            }
+            return false;
+        }
+
+        public static void ResetInstanceForLayout()
+        {
+            if (_instance != null)
+            {
+                Destroy(_instance.gameObject);
+                _instance = null;
+            }
+            var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
+            if (mp != null && CustomDragState.IsActuallyInRaid)
+                EnsureAndTick(mp);
+        }
 
         public static void ShowFireModeToast(Weapon.EFireMode fireMode)
         {
@@ -4358,9 +6206,10 @@ namespace FastMenu
         {
             if (_instance == null || _instance._fireModeGo == null || _instance._fireModeTxt == null) return;
             _instance._fireModeTxt.text = text;
-            var pref = _instance._fireModeTxt.GetPreferredValues(text);
+            _instance._fireModeTxt.ForceMeshUpdate(true);
+            var pref = _instance._fireModeTxt.GetPreferredValues(text, 380f, 0f);
             if (_instance._fireModeGo.GetComponent<RectTransform>() is RectTransform rt)
-                rt.sizeDelta = new Vector2(Mathf.Clamp(pref.x + 24f, 110f, 380f), 28f);
+                InRaidOverlayEditFrame.ResizePreservingCorner(rt, new Vector2(Mathf.Clamp(Mathf.Ceil(pref.x) + 18f, 48f, 400f), Mathf.Ceil(pref.y) + 12f));
             _instance._fireModeUntil = Time.unscaledTime + 2.2f;
             _instance._fireModeGo.SetActive(true);
             if (_instance._fireModeCg != null) _instance._fireModeCg.alpha = 1f;
@@ -4377,11 +6226,11 @@ namespace FastMenu
             InRaidGrenadeSelectorHUD.EnsureInitializedForRaid();
             if (_instance == null)
             {
-                var go = new GameObject("FastMenu_InRaidMinimalHud", typeof(Canvas), typeof(CanvasScaler));
+                var go = new GameObject("FastMenu_InRaidMinimalHud", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
                 DontDestroyOnLoad(go);
                 var c = go.GetComponent<Canvas>();
                 c.renderMode = RenderMode.ScreenSpaceOverlay;
-                c.sortingOrder = 140;
+                c.sortingOrder = 191;
                 var sc = go.GetComponent<CanvasScaler>();
                 sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 sc.referenceResolution = new Vector2(1920f, 1080f);
@@ -4426,17 +6275,48 @@ namespace FastMenu
             BuildLimbHealthHud(font);
 
             _staminaGo = FastMenuWidgets.CreatePanel("StaminaSpeedHud", transform,
-                new Vector2(0.01f, 0.015f), new Vector2(0.01f, 0.015f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.03f, 0.035f, 0.04f, 0.72f), FastMenuWidgets.BorderOlive);
             var srt = _staminaGo.GetComponent<RectTransform>();
-            srt.pivot = new Vector2(0f, 0f);
-            srt.anchoredPosition = Vector2.zero;
-            srt.sizeDelta = new Vector2(175f, 44f);
             _staminaGo.GetComponent<Image>().raycastTarget = false;
 
-            (_legsFill, _) = AddBarRow(_staminaGo.transform, font, Loc.T("НОГИ", "LEGS"), 30f, new Color(0.32f, 0.78f, 0.36f, 0.95f));
-            (_handsFill, _) = AddBarRow(_staminaGo.transform, font, Loc.T("РУКИ", "ARMS"), 17f, new Color(0.28f, 0.68f, 0.88f, 0.95f));
-            (_speedFill, _) = AddBarRow(_staminaGo.transform, font, Loc.T("СКР.", "SPD"), 4f, FastMenuWidgets.TextGold);
+            var stContent = FastMenuWidgets.CreateRect("StaminaContent", _staminaGo.transform,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), Color.clear);
+            var stContentRt = stContent.GetComponent<RectTransform>();
+            stContentRt.pivot = new Vector2(0f, 1f);
+            stContentRt.anchoredPosition = Vector2.zero;
+            stContentRt.sizeDelta = new Vector2(175f, 44f);
+            stContent.GetComponent<Image>().raycastTarget = false;
+
+            (_legsFill, _legsLabel) = AddBarRow(stContent.transform, font, Loc.T("НОГИ", "LEGS"), 30f, new Color(0.32f, 0.78f, 0.36f, 0.95f));
+            (_handsFill, _handsLabel) = AddBarRow(stContent.transform, font, Loc.T("РУКИ", "ARMS"), 17f, new Color(0.28f, 0.68f, 0.88f, 0.95f));
+            (_speedFill, _speedLabel) = AddBarRow(stContent.transform, font, Loc.T("СКР.", "SPD"), 4f, FastMenuWidgets.TextGold);
+            _lastIsRu = Loc.IsRu;
+
+            int stFont = InRaidOverlayEditFrame.GetFontSize("Stamina", 9, 6, 24);
+            foreach (var t in stContent.GetComponentsInChildren<TextMeshProUGUI>(true))
+                if (t != null) t.fontSize = stFont;
+
+            _staminaEditFrame = InRaidOverlayEditFrame.Attach(
+                srt,
+                font,
+                "Stamina",
+                Loc.T("СТАМИНА", "STAMINA"),
+                new Vector2(19f, 60f),
+                new Vector2(175f, 44f),
+                new Vector2(110f, 30f),
+                new Vector2(520f, 160f),
+                scaleContent: stContentRt,
+                baseContentSize: new Vector2(175f, 44f),
+                defaultFontSize: 9,
+                minFont: 6,
+                maxFont: 24,
+                onFontChanged: sz =>
+                {
+                    foreach (var t in stContent.GetComponentsInChildren<TextMeshProUGUI>(true))
+                        if (t != null) t.fontSize = sz;
+                },
+                preserveOwnBg: true);
 
             _extractsGo = FastMenuWidgets.CreatePanel("CompactExtractsPanel", transform,
                 new Vector2(0.99f, 0.985f), new Vector2(0.99f, 0.985f),
@@ -4468,31 +6348,53 @@ namespace FastMenu
             _redTimerTxt.raycastTarget = false;
             _redTimerGo.SetActive(false);
 
-            // Bottom-right fire mode indicator toast
+            // Bottom-right fire mode indicator toast (always above all windows)
             _fireModeGo = FastMenuWidgets.CreatePanel("FireModeToast", transform,
-                new Vector2(0.985f, 0.02f), new Vector2(0.985f, 0.02f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.03f, 0.035f, 0.04f, 0.80f), FastMenuWidgets.BorderOlive);
+            var fmC = _fireModeGo.AddComponent<Canvas>();
+            fmC.overrideSorting = true;
+            fmC.sortingOrder = 215;
+            _fireModeGo.AddComponent<GraphicRaycaster>();
             var fmort = _fireModeGo.GetComponent<RectTransform>();
-            fmort.pivot = new Vector2(1f, 0f);
-            fmort.anchoredPosition = Vector2.zero;
-            fmort.sizeDelta = new Vector2(130f, 28f);
             _fireModeGo.GetComponent<Image>().raycastTarget = false;
             _fireModeCg = _fireModeGo.AddComponent<CanvasGroup>();
-            _fireModeTxt = FastMenuWidgets.CreateText(_fireModeGo.transform, font, "", 12.5f,
+            int fmFont = InRaidOverlayEditFrame.GetFontSize("FireMode", 12, 6, 28);
+            _fireModeTxt = FastMenuWidgets.CreateText(_fireModeGo.transform, font, "", fmFont,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+            var fmtrt = _fireModeTxt.GetComponent<RectTransform>();
+            fmtrt.offsetMin = new Vector2(8f, 4f);
+            fmtrt.offsetMax = new Vector2(-8f, -4f);
+            _fireModeTxt.enableWordWrapping = true;
             _fireModeTxt.raycastTarget = false;
+            _fireModeEditFrame = InRaidOverlayEditFrame.Attach(
+                fmort,
+                font,
+                "FireMode",
+                Loc.T("ИНФО", "INFO"),
+                new Vector2(1760f, 56f),
+                new Vector2(130f, 28f),
+                new Vector2(90f, 24f),
+                new Vector2(460f, 120f),
+                defaultFontSize: 12,
+                minFont: 6,
+                maxFont: 28,
+                onFontChanged: sz => { if (_fireModeTxt != null) _fireModeTxt.fontSize = sz; },
+                preserveOwnBg: true);
             _fireModeGo.SetActive(false);
 
-            // Center-screen custom interaction prompt (doors, containers, bodies, ground items; excludes transit)
+            // Center-screen custom interaction prompt (always above all windows; excludes transit)
             _actionGo = FastMenuWidgets.CreatePanel("CustomActionPrompt", transform,
-                new Vector2(0.50f, 0.42f), new Vector2(0.50f, 0.42f),
+                Vector2.zero, Vector2.zero,
                 new Color(0.03f, 0.035f, 0.04f, 0.84f), FastMenuWidgets.BorderOlive);
+            var apC = _actionGo.AddComponent<Canvas>();
+            apC.overrideSorting = true;
+            apC.sortingOrder = 215;
+            _actionGo.AddComponent<GraphicRaycaster>();
             var aprt = _actionGo.GetComponent<RectTransform>();
-            aprt.pivot = new Vector2(0.5f, 1f);
-            aprt.anchoredPosition = Vector2.zero;
-            aprt.sizeDelta = new Vector2(280f, 64f);
             _actionGo.GetComponent<Image>().raycastTarget = false;
-            _actionTxt = FastMenuWidgets.CreateText(_actionGo.transform, font, "", 12f,
+            int apFont = InRaidOverlayEditFrame.GetFontSize("ActionPrompt", 12, 6, 28);
+            _actionTxt = FastMenuWidgets.CreateText(_actionGo.transform, font, "", apFont,
                 Vector2.zero, Vector2.one,
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             var atrt = _actionTxt.GetComponent<RectTransform>();
@@ -4500,6 +6402,20 @@ namespace FastMenu
             atrt.offsetMax = new Vector2(-8f, -6f);
             _actionTxt.enableWordWrapping = true;
             _actionTxt.raycastTarget = false;
+            _actionEditFrame = InRaidOverlayEditFrame.Attach(
+                aprt,
+                font,
+                "ActionPrompt",
+                Loc.T("ОСМОТР", "LOOT"),
+                new Vector2(820f, 454f),
+                new Vector2(280f, 64f),
+                new Vector2(140f, 36f),
+                new Vector2(640f, 280f),
+                defaultFontSize: 12,
+                minFont: 6,
+                maxFont: 28,
+                onFontChanged: sz => { if (_actionTxt != null) _actionTxt.fontSize = sz; },
+                preserveOwnBg: true);
             _actionGo.SetActive(false);
 
             // Center-screen interaction dot (gradually appears based on proximity to nearby items/interactables)
@@ -4544,17 +6460,45 @@ namespace FastMenu
             };
 
             _healthGo = FastMenuWidgets.CreateRect("AlwaysBodyHealthHud", transform,
-                new Vector2(0.01f, 0.985f), new Vector2(0.01f, 0.985f), Color.clear);
+                Vector2.zero, Vector2.zero, Color.clear);
             var hrt = _healthGo.GetComponent<RectTransform>();
-            hrt.pivot = new Vector2(0f, 1f);
-            hrt.anchoredPosition = Vector2.zero;
-            hrt.sizeDelta = new Vector2(312f, 58f);
             _healthGo.GetComponent<Image>().raycastTarget = false;
+
+            var contentGo = FastMenuWidgets.CreateRect("HpContent", _healthGo.transform,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), Color.clear);
+            var contentRt = contentGo.GetComponent<RectTransform>();
+            contentRt.pivot = new Vector2(0f, 1f);
+            contentRt.anchoredPosition = Vector2.zero;
+            contentRt.sizeDelta = new Vector2(312f, 58f);
+            contentGo.GetComponent<Image>().raycastTarget = false;
+
+            int hpFont = InRaidOverlayEditFrame.GetFontSize("HpHud", 9, 6, 24);
+            _healthEditFrame = InRaidOverlayEditFrame.Attach(
+                hrt,
+                font,
+                "HpHud",
+                Loc.T("ХП HUD", "HP HUD"),
+                new Vector2(19f, 1044f),
+                new Vector2(312f, 58f),
+                new Vector2(160f, 34f),
+                new Vector2(720f, 180f),
+                scaleContent: contentRt,
+                baseContentSize: new Vector2(312f, 58f),
+                defaultFontSize: 9,
+                minFont: 6,
+                maxFont: 24,
+                onFontChanged: sz =>
+                {
+                    foreach (var row in _limbRows.Values)
+                    {
+                        if (row.HpTxt != null) row.HpTxt.fontSize = sz;
+                    }
+                });
 
             _limbRows.Clear();
             foreach (var (part, label, x, y) in parts)
             {
-                var bg = FastMenuWidgets.CreatePanel($"Hp_{part}", _healthGo.transform,
+                var bg = FastMenuWidgets.CreatePanel($"Hp_{part}", contentGo.transform,
                     new Vector2(0f, 1f), new Vector2(0f, 1f),
                     new Color(0.07f, 0.08f, 0.09f, 0.88f), FastMenuWidgets.BorderOlive);
                 var brt = bg.GetComponent<RectTransform>();
@@ -4568,13 +6512,38 @@ namespace FastMenu
                 var fillImg = fill.GetComponent<Image>();
                 fillImg.raycastTarget = false;
 
-                var hpTxt = FastMenuWidgets.CreateText(bg.transform, font, $"{label}", 9f,
+                var hpTxt = FastMenuWidgets.CreateText(bg.transform, font, $"{label}", hpFont,
                     new Vector2(0.03f, 0f), new Vector2(0.97f, 1f),
                     TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
                 hpTxt.raycastTarget = false;
 
                 _limbRows[part] = (brt, fill.GetComponent<RectTransform>(), fillImg, hpTxt, label, "");
             }
+        }
+
+        private void RefreshLocalization()
+        {
+            if (_legsLabel != null) _legsLabel.text = Loc.T("НОГИ", "LEGS");
+            if (_handsLabel != null) _handsLabel.text = Loc.T("РУКИ", "ARMS");
+            if (_speedLabel != null) _speedLabel.text = Loc.T("СКР.", "SPD");
+
+            var limbLabels = new Dictionary<EBodyPart, string>
+            {
+                { EBodyPart.Head,     Loc.T("ГОЛОВА", "HEAD") },
+                { EBodyPart.RightArm, Loc.T("П.РУКА", "R.ARM") },
+                { EBodyPart.Chest,    Loc.T("ГРУДЬ",  "THORAX") },
+                { EBodyPart.LeftArm,  Loc.T("Л.РУКА", "L.ARM") },
+                { EBodyPart.RightLeg, Loc.T("П.НОГА", "R.LEG") },
+                { EBodyPart.Stomach,  Loc.T("ЖИВОТ",  "STOMACH") },
+                { EBodyPart.LeftLeg,  Loc.T("Л.НОГА", "L.LEG") },
+            };
+
+            foreach (var kv in limbLabels)
+            {
+                if (_limbRows.TryGetValue(kv.Key, out var row))
+                    _limbRows[kv.Key] = (row.BarRoot, row.Fill, row.FillImg, row.HpTxt, kv.Value, row.LastEffKey);
+            }
+            _nextHealthTick = 0f;
         }
 
         private void TickLimbHealthHud(Player mp)
@@ -4752,7 +6721,7 @@ namespace FastMenu
             _actionTxt.ForceMeshUpdate(true);
             var pref = _actionTxt.GetPreferredValues(_actionTxt.text, 320f, 0f);
             if (_actionGo.GetComponent<RectTransform>() is RectTransform aprt)
-                aprt.sizeDelta = new Vector2(Mathf.Clamp(Mathf.Ceil(pref.x) + 18f, 48f, 340f), Mathf.Ceil(pref.y) + 14f);
+                InRaidOverlayEditFrame.ResizePreservingCorner(aprt, new Vector2(Mathf.Clamp(Mathf.Ceil(pref.x) + 18f, 48f, 380f), Mathf.Ceil(pref.y) + 14f));
         }
 
         private static Sprite CreateSoftDotSprite()
@@ -4864,32 +6833,78 @@ namespace FastMenu
                 FastMenuSelfTest.TriggerRaidTest(this, mp);
             }
 #endif
-            bool showBars = CustomDragState.IsActuallyInRaid
+            bool isRu = Loc.IsRu;
+            if (_lastIsRu != isRu)
+            {
+                _lastIsRu = isRu;
+                RefreshLocalization();
+            }
+
+            bool raidReady = CustomDragState.IsActuallyInRaid && !CustomDragState.IsRaidLoadingLocked;
+            bool showBars = raidReady
                             && mp != null && mp.HealthController != null && mp.HealthController.IsAlive
                             && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen;
+            bool showPreview = raidReady
+                               && mp != null && mp.HealthController != null && mp.HealthController.IsAlive
+                               && !InRaidPauseOverlay.IsOpen
+                               && InRaidInventoryHUD.IsOpen && !InRaidInventoryHUD.HideAllLockButtons;
             if (showBars)
             {
                 TickRapidMedCancel(mp);
                 TickFireModeToast();
                 TickActionPrompt();
+                _fireModeEditFrame?.SetEditMode(false);
+                _actionEditFrame?.SetEditMode(false);
+            }
+            else if (showPreview)
+            {
+                if (_fireModeGo != null)
+                {
+                    if (!_fireModeGo.activeSelf) _fireModeGo.SetActive(true);
+                    if (_fireModeCg != null) _fireModeCg.alpha = 1f;
+                    if (_fireModeTxt != null && Time.unscaledTime > _fireModeUntil)
+                        _fireModeTxt.text = Loc.T("АВТО / ИНФО", "AUTO / INFO");
+                    _fireModeEditFrame?.SetEditMode(true);
+                }
+                if (_actionGo != null)
+                {
+                    if (!_actionGo.activeSelf) _actionGo.SetActive(true);
+                    if (_actionTxt != null)
+                        _actionTxt.text = Loc.T("[F] Обыскать: Контейнер / Труп\nВзять предмет", "[F] Search: Container / Body\nTake item");
+                    _actionEditFrame?.SetEditMode(true);
+                }
             }
             else
             {
+                if (_fireModeGo != null && _fireModeGo.activeSelf) _fireModeGo.SetActive(false);
                 if (_actionGo != null && _actionGo.activeSelf) _actionGo.SetActive(false);
+                _fireModeEditFrame?.SetEditMode(false);
+                _actionEditFrame?.SetEditMode(false);
             }
             TickCenterDot(mp, showBars);
-            if (_staminaGo != null && _staminaGo.activeSelf != showBars)
-                _staminaGo.SetActive(showBars);
-            bool showHealth = showBars && ShowAlwaysLimbHud;
+            bool showStamina = raidReady
+                               && mp != null && mp.HealthController != null && mp.HealthController.IsAlive
+                               && !InRaidPauseOverlay.IsOpen
+                               && ShowStaminaHud;
+            if (_staminaGo != null && _staminaGo.activeSelf != showStamina)
+                _staminaGo.SetActive(showStamina);
+            if (showStamina)
+                _staminaEditFrame?.SetEditMode(InRaidInventoryHUD.IsOpen);
+            bool showHealth = raidReady
+                              && mp != null && mp.HealthController != null && mp.HealthController.IsAlive
+                              && !InRaidPauseOverlay.IsOpen
+                              && ShowAlwaysLimbHud;
             if (_healthGo != null && _healthGo.activeSelf != showHealth)
                 _healthGo.SetActive(showHealth);
+            if (showHealth)
+                _healthEditFrame?.SetEditMode(InRaidInventoryHUD.IsOpen);
             if (showHealth && Time.unscaledTime >= _nextHealthTick)
             {
                 _nextHealthTick = Time.unscaledTime + 0.12f;
                 TickLimbHealthHud(mp);
             }
 
-            if (showBars && mp.Physical != null)
+            if (showStamina && mp!.Physical != null)
             {
                 float legs = Mathf.Clamp01(mp.Physical.Stamina?.NormalValue ?? 1f);
                 float hands = Mathf.Clamp01(mp.Physical.HandsStamina?.NormalValue ?? 1f);
@@ -4915,7 +6930,7 @@ namespace FastMenu
                 raidRem = rem;
             }
 
-            bool showRedTimer = CustomDragState.IsActuallyInRaid && mp != null &&
+            bool showRedTimer = raidReady && mp != null &&
                                 raidRem.HasValue && raidRem.Value.TotalSeconds <= 600.0 &&
                                 !_extractsVisible && !InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen;
             if (_redTimerGo != null)
@@ -5166,6 +7181,14 @@ namespace FastMenu
                 PreloaderUI.Instance.MenuTaskBar.gameObject.SetActive(false);
             GamePlayerOwner.IgnoreInputWithKeepResetLook = true;
             try { GamePlayerOwner.SetIgnoreInput(true); } catch { }
+            try
+            {
+                if (EFT.UI.UIEventSystem.Instance != null)
+                    EFT.UI.UIEventSystem.Instance.Enable();
+                if (UnityEngine.EventSystems.EventSystem.current != null)
+                    UnityEngine.EventSystems.EventSystem.current.enabled = true;
+            }
+            catch { }
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
@@ -5307,7 +7330,16 @@ namespace FastMenu
                         }
                         _lastMousePos = Input.mousePosition;
                         UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(hitGo, ped, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
-                        UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(hitGo, ped, UnityEngine.EventSystems.ExecuteEvents.selectHandler);
+                        var inp = hitGo.GetComponentInParent<TMP_InputField>();
+                        if (inp != null)
+                        {
+                            if (es != null) es.SetSelectedGameObject(inp.gameObject, ped);
+                            inp.ActivateInputField();
+                        }
+                        else
+                        {
+                            UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(hitGo, ped, UnityEngine.EventSystems.ExecuteEvents.selectHandler);
+                        }
                     }
                 }
                 else if (Input.GetMouseButton(0) && _dragTarget != null)
@@ -5809,7 +7841,9 @@ namespace FastMenu
 
         private TMP_FontAsset? _font;
         private Material? _outlinedMat;
+        private RectTransform? _rootRt;
         private RectTransform? _rowRt;
+        private InRaidOverlayEditFrame? _editFrame;
         private float _nextRefreshAt;
         private string _lastSignature = "";
 
@@ -5830,11 +7864,11 @@ namespace FastMenu
         {
             if (_instance == null)
             {
-                var go = new GameObject("FastMenu_InRaidQuickSlotsOverlay", typeof(Canvas), typeof(CanvasScaler));
+                var go = new GameObject("FastMenu_InRaidQuickSlotsOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
                 DontDestroyOnLoad(go);
                 var canvas = go.GetComponent<Canvas>();
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                canvas.sortingOrder = 48;
+                canvas.sortingOrder = 192;
 
                 var scaler = go.GetComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -5876,14 +7910,42 @@ namespace FastMenu
                 _outlinedMat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.85f));
             }
 
-            // Completely borderless & transparent horizontal bar centered at top edge
+            // Draggable, resizable, lockable quick slots bar via shared helper
+            var rootGo = FastMenuWidgets.CreateRect("QuickSlotsRoot", transform,
+                Vector2.zero, Vector2.zero, Color.clear);
+            rootGo.GetComponent<Image>().raycastTarget = false;
+            _rootRt = rootGo.GetComponent<RectTransform>();
+
             var rowGo = new GameObject("QuickSlotsRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
-            rowGo.transform.SetParent(transform, false);
+            rowGo.transform.SetParent(rootGo.transform, false);
             _rowRt = rowGo.GetComponent<RectTransform>();
-            _rowRt.anchorMin = new Vector2(0.5f, 1f);
-            _rowRt.anchorMax = new Vector2(0.5f, 1f);
-            _rowRt.pivot = new Vector2(0.5f, 1f);
-            _rowRt.anchoredPosition = new Vector2(0f, -6f);
+            _rowRt.anchorMin = new Vector2(0f, 1f);
+            _rowRt.anchorMax = new Vector2(0f, 1f);
+            _rowRt.pivot = new Vector2(0f, 1f);
+            _rowRt.anchoredPosition = Vector2.zero;
+
+            _editFrame = InRaidOverlayEditFrame.Attach(
+                _rootRt,
+                _font,
+                "QuickSlots",
+                Loc.T("ОБД", "QSL"),
+                new Vector2(760f, 1044f),
+                new Vector2(400f, 64f),
+                new Vector2(180f, 36f),
+                new Vector2(960f, 200f),
+                scaleContent: _rowRt,
+                baseContentSize: new Vector2(400f, 64f),
+                defaultFontSize: 11,
+                minFont: 6,
+                maxFont: 28,
+                onFontChanged: sz =>
+                {
+                    if (_rowRt == null) return;
+                    foreach (var t in _rowRt.GetComponentsInChildren<TextMeshProUGUI>(true))
+                    {
+                        if (t != null) t.fontSize = sz;
+                    }
+                });
 
             var hlg = rowGo.GetComponent<HorizontalLayoutGroup>();
             hlg.childAlignment = TextAnchor.UpperCenter;
@@ -5903,6 +7965,7 @@ namespace FastMenu
             if (!CustomDragState.IsActuallyInRaid) return;
             var mp = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
             if (mp == null || mp.HealthController == null || !mp.HealthController.IsAlive) return;
+            _editFrame?.SetEditMode(InRaidInventoryHUD.IsOpen);
             if (Time.unscaledTime >= _nextRefreshAt)
             {
                 _nextRefreshAt = Time.unscaledTime + 0.2f;
@@ -6012,7 +8075,7 @@ namespace FastMenu
                 var tmp = lblGo.GetComponent<TextMeshProUGUI>();
                 if (_font != null) tmp.font = _font;
                 if (_outlinedMat != null) tmp.fontSharedMaterial = _outlinedMat;
-                tmp.fontSize = 11f;
+                tmp.fontSize = InRaidOverlayEditFrame.GetFontSize("QuickSlots", 11, 6, 28);
                 tmp.fontStyle = FontStyles.Bold;
                 tmp.alignment = TextAlignmentOptions.TopLeft;
                 tmp.color = isMemory

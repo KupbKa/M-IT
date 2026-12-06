@@ -38,6 +38,7 @@ namespace FastMenu
         private string _searchQuery = "";
         private int _settingsTab; // 0 = All, 1 = Controls, 2 = PostFX, 3 = Mods, 4 = Info
         private readonly HashSet<string> _expandedModGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _expandedModSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public static bool IsListeningForKey { get; private set; }
         private ScrollRect? _scrollRect;
         private EFT.InputSystem.InputSource? _listeningTempSource;
@@ -656,25 +657,73 @@ namespace FastMenu
             brt.offsetMax = Vector2.zero;
         }
 
+        private void AddModCycleRow(string title, string hint, BepInEx.Configuration.ConfigEntry<string>? entry, string[] options)
+        {
+            if (entry == null || options == null || options.Length == 0) return;
+            var row = FastMenuWidgets.CreatePanel("ModCycleRow", _listContent, Vector2.zero, Vector2.one,
+                FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+            var rle = row.AddComponent<LayoutElement>();
+            rle.preferredHeight = 46f;
+            rle.minHeight = 46f;
+
+            var tTxt = FastMenuWidgets.CreateText(row.transform, _font, title, 12.5f,
+                new Vector2(0.015f, 0.44f), new Vector2(0.70f, 0.96f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+            tTxt.raycastTarget = false;
+
+            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 10f,
+                new Vector2(0.015f, 0.04f), new Vector2(0.70f, 0.46f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
+            hTxt.raycastTarget = false;
+            hTxt.enableWordWrapping = false;
+            hTxt.overflowMode = TextOverflowModes.Ellipsis;
+
+            int idx = Array.FindIndex(options, o => string.Equals(o, entry.Value, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) idx = 0;
+
+            TextMeshProUGUI? btnTxt = null;
+            Button? btn = null;
+            void SyncVisual()
+            {
+                if (btnTxt != null)
+                {
+                    btnTxt.text = options[idx];
+                    btnTxt.color = idx == 0 ? Color.white : FastMenuWidgets.TextGold;
+                }
+                if (btn != null && btn.GetComponent<Image>() is Image bImg)
+                    bImg.color = idx == 0 ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnActive;
+            }
+
+            btn = FastMenuWidgets.CreateButton(row.transform, _font, options[idx], 10.5f,
+                idx == 0 ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnActive,
+                idx == 0 ? Color.white : FastMenuWidgets.TextGold, () =>
+                {
+                    idx = (idx + 1) % options.Length;
+                    entry.Value = options[idx];
+                    FastMenuPlugin.Instance?.Config.Save();
+                    SyncVisual();
+                });
+            btnTxt = btn.GetComponentInChildren<TextMeshProUGUI>();
+            if (btnTxt != null)
+            {
+                btnTxt.enableWordWrapping = false;
+                btnTxt.overflowMode = TextOverflowModes.Ellipsis;
+            }
+            var brt = btn.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.71f, 0.14f);
+            brt.anchorMax = new Vector2(0.985f, 0.86f);
+            brt.offsetMin = Vector2.zero;
+            brt.offsetMax = Vector2.zero;
+        }
+
         private void PopulateModsTab()
         {
-            AddSectionHeader(Loc.T("РЕЖИМЫ M&IT", "M&IT MODULES"));
-            AddModCheckboxRow(
-                Loc.T("Включить меню (M&IT)", "Enable Custom Menu (M&IT)"),
-                Loc.T("Быстрое меню вместо стандартного (применяется после перезапуска игры; вернуть можно через F12).",
-                      "Replaces the vanilla main menu (takes effect after restart; can also be toggled via F12)."),
-                FastMenuPlugin.EnableCustomMenu);
-            AddModCheckboxRow(
-                Loc.T("Включить UI в рейде", "Enable In-Raid UI"),
-                Loc.T("Кастомный рейдовый HUD, инвентарь по Tab, быстрые слоты, задачи и селекторы (применяется сразу).",
-                      "Custom in-raid HUD, Tab inventory, quick slots, tasks and selectors (applies immediately)."),
-                FastMenuPlugin.EnableInRaidUI);
-
             AddSectionHeader(Loc.T("УСТАНОВЛЕННЫЕ МОДЫ (BEPINEX)", "INSTALLED MODS (BEPINEX)"));
 
             var loaded = Chainloader.PluginInfos.Values
                 .Where(p => p != null)
-                .OrderBy(p => p.Metadata?.Name ?? p.Metadata?.GUID ?? "")
+                .OrderByDescending(p => string.Equals(p.Metadata?.GUID, "com.spt.fastmenu", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(p => p.Metadata?.Name ?? p.Metadata?.GUID ?? "")
                 .ToList();
 
             foreach (var info in loaded)
@@ -821,15 +870,67 @@ namespace FastMenu
 
         private void RenderPluginConfigEntries(ConfigFile cfg)
         {
+            var grouped = new List<(string Section, List<KeyValuePair<ConfigDefinition, ConfigEntryBase>> Entries)>();
+            var bySection = new Dictionary<string, List<KeyValuePair<ConfigDefinition, ConfigEntryBase>>>(StringComparer.OrdinalIgnoreCase);
             foreach (var kv in cfg)
             {
-                var def = kv.Key;
-                var entry = kv.Value;
-                if (def == null || entry == null) continue;
+                if (kv.Key == null || kv.Value == null) continue;
+                // KeyCode bindings (like FloorVicinityKey) are configured in the Controls tab
+                if (kv.Value.SettingType == typeof(KeyCode)) continue;
+                string sec = kv.Key.Section ?? "General";
+                if (!bySection.TryGetValue(sec, out var list))
+                {
+                    list = new List<KeyValuePair<ConfigDefinition, ConfigEntryBase>>();
+                    bySection[sec] = list;
+                    grouped.Add((sec, list));
+                }
+                list.Add(kv);
+            }
 
-                string label = $"  • [{def.Section}] {def.Key}";
-                object? val = entry.BoxedValue;
-                Type valType = entry.SettingType;
+            foreach (var (sec, entries) in grouped)
+            {
+                string secKey = $"{cfg.ConfigFilePath}::{sec}";
+                bool secExpanded = grouped.Count <= 1 || _expandedModSections.Contains(secKey);
+
+                if (grouped.Count > 1)
+                {
+                    var hdrRow = FastMenuWidgets.CreatePanel($"ModSec_{sec}", _listContent, Vector2.zero, Vector2.one,
+                        new Color(0.08f, 0.085f, 0.095f, 0.95f), FastMenuWidgets.BorderOlive);
+                    var hle = hdrRow.AddComponent<LayoutElement>();
+                    hle.preferredHeight = 30f;
+                    hle.minHeight = 30f;
+
+                    string arrow = secExpanded ? "▼" : "▶";
+                    var secBtn = FastMenuWidgets.CreateButton(hdrRow.transform, _font,
+                        $"{arrow}  {sec}  ({entries.Count})", 11.5f,
+                        Color.clear, FastMenuWidgets.TextGold, () =>
+                        {
+                            if (!_expandedModSections.Add(secKey))
+                                _expandedModSections.Remove(secKey);
+                            RebuildList();
+                        });
+                    var sbrt = secBtn.GetComponent<RectTransform>();
+                    sbrt.anchorMin = Vector2.zero;
+                    sbrt.anchorMax = Vector2.one;
+                    sbrt.offsetMin = Vector2.zero;
+                    sbrt.offsetMax = Vector2.zero;
+                    var stxt = secBtn.GetComponentInChildren<TextMeshProUGUI>();
+                    if (stxt != null)
+                    {
+                        stxt.alignment = TextAlignmentOptions.MidlineLeft;
+                        stxt.margin = new Vector4(10f, 0f, 8f, 0f);
+                    }
+                    if (!secExpanded) continue;
+                }
+
+                foreach (var kv in entries)
+                {
+                    var def = kv.Key;
+                    var entry = kv.Value;
+
+                    string label = $"  • {def.Key}";
+                    object? val = entry.BoxedValue;
+                    Type valType = entry.SettingType;
 
                 if (valType == typeof(bool))
                 {
@@ -839,6 +940,7 @@ namespace FastMenu
                     {
                         bool next = !(entry.BoxedValue is bool cb && cb);
                         entry.BoxedValue = next;
+                        cfg.Save();
                         if (valTxt != null) valTxt.text = next ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF");
                     }, Loc.T("ПЕРЕКЛ.", "TOGGLE"));
                     string desc = entry.Description?.Description ?? "";
@@ -867,6 +969,35 @@ namespace FastMenu
                         entry.BoxedValue = next;
                         if (valTxt != null) valTxt.text = FmtEnum(next);
                     });
+                    string desc = entry.Description?.Description ?? "";
+                    if (!string.IsNullOrWhiteSpace(desc))
+                    {
+                        var hintRow = FastMenuWidgets.CreatePanel("ModCfgHint", _listContent, Vector2.zero, Vector2.one,
+                            new Color(0.05f, 0.055f, 0.06f, 0.75f), Color.clear);
+                        var hle = hintRow.AddComponent<LayoutElement>();
+                        hle.preferredHeight = 24f;
+                        hle.minHeight = 24f;
+                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 9.5f,
+                            new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
+                            TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
+                        hTmp.enableWordWrapping = true;
+                    }
+                }
+                else if (valType == typeof(string) &&
+                         entry.Description?.AcceptableValues is BepInEx.Configuration.AcceptableValueList<string> strList &&
+                         strList.AcceptableValues != null && strList.AcceptableValues.Length > 0)
+                {
+                    var opts = strList.AcceptableValues;
+                    TextMeshProUGUI? valTxt = null;
+                    valTxt = AddCycleRow(label, val?.ToString() ?? opts[0], () =>
+                    {
+                        string curStr = entry.BoxedValue?.ToString() ?? "";
+                        int curIdx = Array.FindIndex(opts, o => string.Equals(o, curStr, StringComparison.OrdinalIgnoreCase));
+                        int nextIdx = (curIdx + 1) % opts.Length;
+                        entry.BoxedValue = opts[nextIdx];
+                        cfg.Save();
+                        if (valTxt != null) valTxt.text = opts[nextIdx];
+                    }, Loc.T("СМЕНИТЬ", "CYCLE"));
                     string desc = entry.Description?.Description ?? "";
                     if (!string.IsNullOrWhiteSpace(desc))
                     {
@@ -917,6 +1048,7 @@ namespace FastMenu
                     FastMenuWidgets.CreateText(row.transform, _font, val?.ToString() ?? "", 11f,
                         new Vector2(0.63f, 0f), new Vector2(0.98f, 1f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
+                }
                 }
             }
         }
@@ -1334,6 +1466,115 @@ namespace FastMenu
 
             AddSectionHeader(Loc.T("НАЗНАЧЕНИЕ КЛАВИШ (ОСНОВНАЯ / АЛЬТ. / СБРОС / СРАБАТЫВАНИЕ)", "KEY BINDINGS (PRIMARY / ALT / CLEAR / PRESS TYPE)"));
 
+            void AddKeyBindingRow(
+                string labelText,
+                bool hasConflict,
+                bool isEditable,
+                string primaryLabel,
+                bool primaryConflict,
+                Action<TextMeshProUGUI>? onPrimaryClick,
+                string altLabel,
+                bool altConflict,
+                bool altEditable,
+                Action<TextMeshProUGUI>? onAltClick,
+                bool clearEditable,
+                Action? onClearClick,
+                string pressLabel,
+                bool pressEditable,
+                Action<TextMeshProUGUI>? onPressClick)
+            {
+                var row = FastMenuWidgets.CreatePanel("KeyRow", _listContent, Vector2.zero, Vector2.one,
+                    FastMenuWidgets.SlotBg, hasConflict ? new Color(0.85f, 0.25f, 0.25f, 1f) : FastMenuWidgets.BorderOlive);
+                var rle = row.AddComponent<LayoutElement>();
+                rle.preferredHeight = 32f;
+                rle.minHeight = 32f;
+
+                FastMenuWidgets.CreateText(row.transform, _font, hasConflict ? $"{labelText} <color=#E05050>(!)</color>" : labelText, 11.5f,
+                    new Vector2(0.015f, 0f), new Vector2(0.38f, 1f),
+                    TextAlignmentOptions.MidlineLeft, isEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim);
+
+                TextMeshProUGUI? txt0 = null;
+                var btn0 = FastMenuWidgets.CreateButton(row.transform, _font, primaryLabel, 10.5f,
+                    FastMenuWidgets.BtnNormal, primaryConflict ? new Color(0.95f, 0.35f, 0.35f, 1f) : (isEditable ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim),
+                    isEditable && onPrimaryClick != null ? () => { if (txt0 != null) onPrimaryClick(txt0); } : null);
+                btn0.interactable = isEditable && onPrimaryClick != null;
+                txt0 = btn0.GetComponentInChildren<TextMeshProUGUI>();
+                var b0rt = btn0.GetComponent<RectTransform>();
+                b0rt.anchorMin = new Vector2(0.39f, 0.12f);
+                b0rt.anchorMax = new Vector2(0.56f, 0.88f);
+                b0rt.offsetMin = Vector2.zero;
+                b0rt.offsetMax = Vector2.zero;
+
+                TextMeshProUGUI? txt1 = null;
+                var btn1 = FastMenuWidgets.CreateButton(row.transform, _font, altLabel, 10.5f,
+                    FastMenuWidgets.BtnNormal, altConflict ? new Color(0.95f, 0.35f, 0.35f, 1f) : (altEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim),
+                    altEditable && onAltClick != null ? () => { if (txt1 != null) onAltClick(txt1); } : null);
+                btn1.interactable = altEditable && onAltClick != null;
+                txt1 = btn1.GetComponentInChildren<TextMeshProUGUI>();
+                var b1rt = btn1.GetComponent<RectTransform>();
+                b1rt.anchorMin = new Vector2(0.57f, 0.12f);
+                b1rt.anchorMax = new Vector2(0.73f, 0.88f);
+                b1rt.offsetMin = Vector2.zero;
+                b1rt.offsetMax = Vector2.zero;
+
+                var clrBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 10.5f,
+                    FastMenuWidgets.BtnDanger, Color.white, clearEditable ? onClearClick : null);
+                clrBtn.interactable = clearEditable && onClearClick != null;
+                var cbrt = clrBtn.GetComponent<RectTransform>();
+                cbrt.anchorMin = new Vector2(0.74f, 0.12f);
+                cbrt.anchorMax = new Vector2(0.79f, 0.88f);
+                cbrt.offsetMin = Vector2.zero;
+                cbrt.offsetMax = Vector2.zero;
+
+                TextMeshProUGUI? pressTxt = null;
+                var pressBtn = FastMenuWidgets.CreateButton(row.transform, _font, pressLabel, 10f,
+                    FastMenuWidgets.BtnNormal, pressEditable ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim,
+                    pressEditable && onPressClick != null ? () => { if (pressTxt != null) onPressClick(pressTxt); } : null);
+                pressBtn.interactable = pressEditable && onPressClick != null;
+                pressTxt = pressBtn.GetComponentInChildren<TextMeshProUGUI>();
+                var pbrt = pressBtn.GetComponent<RectTransform>();
+                pbrt.anchorMin = new Vector2(0.80f, 0.12f);
+                pbrt.anchorMax = new Vector2(0.985f, 0.88f);
+                pbrt.offsetMin = Vector2.zero;
+                pbrt.offsetMax = Vector2.zero;
+            }
+
+            if (FastMenuPlugin.FloorVicinityKey != null)
+            {
+                AddKeyBindingRow(
+                    Loc.T("[M&IT] Лут рядом на полу (Vicinity)", "[M&IT] Nearby Floor Loot (Vicinity)"),
+                    hasConflict: false,
+                    isEditable: true,
+                    primaryLabel: FormatKeyCodeShort(FastMenuPlugin.FloorVicinityKey.Value),
+                    primaryConflict: false,
+                    onPrimaryClick: txt0 => StartKeyListening(EFT.InputSystem.EGameKey.Interact, txt0, src =>
+                    {
+                        var kc = src?.keyCode != null && src.keyCode.Count > 0 ? src.keyCode[0] : KeyCode.None;
+                        if (kc != KeyCode.None)
+                        {
+                            FastMenuPlugin.FloorVicinityKey.Value = kc;
+                            FastMenuPlugin.Instance?.Config.Save();
+                        }
+                        txt0.text = FormatKeyCodeShort(FastMenuPlugin.FloorVicinityKey.Value);
+                        if (_statusText != null)
+                            _statusText.text = Loc.T($"Назначено: {txt0.text}", $"Bound: {txt0.text}");
+                    }),
+                    altLabel: "---",
+                    altConflict: false,
+                    altEditable: false,
+                    onAltClick: null,
+                    clearEditable: true,
+                    onClearClick: () =>
+                    {
+                        FastMenuPlugin.FloorVicinityKey.Value = KeyCode.H;
+                        FastMenuPlugin.Instance?.Config.Save();
+                        RebuildList();
+                    },
+                    pressLabel: Loc.T("Нажатие", "Press"),
+                    pressEditable: false,
+                    onPressClick: null);
+            }
+
             // Pre-scan all KeyGroups (including standalone axis binds like Колесо↑/↓) for accurate conflict detection
             static string BuildInputSig(EFT.InputSystem.InputSource? isrc, EFT.InputSystem.EPressType pt)
             {
@@ -1438,16 +1679,6 @@ namespace FastMenu
                     _ => p.ToString()
                 };
 
-                var row = FastMenuWidgets.CreatePanel("KeyRow", _listContent, Vector2.zero, Vector2.one,
-                    FastMenuWidgets.SlotBg, (conf0 || conf1) ? new Color(0.85f, 0.25f, 0.25f, 1f) : FastMenuWidgets.BorderOlive);
-                var rle = row.AddComponent<LayoutElement>();
-                rle.preferredHeight = 32f;
-                rle.minHeight = 32f;
-
-                FastMenuWidgets.CreateText(row.transform, _font, (conf0 || conf1) ? $"{actionLabel} <color=#E05050>(!)</color>" : actionLabel, 11.5f,
-                    new Vector2(0.015f, 0f), new Vector2(0.38f, 1f),
-                    TextAlignmentOptions.MidlineLeft, isEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim);
-
                 var capturedKg = kg;
                 void ApplyCapturedSlot(int slotIdx, EFT.InputSystem.InputSource captured)
                 {
@@ -1481,49 +1712,6 @@ namespace FastMenu
                     RebuildList();
                 }
 
-                // Primary key button
-                TextMeshProUGUI? txt0 = null;
-                var btn0 = FastMenuWidgets.CreateButton(row.transform, _font, FormatInputSourceStatic(src0, Loc.T("Нет", "None")), 10.5f,
-                    FastMenuWidgets.BtnNormal, conf0 ? new Color(0.95f, 0.35f, 0.35f, 1f) : (isEditable ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim),
-                    isEditable ? () => StartKeyListening(capturedKg.keyName, txt0, src => ApplyCapturedSlot(0, src)) : null);
-                btn0.interactable = isEditable;
-                txt0 = btn0.GetComponentInChildren<TextMeshProUGUI>();
-                var b0rt = btn0.GetComponent<RectTransform>();
-                b0rt.anchorMin = new Vector2(0.39f, 0.12f);
-                b0rt.anchorMax = new Vector2(0.56f, 0.88f);
-                b0rt.offsetMin = Vector2.zero;
-                b0rt.offsetMax = Vector2.zero;
-
-                // Secondary (alternative) key button
-                TextMeshProUGUI? txt1 = null;
-                var btn1 = FastMenuWidgets.CreateButton(row.transform, _font, FormatInputSourceStatic(src1, "---"), 10.5f,
-                    FastMenuWidgets.BtnNormal, conf1 ? new Color(0.95f, 0.35f, 0.35f, 1f) : (isEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim),
-                    isEditable ? () => StartKeyListening(capturedKg.keyName, txt1, src => ApplyCapturedSlot(1, src)) : null);
-                btn1.interactable = isEditable;
-                txt1 = btn1.GetComponentInChildren<TextMeshProUGUI>();
-                var b1rt = btn1.GetComponent<RectTransform>();
-                b1rt.anchorMin = new Vector2(0.57f, 0.12f);
-                b1rt.anchorMax = new Vector2(0.73f, 0.88f);
-                b1rt.offsetMin = Vector2.zero;
-                b1rt.offsetMax = Vector2.zero;
-
-                // Reset single keybind button
-                var clrBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 10.5f,
-                    FastMenuWidgets.BtnDanger, Color.white, isEditable ? () =>
-                    {
-                        foreach (var v in capturedKg.variants)
-                            ClearInputSource(v);
-                        SyncCompanionKeyGroups(keyControls, capturedKg);
-                        ApplyAndSaveControls(ukbObj, null);
-                        RebuildList();
-                    } : null);
-                clrBtn.interactable = isEditable;
-                var cbrt = clrBtn.GetComponent<RectTransform>();
-                cbrt.anchorMin = new Vector2(0.74f, 0.12f);
-                cbrt.anchorMax = new Vector2(0.79f, 0.88f);
-                cbrt.offsetMin = Vector2.zero;
-                cbrt.offsetMax = Vector2.zero;
-
                 // PressType button (respects EFT's IsPressTypeSelectionAllowed, IsPressTypeSpecific, empty state, and axis binds)
                 bool isRowEmpty = capturedKg.variants.All(v => v == null || v.IsEmpty);
                 bool hasAxisBind = capturedKg.variants.Any(v => v != null && v.isAxis);
@@ -1537,10 +1725,29 @@ namespace FastMenu
                                                           EFT.InputSystem.ECommandExtension.IsPressTypeSelectionAllowed(capturedKg.keyName)));
 
                 string pressBtnLabel = isRowEmpty ? "—" : FormatPressType(capturedKg.pressType);
-                TextMeshProUGUI? pressTxt = null;
-                var pressBtn = FastMenuWidgets.CreateButton(row.transform, _font, pressBtnLabel, 10f,
-                    FastMenuWidgets.BtnNormal, canChangePress ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim,
-                    canChangePress ? () =>
+                AddKeyBindingRow(
+                    actionLabel,
+                    hasConflict: conf0 || conf1,
+                    isEditable: isEditable,
+                    primaryLabel: FormatInputSourceStatic(src0, Loc.T("Нет", "None")),
+                    primaryConflict: conf0,
+                    onPrimaryClick: txt0 => StartKeyListening(capturedKg.keyName, txt0, src => ApplyCapturedSlot(0, src)),
+                    altLabel: FormatInputSourceStatic(src1, "---"),
+                    altConflict: conf1,
+                    altEditable: isEditable,
+                    onAltClick: txt1 => StartKeyListening(capturedKg.keyName, txt1, src => ApplyCapturedSlot(1, src)),
+                    clearEditable: isEditable,
+                    onClearClick: () =>
+                    {
+                        foreach (var v in capturedKg.variants)
+                            ClearInputSource(v);
+                        SyncCompanionKeyGroups(keyControls, capturedKg);
+                        ApplyAndSaveControls(ukbObj, null);
+                        RebuildList();
+                    },
+                    pressLabel: pressBtnLabel,
+                    pressEditable: canChangePress,
+                    onPressClick: pressTxt =>
                     {
                         EFT.InputSystem.EPressType[] allowedPress =
                         {
@@ -1554,16 +1761,9 @@ namespace FastMenu
                         capturedKg.pressType = next;
                         SyncCompanionKeyGroups(keyControls, capturedKg);
                         ApplyAndSaveControls(ukbObj, null);
-                        if (pressTxt != null) pressTxt.text = FormatPressType(next);
+                        pressTxt.text = FormatPressType(next);
                         RebuildList();
-                    } : null);
-                pressBtn.interactable = canChangePress;
-                pressTxt = pressBtn.GetComponentInChildren<TextMeshProUGUI>();
-                var pbrt = pressBtn.GetComponent<RectTransform>();
-                pbrt.anchorMin = new Vector2(0.80f, 0.12f);
-                pbrt.anchorMax = new Vector2(0.985f, 0.88f);
-                pbrt.offsetMin = Vector2.zero;
-                pbrt.offsetMax = Vector2.zero;
+                    });
             }
         }
 
@@ -2019,6 +2219,8 @@ namespace FastMenu
             if (_statusText != null) _statusText.text = Loc.T("Сброшено по умолчанию", "Reset to defaults");
         }
 
+        private static bool _languageRestartPending;
+
         private void AddLanguageSection()
         {
             AddSectionHeader(Loc.T("ЯЗЫК ИНТЕРФЕЙСА / LANGUAGE", "INTERFACE LANGUAGE"));
@@ -2036,8 +2238,23 @@ namespace FastMenu
                     ModLanguageMode.Ru => ModLanguageMode.En,
                     _ => ModLanguageMode.Auto
                 };
+                _languageRestartPending = true;
                 RebuildList();
             });
+
+            if (_languageRestartPending)
+            {
+                var warnRow = FastMenuWidgets.CreatePanel("LangRestartNotice", _listContent, Vector2.zero, Vector2.one,
+                    new Color(0.18f, 0.06f, 0.06f, 0.92f), new Color(0.65f, 0.20f, 0.20f, 0.9f));
+                var le = warnRow.AddComponent<LayoutElement>();
+                le.preferredHeight = 26f;
+                le.minHeight = 26f;
+                FastMenuWidgets.CreateText(warnRow.transform, _font,
+                    Loc.T("Чтобы смена языка полностью вступила в силу, перезапустите игру.",
+                          "Restart the game for the language change to take full effect."),
+                    12f, new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
+                    TextAlignmentOptions.MidlineLeft, new Color(0.98f, 0.42f, 0.42f, 1f));
+            }
         }
 
         private void Add3DColorGradeSection()
@@ -2311,12 +2528,18 @@ namespace FastMenu
                 new Vector2(0.58f, 0f), new Vector2(0.80f, 1f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
+            float lastClickAt = -1f;
+            int lastClickFrame = -1;
             var btn = FastMenuWidgets.CreateButton(row.transform, _font, btnLabel, 11f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
+                    if (lastClickFrame == Time.frameCount || Time.unscaledTime - lastClickAt < 0.28f) return;
+                    lastClickFrame = Time.frameCount;
+                    lastClickAt = Time.unscaledTime;
                     onClick?.Invoke();
                     SaveAllSettings();
                 });
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
             var brt = btn.GetComponent<RectTransform>();
             brt.anchorMin = new Vector2(0.81f, 0.12f);
             brt.anchorMax = new Vector2(0.98f, 0.88f);

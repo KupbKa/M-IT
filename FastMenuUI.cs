@@ -826,6 +826,7 @@ namespace FastMenu
         private CustomHideoutView? _customHideoutView;
         private CustomMessagesView? _customMessagesView;
         private CustomSortingTableView? _customSortingTableView;
+        private CustomPencilMapView? _customMapView;
         private GameObject? _postRaidStatsHost;
         private Button? _exitNavBtn;
         private Action? _reinitNonSettingsViews;
@@ -1785,14 +1786,19 @@ namespace FastMenu
             if (ui._loadingRoot != null) ui._loadingRoot.SetActive(false);
             if (ui._mainRoot != null) ui._mainRoot.SetActive(true);
 
-            // Phase 1: lock only ПЕРСОНАЖ (equipment); all other sections stay open until LocalGameCreate
+            // Phase 1: lock ПЕРСОНАЖ (equipment) and СОРТ. СТОЛ (sorting table); all other sections stay open until LocalGameCreate
             UnlockAllSections();
             SetSectionLock("ПЕРСОНАЖ", true,
                 Loc.T(
                     "ЗАГРУЗКА РЕЙДА\nЭКИПИРОВКА ПЕРСОНАЖА ЗАБЛОКИРОВАНА\n\nВы можете работать со схроном, торговцами,\nбарахолкой, квестами и убежищем.",
                     "LOADING RAID\nCHARACTER EQUIPMENT IS LOCKED\n\nYou can still use stash, traders,\nflea market, quests, and hideout."));
+            SetSectionLock("СОРТ. СТОЛ", true,
+                Loc.T(
+                    "ЗАГРУЗКА РЕЙДА\nСОРТИРОВОЧНЫЙ СТОЛ ЗАБЛОКИРОВАН\n\nВы можете работать со схроном, торговцами,\nбарахолкой, квестами и убежищем.",
+                    "LOADING RAID\nSORTING TABLE IS LOCKED\n\nYou can still use stash, traders,\nflea market, quests, and hideout."));
 
-            if (ui._workspaceSections.TryGetValue("ПЕРСОНАЖ", out var charSec) && charSec.activeSelf)
+            if ((ui._workspaceSections.TryGetValue("ПЕРСОНАЖ", out var charSec) && charSec.activeSelf) ||
+                (ui._workspaceSections.TryGetValue("СОРТ. СТОЛ", out var sortSec) && sortSec.activeSelf))
                 ui.ToggleWorkspaceSection("ТОРГОВЦЫ");
 
             if (ui._raidBannerGo != null)
@@ -1871,6 +1877,7 @@ namespace FastMenu
             _instance._raidCancelRequested = false;
             _instance._raidCancelling = false;
             _instance._fikaStartTriggeredThisRaid = false;
+            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             if (_instance._raidBannerGo != null) _instance._raidBannerGo.SetActive(false);
@@ -1988,6 +1995,7 @@ namespace FastMenu
             _instance._raidLoadingActive = false;
             _instance._raidCancelRequested = false;
             _instance._raidCancelling = false;
+            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             if (_instance._raidBannerGo != null) _instance._raidBannerGo.SetActive(false);
@@ -2035,7 +2043,6 @@ namespace FastMenu
                 ? AccessTools.Property(session.GetType(), "SocialNetwork")?.GetValue(session) as SocialNetwork
                 : null;
             if (social == null) return;
-            try { social.UpdateDialogueList(() => { }); } catch { }
             _isCheckingRagfairBlink = true;
             try
             {
@@ -2137,6 +2144,7 @@ namespace FastMenu
 
         public static void ShowPostRaidMainMenu()
         {
+            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             InRaidInventoryHUD.CleanupAllRaidOverlays();
@@ -2318,6 +2326,7 @@ namespace FastMenu
             ui._isSelfReady = false;
             ui._autoStartingGroupRaid = false;
             try { ui._playersCtrl?.SetCurrentPlayerReadyStatus(false, null); } catch { }
+            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             if (CustomDragState.InvController != null)
                 CustomDragState.InvController.Locked = false;
@@ -2469,8 +2478,15 @@ namespace FastMenu
             return string.Equals(locId, "laboratory", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static bool EnableMenuProfiler;
+        internal static string LastProfilerSummary = "";
+
         private void Update()
         {
+            System.Diagnostics.Stopwatch? profSw = EnableMenuProfiler ? System.Diagnostics.Stopwatch.StartNew() : null;
+            int gc0Before = EnableMenuProfiler ? GC.CollectionCount(0) : 0;
+            int gc2Before = EnableMenuProfiler ? GC.CollectionCount(2) : 0;
+            string? blinkBreakdown = null;
             if (!IsInFirstPersonHideout && !CustomDragState.IsActuallyInRaid && _mainRoot != null && _mainRoot.activeInHierarchy)
             {
                 if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
@@ -2553,18 +2569,37 @@ namespace FastMenu
 
             if (_startRaidBtn != null)
             {
+                bool oldRaidExiting = !_raidLoadingActive &&
+                    (Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated ||
+                     Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ||
+                     CustomDragState.IsActuallyInRaid ||
+                     (RaidLoadingBlockerPatch.ActiveMatchmakerScreen != null && RaidLoadingBlockerPatch.ActiveMatchmakerScreen.gameObject.activeInHierarchy));
+
                 if (_raidLoadingActive)
                 {
-                    _startRaidBtn.interactable = !_raidCancelling;
+                    _startRaidBtn.interactable = false;
                     if (_startRaidBtnImg != null)
-                        _startRaidBtnImg.color = _raidCancelling ? new Color(0.25f, 0.14f, 0.14f, 0.9f) : BtnDanger;
+                        _startRaidBtnImg.color = new Color(0.18f, 0.18f, 0.19f, 0.9f);
                     if (_startRaidBtnTxt != null)
                     {
-                        _startRaidBtnTxt.text = _raidCancelling ? Loc.T("ОТМЕНА...", "CANCELLING...") : Loc.T("ОТМЕНИТЬ ЗАГРУЗКУ", "CANCEL LOADING");
-                        _startRaidBtnTxt.color = Color.white;
+                        _startRaidBtnTxt.text = Loc.T("ЗАГРУЗКА...", "LOADING...");
+                        _startRaidBtnTxt.color = TextDim;
                     }
                     if (_startRaidHover != null)
-                        _startRaidHover.Text = Loc.T("Прервать загрузку карты и вернуться в меню", "Abort map loading and return to menu");
+                        _startRaidHover.Text = Loc.T("Загрузка карты в процессе", "Map loading in progress");
+                }
+                else if (oldRaidExiting)
+                {
+                    _startRaidBtn.interactable = false;
+                    if (_startRaidBtnImg != null)
+                        _startRaidBtnImg.color = new Color(0.18f, 0.18f, 0.19f, 0.9f);
+                    if (_startRaidBtnTxt != null)
+                    {
+                        _startRaidBtnTxt.text = Loc.T("ВЫХОД...", "EXITING...");
+                        _startRaidBtnTxt.color = TextDim;
+                    }
+                    if (_startRaidHover != null)
+                        _startRaidHover.Text = Loc.T("Дождитесь полного выхода из предыдущего рейда", "Waiting for previous raid to finish exiting");
                 }
                 else
                 {
@@ -2618,11 +2653,33 @@ namespace FastMenu
             {
                 if (Time.unscaledTime >= _nextBlinkCheckAt)
                 {
-                    _nextBlinkCheckAt = Time.unscaledTime + 0.6f;
-                    _blinkHideout = CustomHideoutView.HasReadyProduction(CustomDragState.EftSession);
-                    _blinkQuests = CustomQuestsView.HasBlinkCondition(CustomDragState.QuestController, CustomDragState.InvController);
-                    _blinkSortingTable = CustomSortingTableView.HasItems(CustomDragState.InvController);
-                    _blinkSellJunk = FastMenuWidgets.HasAnyMarkedForSaleInInventory(CustomDragState.InvController);
+                    bool scanHeavy = _navScanDirty;
+                    _navScanDirty = false;
+                    _nextBlinkCheckAt = Time.unscaledTime + 3.5f;
+
+                    var bSw = EnableMenuProfiler ? System.Diagnostics.Stopwatch.StartNew() : null;
+                    int hCnt = CustomHideoutView.GetReadyProductionCount(CustomDragState.EftSession);
+                    _blinkHideout = hCnt > 0;
+                    double tHideout = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
+
+                    double tQuests = 0;
+                    double tSellJunk = 0;
+                    if (scanHeavy)
+                    {
+                        double q0 = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
+                        _cachedQuestNavCounts = CustomQuestsView.GetNavCounts(CustomDragState.QuestController, CustomDragState.InvController);
+                        if (bSw != null) tQuests = bSw.Elapsed.TotalMilliseconds - q0;
+
+                        double s0 = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
+                        _blinkSortingTable = CustomSortingTableView.HasItems(CustomDragState.InvController);
+                        _cachedSellJunkCount = FastMenuWidgets.CountMarkedForSaleInInventory(CustomDragState.InvController);
+                        if (bSw != null) tSellJunk = bSw.Elapsed.TotalMilliseconds - s0;
+                    }
+                    var (qAvail, qHand, qFin) = _cachedQuestNavCounts;
+                    _blinkQuests = qAvail > 0 || qHand > 0 || qFin > 0;
+                    int jCnt = _cachedSellJunkCount;
+                    _blinkSellJunk = jCnt > 0;
+
                     if (_hideoutBlinkHover != null)
                         _hideoutBlinkHover.Text = _blinkHideout ? CustomHideoutView.GetReadyProductionTooltip(CustomDragState.EftSession) : "";
                     if (_questsBlinkHover != null)
@@ -2633,8 +2690,10 @@ namespace FastMenu
                         _sortBlinkHover.Text = _blinkSortingTable ? Loc.T("<color=#E0C060>Сорт. стол:</color>\nНа сортировочном столе лежат предметы", "<color=#E0C060>Sorting Table:</color>\nSorting table contains items") : "";
                     if (_sellJunkBlinkHover != null)
                         _sellJunkBlinkHover.Text = _blinkSellJunk ? Loc.T("<color=#E0C060>Продать мусор:</color>\nВ схроне есть отмеченные на продажу предметы (F)", "<color=#E0C060>Sell Junk:</color>\nStash has items marked for sale (F)") : "";
+                    double tMsg = 0;
                     if (_msgUnreadTxt != null || _msgRewardTxt != null)
                     {
+                        double m0 = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
                         var socialNet = HarmonyLib.AccessTools.Property(CustomDragState.EftSession?.GetType(), "SocialNetwork")?.GetValue(CustomDragState.EftSession) as SocialNetwork;
                         var (unreadCnt, rewardCnt) = CustomMessagesView.GetTotalUnreadAndRewardCounts(socialNet);
                         if (_msgUnreadTxt != null)
@@ -2647,10 +2706,10 @@ namespace FastMenu
                             _msgRewardTxt.text = rewardCnt > 0 ? rewardCnt.ToString() : "";
                             _msgRewardTxt.gameObject.SetActive(rewardCnt > 0);
                         }
+                        if (bSw != null) tMsg = bSw.Elapsed.TotalMilliseconds - m0;
                     }
                     if (_questsAvailTxt != null || _questsHandoverTxt != null || _questsFinishTxt != null)
                     {
-                        var (qAvail, qHand, qFin) = CustomQuestsView.GetNavCounts(CustomDragState.QuestController, CustomDragState.InvController);
                         if (_questsAvailTxt != null) { _questsAvailTxt.text = qAvail > 0 ? qAvail.ToString() : ""; _questsAvailTxt.gameObject.SetActive(qAvail > 0); }
                         if (_questsHandoverTxt != null) { _questsHandoverTxt.text = qHand > 0 ? qHand.ToString() : ""; _questsHandoverTxt.gameObject.SetActive(qHand > 0); }
                         if (_questsFinishTxt != null) { _questsFinishTxt.text = qFin > 0 ? qFin.ToString() : ""; _questsFinishTxt.gameObject.SetActive(qFin > 0); }
@@ -2675,17 +2734,23 @@ namespace FastMenu
                     }
                     if (_hideoutReadyTxt != null)
                     {
-                        int hCnt = CustomHideoutView.GetReadyProductionCount(CustomDragState.EftSession);
                         _hideoutReadyTxt.text = hCnt > 0 ? hCnt.ToString() : "";
                         _hideoutReadyTxt.gameObject.SetActive(hCnt > 0);
                     }
                     if (_sellJunkCntTxt != null)
                     {
-                        int jCnt = FastMenuWidgets.CountMarkedForSaleInInventory(CustomDragState.InvController);
                         _sellJunkCntTxt.text = jCnt > 0 ? jCnt.ToString() : "";
                         _sellJunkCntTxt.gameObject.SetActive(jCnt > 0);
                     }
                     _customHideoutView?.CheckAndCompleteFinishedUpgrades();
+                    if (bSw != null)
+                        blinkBreakdown = $"Hideout={tHideout:F2}ms Quests={tQuests:F2}ms SellJunk={tSellJunk:F2}ms Msg={tMsg:F2}ms TotalBlink={bSw.Elapsed.TotalMilliseconds:F2}ms";
+                }
+
+                if (_moneyDirty && _boundStashForMoney != null)
+                {
+                    _moneyDirty = false;
+                    UpdateMoneyDisplay(_boundStashForMoney);
                 }
 
                 if (Time.unscaledTime >= _nextRagfairBlinkCheckAt)
@@ -2732,6 +2797,19 @@ namespace FastMenu
                         bool hasOpenRaid = _fikaLobbies.Any(l => l.Status == 2 || (l.Status == 1 && l.LocalPlayerInRaid && !l.LocalPlayerDied));
                         _groupWidgetBoxImg.color = hasOpenRaid ? Color.Lerp(BtnNormal, blinkColor, pulse) : BtnNormal;
                     }
+                }
+            }
+
+            if (profSw != null)
+            {
+                profSw.Stop();
+                double totalMs = profSw.Elapsed.TotalMilliseconds;
+                int d0 = GC.CollectionCount(0) - gc0Before;
+                int d2 = GC.CollectionCount(2) - gc2Before;
+                if (blinkBreakdown != null || totalMs >= 4.0)
+                {
+                    LastProfilerSummary = $"Update={totalMs:F2}ms GC(+{d0}/+{d2}) {blinkBreakdown ?? ""}".Trim();
+                    FastMenuPlugin.Log.LogInfo($"[MenuProfiler] {LastProfilerSummary}");
                 }
             }
 
@@ -3109,6 +3187,12 @@ namespace FastMenu
                     try { _customSortingTableView.Init(invController, transform, _tarkovFont); }
                     catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"SortingTableView Init: {ex.Message}"); }
 
+                    var mapHost = CreateRect("CustomPencilMapHost", _leftWorkspace.transform, Vector2.zero, Vector2.one, Color.clear);
+                    _customMapView = mapHost.AddComponent<CustomPencilMapView>();
+                    RegisterSection("КАРТА", mapHost, () => _customMapView.Refresh());
+                    try { _customMapView.Init(transform, _tarkovFont, inRaidMode: false); }
+                    catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"PencilMapView Init: {ex.Message}"); }
+
                     _postRaidStatsHost = CreateRect("CustomPostRaidStatsHost", _leftWorkspace.transform, Vector2.zero, Vector2.one, Color.clear);
                     RegisterSection("СТАТИСТИКА РЕЙДА", _postRaidStatsHost, null);
 
@@ -3157,12 +3241,14 @@ namespace FastMenu
 
                 CustomDragState.OnStashRefreshRequested = () =>
                 {
+                    _navScanDirty = true;
                     _customStash?.Refresh();
                     UpdateMoneyDisplay(stash);
                 };
 
                 CustomDragState.OnRefreshRequested = () =>
                 {
+                    _navScanDirty = true;
                     _customStash?.Refresh();
                     if (_customCharView != null && _customCharView.gameObject.activeInHierarchy)
                         _customCharView.Refresh();
@@ -3174,19 +3260,86 @@ namespace FastMenu
                     UpdateMoneyDisplay(stash);
                 };
 
+                _boundStashForMoney = stash;
                 UpdateMoneyDisplay(stash);
                 ApplySavedOrDefaultLocationAndTime();
                 if (!ReferenceEquals(_boundMoneyInvCtrl, invController))
                 {
                     _boundMoneyInvCtrl = invController;
-                    invController.AddItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh) UpdateMoneyDisplay(stash); };
-                    invController.RemoveItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh) UpdateMoneyDisplay(stash); };
-                    invController.RefreshItemEvent += _ => { if (!CustomDragState.SuppressCharRefresh) UpdateMoneyDisplay(stash); };
+                    void OnInvMutated()
+                    {
+                        CustomQuestsView.StashMutationVersion++;
+                        _navScanDirty = true;
+                        if (!CustomDragState.SuppressCharRefresh)
+                            _moneyDirty = true;
+                    }
+                    invController.AddItemEvent += _ => OnInvMutated();
+                    invController.RemoveItemEvent += _ => OnInvMutated();
+                    invController.RefreshItemEvent += _ => OnInvMutated();
                 }
             }
             catch (Exception ex)
             {
                 FastMenuPlugin.Log.LogError($"BindRealStashAndMoney error: {ex}");
+            }
+        }
+
+        private bool _navScanDirty = true;
+        private (int Avail, int Hand, int Fin) _cachedQuestNavCounts;
+        private int _cachedSellJunkCount;
+
+        public static void MarkNavScanDirty()
+        {
+            if (_instance == null) return;
+            _instance._navScanDirty = true;
+            _instance._nextBlinkCheckAt = Math.Min(_instance._nextBlinkCheckAt, Time.unscaledTime + 0.35f);
+        }
+        private bool _moneyDirty;
+        private Stash? _boundStashForMoney;
+        private static readonly NumberFormatInfo SpaceNumberFormat = CreateSpaceNumberFormat();
+
+        private static NumberFormatInfo CreateSpaceNumberFormat()
+        {
+            var nfi = (NumberFormatInfo)CultureInfo.InvariantCulture.NumberFormat.Clone();
+            nfi.NumberGroupSeparator = " ";
+            return nfi;
+        }
+
+        private static void SumMoneyRecursive(CompoundItem? container, ref long rub, ref long eur, ref long usd)
+        {
+            if (container == null) return;
+            if (container.Grids != null)
+            {
+                for (int gi = 0; gi < container.Grids.Length; gi++)
+                {
+                    var grid = container.Grids[gi];
+                    if (grid == null) continue;
+                    foreach (var item in grid.Items)
+                    {
+                        if (item is Money money)
+                        {
+                            switch (money.StringTemplateId)
+                            {
+                                case "5449016a4bdc2d6f028b456f": rub += money.StackObjectsCount; break;
+                                case "569668774bdc2da2298b4568": eur += money.StackObjectsCount; break;
+                                case "5696686a4bdc2da3298b456a": usd += money.StackObjectsCount; break;
+                            }
+                        }
+                        else if (item is CompoundItem nested)
+                        {
+                            SumMoneyRecursive(nested, ref rub, ref eur, ref usd);
+                        }
+                    }
+                }
+            }
+            if (container.Slots != null)
+            {
+                for (int si = 0; si < container.Slots.Length; si++)
+                {
+                    var sub = container.Slots[si]?.ContainedItem as CompoundItem;
+                    if (sub != null)
+                        SumMoneyRecursive(sub, ref rub, ref eur, ref usd);
+                }
             }
         }
 
@@ -3197,22 +3350,8 @@ namespace FastMenu
             try
             {
                 long rub = 0, eur = 0, usd = 0;
-                foreach (var item in stash.GetAllItems())
-                {
-                    if (item is Money money)
-                    {
-                        switch (money.StringTemplateId)
-                        {
-                            case "5449016a4bdc2d6f028b456f": rub += money.StackObjectsCount; break; // RUB
-                            case "569668774bdc2da2298b4568": eur += money.StackObjectsCount; break; // EUR
-                            case "5696686a4bdc2da3298b456a": usd += money.StackObjectsCount; break; // USD
-                        }
-                    }
-                }
-
-                var nfi = (NumberFormatInfo)CultureInfo.InvariantCulture.NumberFormat.Clone();
-                nfi.NumberGroupSeparator = " ";
-                _moneyText.text = $"₽ {rub.ToString("N0", nfi)}   € {eur.ToString("N0", nfi)}   $ {usd.ToString("N0", nfi)}";
+                SumMoneyRecursive(stash, ref rub, ref eur, ref usd);
+                _moneyText.text = $"₽ {rub.ToString("N0", SpaceNumberFormat)}   € {eur.ToString("N0", SpaceNumberFormat)}   $ {usd.ToString("N0", SpaceNumberFormat)}";
             }
             catch (Exception ex)
             {
@@ -3263,12 +3402,12 @@ namespace FastMenu
             _navButtons.Clear();
             var topBar = CreateRect("TopBar", parent, new Vector2(0.004f, 0.956f), new Vector2(0.996f, 0.996f), new Color(0.03f, 0.035f, 0.04f, 1f));
 
-            var leftRow = CreateHorizontalRow("LeftNav", topBar.transform, new Vector2(0f, 0f), new Vector2(0.46f, 1f), 3f);
+            var leftRow = CreateHorizontalRow("LeftNav", topBar.transform, new Vector2(0f, 0f), new Vector2(0.495f, 1f), 3f);
             string[] leftButtons = { "ПЕРСОНАЖ", "КВЕСТЫ", "ТОРГОВЦЫ", "БАРАХОЛКА", "СБОРКИ", "УБЕЖИЩЕ", "СООБЩЕНИЯ" };
             foreach (var label in leftButtons)
             {
                 string captured = label;
-                var navBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel(captured), 82f, BtnNormal, TextBeige, () => ToggleWorkspaceSection(captured));
+                var navBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel(captured), 75f, BtnNormal, TextBeige, () => ToggleWorkspaceSection(captured));
                 _navButtons[captured] = navBtn;
                 if (label == "КВЕСТЫ")
                 {
@@ -3303,7 +3442,7 @@ namespace FastMenu
                     _msgRewardTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
             }
-            var sellJunkBtn = CreateNavButton(leftRow.transform, Loc.T("ПРОДАТЬ МУСОР", "SELL JUNK"), 104f, BtnNormal, FastMenuWidgets.TextGold, SellMarkedJunkAsync);
+            var sellJunkBtn = CreateNavButton(leftRow.transform, Loc.T("ПРОДАТЬ МУСОР", "SELL JUNK"), 96f, BtnNormal, FastMenuWidgets.TextGold, SellMarkedJunkAsync);
             _sellJunkNavBtn = sellJunkBtn;
             _sellJunkNavBtnImg = sellJunkBtn.GetComponent<Image>();
             _sellJunkCntTxt = CreateNavBadgeLabel(sellJunkBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
@@ -3319,14 +3458,18 @@ namespace FastMenu
             _sellJunkRagfairHover.CanvasRoot = transform;
             _sellJunkRagfairHover.Font = _tarkovFont;
             UpdateSellJunkRagfairHoverText();
-            var sortNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("СОРТ. СТОЛ"), 88f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("СОРТ. СТОЛ"));
+            var sortNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("СОРТ. СТОЛ"), 82f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("СОРТ. СТОЛ"));
             _navButtons["СОРТ. СТОЛ"] = sortNavBtn;
             _sortingTableNavBtnImg = sortNavBtn.GetComponent<Image>();
             _sortBlinkHover = sortNavBtn.gameObject.AddComponent<HideoutReqHover>();
             _sortBlinkHover.CanvasRoot = transform;
             _sortBlinkHover.Font = _tarkovFont;
 
-            var rightRow = CreateHorizontalRow("RightNav", topBar.transform, new Vector2(0.465f, 0f), new Vector2(1f, 1f), 4f);
+            var mapNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("КАРТА"), 64f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("КАРТА"));
+            _navButtons["КАРТА"] = mapNavBtn;
+            mapNavBtn.gameObject.SetActive(false);
+
+            var rightRow = CreateHorizontalRow("RightNav", topBar.transform, new Vector2(0.50f, 0f), new Vector2(1f, 1f), 4f);
             rightRow.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleRight;
 
             _raidBannerGo = FastMenuWidgets.CreateRect("RaidLoadingBanner", rightRow.transform, Vector2.zero, Vector2.one, Color.clear);
@@ -3397,6 +3540,7 @@ namespace FastMenu
             "СООБЩЕНИЯ" => Loc.Eft("MESSAGES", "СООБЩЕНИЯ", "MESSAGES"),
             "НАСТРОЙКИ" => Loc.Eft("SETTINGS", "НАСТРОЙКИ", "SETTINGS"),
             "СОРТ. СТОЛ" => Loc.T("СОРТ. СТОЛ", "SORT TABLE"),
+            "КАРТА" => Loc.T("КАРТА", "MAP"),
             _ => key
         };
 
@@ -3651,11 +3795,7 @@ namespace FastMenu
 
         private void OnStartOrCancelRaidClicked()
         {
-            if (_raidLoadingActive)
-            {
-                CancelRaidLoading();
-                return;
-            }
+            if (_raidLoadingActive) return;
             if (_playersCtrl != null && _playersCtrl.IsMeInGroup && _playersCtrl.GroupPlayers != null && _playersCtrl.GroupPlayers.Count > 1)
             {
                 if (!_isSelfReady)
@@ -3743,9 +3883,24 @@ namespace FastMenu
                 return;
             }
 
-            // Safety fallback: if AbortMatching didn't tear down loading within 2.5s (e.g. Fika already left matching), restore menu
-            await System.Threading.Tasks.Task.Delay(2500);
-            if (this != null && _raidLoadingActive && _raidCancelling && !Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated)
+            // Wait for old game/matchmaker teardown to finish before hiding loading screen
+            for (int i = 0; i < 60; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(250);
+                if (this == null || !_raidLoadingActive || !_raidCancelling) return;
+                bool stillAlive = Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated ||
+                                  Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ||
+                                  (RaidLoadingBlockerPatch.ActiveMatchmakerScreen != null &&
+                                   RaidLoadingBlockerPatch.ActiveMatchmakerScreen.gameObject.activeInHierarchy);
+                if (!stillAlive && i >= 4)
+                {
+                    HideRaidLoadingScreen();
+                    return;
+                }
+            }
+            if (this != null && _raidLoadingActive && _raidCancelling &&
+                !Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated &&
+                !Comfort.Common.Singleton<EFT.GameWorld>.Instantiated)
             {
                 HideRaidLoadingScreen();
             }
@@ -3843,6 +3998,13 @@ namespace FastMenu
                     }
                 }
 
+                SetSectionLock("СОРТ. СТОЛ", true,
+                    Loc.T(
+                        "ЗАГРУЗКА РЕЙДА\nСОРТИРОВОЧНЫЙ СТОЛ ЗАБЛОКИРОВАН\n\nВы можете работать со схроном, торговцами,\nбарахолкой, квестами и убежищем.",
+                        "LOADING RAID\nSORTING TABLE IS LOCKED\n\nYou can still use stash, traders,\nflea market, quests, and hideout."));
+                if (_workspaceSections.TryGetValue("СОРТ. СТОЛ", out var sortSecNow) && sortSecNow.activeSelf)
+                    ToggleWorkspaceSection("ТОРГОВЦЫ");
+
                 // Persist all stash/equipment changes to SPT backend before entering raid
                 await CustomDragState.WaitPendingTransactionsAsync();
                 if (session != null)
@@ -3881,6 +4043,7 @@ namespace FastMenu
                     bool fikaOk = await FikaPrepareRaidAsync(session, profile, raidSettings, _playersCtrl, CustomDragState.IsScavSelected);
                     if (!fikaOk)
                     {
+                        SetSectionLock("СОРТ. СТОЛ", false);
                         SetMapAndTimeLocked(false);
                         ShowBottomRightToast(Loc.T("Ошибка создания сессии Fika — проверьте SPT.Server и мод fika-server", "Failed to create Fika session — check SPT.Server and fika-server mod"));
                         return;

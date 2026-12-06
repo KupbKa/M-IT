@@ -330,7 +330,7 @@ namespace FastMenu
                 if (!string.IsNullOrEmpty(q.Template?.Name) && TryTranslateViaDiskLocale(q.Template.Name, out var n3))
                     return n3;
             }
-            return q.Template?.Name ?? q.Id;
+            return q.Template?.Name?.Localized() ?? q.Id;
         }
 
         public static string QuestDesc(Quest? q)

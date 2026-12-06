@@ -172,6 +172,7 @@ namespace FastMenu
 
         private void HandleDropToTable(UnityEngine.EventSystems.PointerEventData ped)
         {
+            if (CustomDragState.IsRaidLoadingLocked) return;
             var grid = SortingTableGrid;
             if (grid == null || _invController == null) return;
             var dragged = CustomDragState.DraggedItem;
@@ -214,6 +215,7 @@ namespace FastMenu
 
         private async void SortTableAsync()
         {
+            if (CustomDragState.IsRaidLoadingLocked) return;
             var tbl = Table;
             if (tbl == null || _invController == null) return;
             CustomDragState.SuppressCharRefresh = true;
@@ -233,6 +235,7 @@ namespace FastMenu
 
         private async void DumpAllToStashAsync()
         {
+            if (CustomDragState.IsRaidLoadingLocked) return;
             var grid = SortingTableGrid;
             var stashGrid = _invController?.Inventory?.Stash?.Grid;
             if (grid == null || stashGrid == null || _invController == null) return;

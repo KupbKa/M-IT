@@ -127,7 +127,7 @@ namespace FastMenu
         private bool _showAllTraders;
         private int _loyaltyFilter; // 0 = ALL, 1..4 = specific LL
         private string _searchQuery = string.Empty;
-        private enum TraderCategoryFilter
+        internal enum TraderCategoryFilter
         {
             All = 0,
             Weapons,
@@ -425,6 +425,7 @@ namespace FastMenu
             _assortScroll.verticalScrollbar = sb;
             _assortScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
             _assortScroll.scrollSensitivity = 38f;
+            _assortScroll.onValueChanged.AddListener(_ => UpdateVisibleAssortTiles());
 
             UpdateTabHighlights();
         }
@@ -474,12 +475,23 @@ namespace FastMenu
             var traders = GetTradeTraders(onlyUnlocked: true);
             if (traders.Count > 0)
             {
+                var tasks = new List<System.Threading.Tasks.Task>();
+                bool fenceCooldownElapsed = Time.realtimeSinceStartup - _lastFenceRefreshRealtime >= 2.0f;
                 foreach (var tr in traders)
                 {
-                    if (tr.CurrentAssortment == null)
-                        await tr.RefreshAssortment(true, false);
+                    bool isFence = tr.Id == FenceTraderId;
+                    if (tr.CurrentAssortment == null || (isFence && fenceCooldownElapsed))
+                    {
+                        if (isFence) _lastFenceRefreshRealtime = Time.realtimeSinceStartup;
+                        tasks.Add(tr.RefreshAssortment(true, true));
+                    }
+                }
+                if (tasks.Count > 0)
+                {
+                    try { await System.Threading.Tasks.Task.WhenAll(tasks); } catch { }
                 }
             }
+            if (!_showAllTraders) return;
             RefreshAssortmentGrid();
             CustomDragState.OnRefreshRequested?.Invoke();
         }
@@ -520,10 +532,46 @@ namespace FastMenu
             }
         }
 
+        private static void CountStashItemsRecursive(CompoundItem? container, Dictionary<string, int> counts)
+        {
+            if (container == null) return;
+            if (container.Grids != null)
+            {
+                for (int gi = 0; gi < container.Grids.Length; gi++)
+                {
+                    var grid = container.Grids[gi];
+                    if (grid == null) continue;
+                    foreach (var it in grid.Items)
+                    {
+                        if (it == null) continue;
+                        if (!CustomDragState.IsItemLockedOrInLockedContainer(it))
+                            counts[it.StringTemplateId] = counts.TryGetValue(it.StringTemplateId, out var c) ? c + it.StackObjectsCount : it.StackObjectsCount;
+                        if (it is CompoundItem nested)
+                            CountStashItemsRecursive(nested, counts);
+                    }
+                }
+            }
+            if (container.Slots != null)
+            {
+                for (int si = 0; si < container.Slots.Length; si++)
+                {
+                    var child = container.Slots[si]?.ContainedItem;
+                    if (child == null) continue;
+                    if (!CustomDragState.IsItemLockedOrInLockedContainer(child))
+                        counts[child.StringTemplateId] = counts.TryGetValue(child.StringTemplateId, out var c) ? c + child.StackObjectsCount : child.StackObjectsCount;
+                    if (child is CompoundItem nested)
+                        CountStashItemsRecursive(nested, counts);
+                }
+            }
+        }
+
         private void RefreshAssortmentGrid()
         {
             if (_assortContent == null || (!_showAllTraders && _selectedTrader == null)) return;
 
+            _assortRenderSeq++;
+            _spawnedAssortTiles.Clear();
+            _packedAssortEntries.Clear();
             for (int i = _assortContent.childCount - 1; i >= 0; i--)
                 Destroy(_assortContent.GetChild(i).gameObject);
             _itemOwnerTrader.Clear();
@@ -531,13 +579,7 @@ namespace FastMenu
             _stashCounts.Clear();
             var stash = _invController?.Inventory?.Stash;
             if (stash != null)
-            {
-                foreach (var it in stash.GetAllItems())
-                {
-                    if (it == null || CustomDragState.IsItemLockedOrInLockedContainer(it)) continue;
-                    _stashCounts[it.StringTemplateId] = _stashCounts.TryGetValue(it.StringTemplateId, out var c) ? c + it.StackObjectsCount : it.StackObjectsCount;
-                }
-            }
+                CountStashItemsRecursive(stash, _stashCounts);
 
             float viewW = _assortScroll != null && _assortScroll.viewport != null && _assortScroll.viewport.rect.width > 120f
                 ? _assortScroll.viewport.rect.width
@@ -619,28 +661,71 @@ namespace FastMenu
 
             var packed = FastMenuWidgets.PackItemsTight(entries, e => e.Item, cols, out int totalRows);
             _assortContent.sizeDelta = new Vector2(viewW, Math.Max(10, totalRows) * cell);
-            int seq = ++_assortRenderSeq;
-            _ = SpawnAssortBatchesAsync(packed, cols, cell, seq);
+            _packedAssortEntries = packed;
+            _packedCols = cols;
+            _packedCell = cell;
+            UpdateVisibleAssortTiles();
         }
 
         private int _assortRenderSeq;
+        private List<( (Item Item, Trader Owner, Assortment Assort) Entry, int X, int Y, int W, int H )> _packedAssortEntries = new();
+        private readonly Dictionary<int, GameObject> _spawnedAssortTiles = new();
+        private readonly List<int> _despawnKeysCache = new();
+        private int _packedCols = 11;
+        private float _packedCell = 58f;
 
-        private async System.Threading.Tasks.Task SpawnAssortBatchesAsync(
-            List<( (Item Item, Trader Owner, Assortment Assort) Entry, int X, int Y, int W, int H )> packed,
-            int cols, float cell, int seq)
+        private void UpdateVisibleAssortTiles()
         {
-            const int batchSize = 25;
-            for (int i = 0; i < packed.Count; i++)
+            if (this == null || _assortContent == null || _assortScroll == null || _packedAssortEntries.Count == 0)
+                return;
+
+            float cell = Math.Max(20f, _packedCell);
+            float scrollY = Mathf.Max(0f, _assortContent.anchoredPosition.y);
+            float viewH = _assortScroll.viewport != null && _assortScroll.viewport.rect.height > 50f
+                ? _assortScroll.viewport.rect.height
+                : 820f;
+
+            float spawnMinY = scrollY - cell * 3f;
+            float spawnMaxY = scrollY + viewH + cell * 3f;
+            float keepMinY = scrollY - cell * 6f;
+            float keepMaxY = scrollY + viewH + cell * 6f;
+
+            _despawnKeysCache.Clear();
+            foreach (var kv in _spawnedAssortTiles)
             {
-                if (this == null || gameObject == null || seq != _assortRenderSeq || _assortContent == null) return;
-                var p = packed[i];
-                SpawnAssortTile(p.Entry.Item, p.X, p.Y, cols, cell, p.Entry.Owner, p.Entry.Assort);
-                if ((i + 1) % batchSize == 0 && i + 1 < packed.Count)
-                    await System.Threading.Tasks.Task.Delay(50);
+                int idx = kv.Key;
+                if (idx < 0 || idx >= _packedAssortEntries.Count)
+                {
+                    _despawnKeysCache.Add(idx);
+                    continue;
+                }
+                var p = _packedAssortEntries[idx];
+                float top = p.Y * cell;
+                float bot = (p.Y + p.H) * cell;
+                if (bot < keepMinY || top > keepMaxY)
+                    _despawnKeysCache.Add(idx);
+            }
+            for (int i = 0; i < _despawnKeysCache.Count; i++)
+            {
+                int idx = _despawnKeysCache[i];
+                if (_spawnedAssortTiles.TryGetValue(idx, out var go) && go != null)
+                    Destroy(go);
+                _spawnedAssortTiles.Remove(idx);
+            }
+
+            for (int i = 0; i < _packedAssortEntries.Count; i++)
+            {
+                if (_spawnedAssortTiles.ContainsKey(i)) continue;
+                var p = _packedAssortEntries[i];
+                float top = p.Y * cell;
+                float bot = (p.Y + p.H) * cell;
+                if (bot < spawnMinY || top > spawnMaxY) continue;
+                var tileGo = SpawnAssortTile(p.Entry.Item, p.X, p.Y, _packedCols, cell, p.Entry.Owner, p.Entry.Assort);
+                _spawnedAssortTiles[i] = tileGo;
             }
         }
 
-        private static string GetCategoryDisplayName(TraderCategoryFilter cat) => cat switch
+        internal static string GetCategoryDisplayName(TraderCategoryFilter cat) => cat switch
         {
             TraderCategoryFilter.All => Loc.T("ВСЕ", "ALL"),
             TraderCategoryFilter.Weapons => Loc.T("Оружие", "Weapons"),
@@ -656,7 +741,7 @@ namespace FastMenu
             _ => Loc.T("ВСЕ", "ALL")
         };
 
-        private static TraderCategoryFilter GetItemCategory(Item item)
+        internal static TraderCategoryFilter GetItemCategory(Item item)
         {
             if (item is Weapon) return TraderCategoryFilter.Weapons;
             if (item is Ammo || item is AmmoBox) return TraderCategoryFilter.Ammo;
@@ -720,7 +805,7 @@ namespace FastMenu
             return scheme[0].Sum(r => r.count);
         }
 
-        private void SpawnAssortTile(Item item, int gx, int gy, int cols, float cell, Trader owner, Assortment assortment)
+        private GameObject SpawnAssortTile(Item item, int gx, int gy, int cols, float cell, Trader owner, Assortment assortment)
         {
             var sz = item.CalculateCellSize();
             int w = Math.Max(1, Math.Min(cols, sz.X));
@@ -847,6 +932,7 @@ namespace FastMenu
             drag.GetTooltipExtra = () => BuildTraderTooltipExtra(capturedScheme, capturedIsBarter, capturedReqLl, capturedOwner, capturedItem);
 
             tile.AddComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
+            return tile;
         }
 
         private string? BuildTraderTooltipExtra(BarterScheme? scheme, bool isBarter, int reqLl, Trader? owner, Item item)
@@ -946,14 +1032,14 @@ namespace FastMenu
                     : "₽";
 
                 bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (targetX < 0 && !confirmedBarter && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+                {
+                    ShowQuantityPopup(item, Math.Max(1, maxAvail), unitP, cur, qty => BuyTraderItemAtCell(item, targetX, targetY, rot, true, qty));
+                    return;
+                }
                 if ((item is Ammo || shiftHeld) && maxAvail > 1)
                 {
                     ShowQuantityPopup(item, maxAvail, unitP, cur, qty => BuyTraderItemAtCell(item, targetX, targetY, rot, true, qty));
-                    return;
-                }
-                if (targetX < 0 && !confirmedBarter && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
-                {
-                    ShowMoneyBuyConfirmPopup(item, unitP, cur, () => BuyTraderItemAtCell(item, targetX, targetY, rot, true, 1));
                     return;
                 }
             }
@@ -1257,35 +1343,7 @@ namespace FastMenu
 
         private void ShowMoneyBuyConfirmPopup(Item item, long price, string curSymbol, Action onConfirm)
         {
-            if (_moneyConfirmPopup != null) Destroy(_moneyConfirmPopup);
-            _moneyConfirmPopup = FastMenuWidgets.CreatePanel("TraderBuyConfirm", transform,
-                new Vector2(0.28f, 0.35f), new Vector2(0.72f, 0.65f),
-                new Color(0.05f, 0.055f, 0.065f, 0.99f), FastMenuWidgets.BorderOlive);
-
-            FastMenuWidgets.CreateText(_moneyConfirmPopup.transform, _font,
-                Loc.T($"<size=15><color=#E0C060>ПОДТВЕРЖДЕНИЕ ПОКУПКИ</color></size>\n\n{item.LocalizedName()}\nЦена: {price:N0} {curSymbol}", $"<size=15><color=#E0C060>PURCHASE CONFIRMATION</color></size>\n\n{item.LocalizedName()}\nPrice: {price:N0} {curSymbol}"),
-                13f, new Vector2(0.05f, 0.35f), new Vector2(0.95f, 0.92f),
-                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
-
-            var yesBtn = FastMenuWidgets.CreateButton(_moneyConfirmPopup.transform, _font, Loc.Eft("BUY", "КУПИТЬ", "BUY"), 13f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
-                {
-                    Destroy(_moneyConfirmPopup);
-                    onConfirm();
-                });
-            var yrt = yesBtn.GetComponent<RectTransform>();
-            yrt.anchorMin = new Vector2(0.08f, 0.08f);
-            yrt.anchorMax = new Vector2(0.47f, 0.28f);
-            yrt.offsetMin = Vector2.zero;
-            yrt.offsetMax = Vector2.zero;
-
-            var noBtn = FastMenuWidgets.CreateButton(_moneyConfirmPopup.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL").ToUpperInvariant(), 13f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(_moneyConfirmPopup));
-            var nrt = noBtn.GetComponent<RectTransform>();
-            nrt.anchorMin = new Vector2(0.53f, 0.08f);
-            nrt.anchorMax = new Vector2(0.92f, 0.28f);
-            nrt.offsetMin = Vector2.zero;
-            nrt.offsetMax = Vector2.zero;
+            ShowQuantityPopup(item, 1, price, curSymbol, _ => onConfirm());
         }
 
         private void ShowBarterConfirmPopup(Item item, BarterScheme scheme, Trader owner, int targetX, int targetY, ItemRotation rot)

@@ -44,6 +44,7 @@ namespace FastMenu
         private List<Weapon> _weapons = new();
         private EquipmentSlot _slotType;
         private Slot? _targetSlot;
+        private string? _customSlotTitle;
         private int _classFilter; // 0 = ALL, 1..6 = armor class or ammo penetration class
         private bool _showOwnBuilds;
         private readonly Dictionary<int, Button> _classBtns = new();
@@ -292,8 +293,13 @@ namespace FastMenu
             OpenInternal(WindowMode.Slot, null, slotType, slot, invController, canvasRoot, font, profile, onChanged);
         }
 
+        public static void OpenCustomSlot(Slot slot, string title, InventoryController invController, Transform canvasRoot, TMP_FontAsset? font, Profile? profile, Action? onChanged)
+        {
+            OpenInternal(WindowMode.Slot, null, EquipmentSlot.ArmBand, slot, invController, canvasRoot, font, profile, onChanged, title);
+        }
+
         private static void OpenInternal(WindowMode mode, List<Weapon>? weapons, EquipmentSlot slotType, Slot? targetSlot,
-            InventoryController invController, Transform canvasRoot, TMP_FontAsset? font, Profile? profile, Action? onChanged)
+            InventoryController invController, Transform canvasRoot, TMP_FontAsset? font, Profile? profile, Action? onChanged, string? customSlotTitle = null)
         {
             if (_active != null) Destroy(_active.gameObject);
             if (invController == null || canvasRoot == null) return;
@@ -350,6 +356,7 @@ namespace FastMenu
             _active._weapons = weapons ?? new List<Weapon>();
             _active._slotType = slotType;
             _active._targetSlot = targetSlot;
+            _active._customSlotTitle = customSlotTitle;
             _active._invController = invController;
             _active._font = font;
             _active._profile = profile;
@@ -373,7 +380,8 @@ namespace FastMenu
                 return _slotType == EquipmentSlot.ArmorVest ||
                        _slotType == EquipmentSlot.TacticalVest ||
                        _slotType == EquipmentSlot.Headwear ||
-                       _slotType == EquipmentSlot.FaceCover;
+                       _slotType == EquipmentSlot.FaceCover ||
+                       (_targetSlot?.ID?.IndexOf("plate", StringComparison.OrdinalIgnoreCase) >= 0);
             }
             return false;
         }
@@ -472,7 +480,7 @@ namespace FastMenu
             string title = _mode switch
             {
                 WindowMode.AmmoMags => Loc.T("МАГАЗИНЫ И ПАТРОНЫ  (ЛКМ — взять/купить,  ► — другой вариант)", "MAGAZINES & AMMO  (LMB — take/buy,  ► — next option)"),
-                WindowMode.Slot => Loc.T($"{GetSlotTitle(_slotType)}  (ЛКМ — надеть/купить,  ► — другой вариант)", $"{GetSlotTitle(_slotType)}  (LMB — equip/buy,  ► — next option)"),
+                WindowMode.Slot => Loc.T($"{_customSlotTitle ?? GetSlotTitle(_slotType)}  (ЛКМ — надеть/купить,  ► — другой вариант)", $"{_customSlotTitle ?? GetSlotTitle(_slotType)}  (LMB — equip/buy,  ► — next option)"),
                 _ => Loc.T("МЕДИЦИНА  (ЛКМ — взять/купить,  ПКМ — отметить обязательную перед рейдом)", "MEDICINE  (LMB — take/buy,  RMB — mark required before raid)")
             };
             FastMenuWidgets.CreateText(header.transform, _font, title, 11.5f,
@@ -1096,6 +1104,31 @@ namespace FastMenu
         {
             _orderedTemplates.Clear();
             _ragfairCategoryIds.Clear();
+            if (!string.IsNullOrEmpty(_customSlotTitle) && _targetSlot?.Filters != null)
+            {
+                var hb = Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instance;
+                var fac = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+                var addedCats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var f in _targetSlot.Filters)
+                {
+                    if (f?.Filter == null) continue;
+                    foreach (var fid in f.Filter)
+                    {
+                        string idStr = fid.ToString();
+                        if (hb?.StructuredItems != null && hb.StructuredItems.TryGetValue(idStr, out var node) && node != null)
+                        {
+                            string cat = !string.IsNullOrEmpty(node.Data?.ParentId) ? node.Data.ParentId : idStr;
+                            if (addedCats.Add(cat)) _ragfairCategoryIds.Add(cat);
+                        }
+                        else if (fac?.ItemTemplates != null && fac.ItemTemplates.TryGetValue(idStr, out _))
+                        {
+                            if (addedCats.Add(idStr)) _ragfairCategoryIds.Add(idStr);
+                        }
+                    }
+                    if (_ragfairCategoryIds.Count >= 12) break;
+                }
+                if (_ragfairCategoryIds.Count > 0) return;
+            }
             string catId = GetCategoryForSlot(_slotType);
             if (!string.IsNullOrEmpty(catId))
                 _ragfairCategoryIds.Add(catId);
@@ -1530,6 +1563,14 @@ namespace FastMenu
                 else
                 {
                     queryTpls = _orderedTemplates.Where(t => !string.IsNullOrEmpty(t)).Distinct().ToList();
+                }
+
+                int pLv = session?.Profile?.Info?.Level ?? 1;
+                int rfMinLv = EFT.UI.Ragfair.RagFair.Settings?.minUserLevel ?? 15;
+                if (pLv < rfMinLv)
+                {
+                    FastMenuPlugin.Log.LogInfo($"[FastMenu] QuickBuy skipped RagFair queries (Lv {pLv} < {rfMinLv})");
+                    queryTpls.Clear();
                 }
 
                 FastMenuPlugin.Log.LogInfo($"[FastMenu] QuickBuy start mode={_mode} slot={_slotType} minCond={minCond} queryTpls={queryTpls.Count}");
@@ -2024,10 +2065,7 @@ namespace FastMenu
                         .FirstOrDefault(it => it != null && MatchesBuildRecursive(it, captured.Item));
                     if (matching != null && _targetSlot != null)
                     {
-                        TryEquipToTargetSlotWithNotice(matching);
-                        CustomDragState.OnRefreshRequested?.Invoke();
-                        _onChanged?.Invoke();
-                        Destroy(gameObject);
+                        _ = EquipVariantFromStashAsync(matching);
                         return;
                     }
                     if (captured.Item is Weapon buildWep)
@@ -2073,22 +2111,82 @@ namespace FastMenu
             return true;
         }
 
-        private bool TryEquipToTargetSlotWithNotice(Item item)
+        private async System.Threading.Tasks.Task EquipVariantFromStashAsync(Item item)
+        {
+            bool ok = await TryEquipToTargetSlotAsync(item);
+            if (this == null || gameObject == null) return;
+            if (ok)
+            {
+                CustomDragState.OnRefreshRequested?.Invoke();
+                _onChanged?.Invoke();
+                Destroy(gameObject);
+            }
+        }
+
+        private async System.Threading.Tasks.Task<bool> TryEquipToTargetSlotAsync(Item item)
         {
             if (_targetSlot == null || _invController == null || item == null) return false;
             if (_targetSlot.ContainedItem != null && !EnsureSlotEmptyToStash())
-            {
-                CustomDragState.OnShowCharacterNotice?.Invoke(Loc.T($"{item.LocalizedShortName()} положен в схрон: слот занят, нет места в схроне", $"{item.LocalizedShortName()} placed in stash: slot occupied, no space in stash"));
                 return false;
-            }
+
             var mv = ItemManipulator.Move(item, _targetSlot.CreateItemAddress(), _invController, true);
-            if (!mv.Succeeded)
+            if (mv.Succeeded)
             {
-                CustomDragState.OnShowCharacterNotice?.Invoke(Loc.T($"{item.LocalizedShortName()} положен в схрон: несовместимо с надетой экипировкой", $"{item.LocalizedShortName()} placed in stash: incompatible with equipped gear"));
-                return false;
+                await _invController.TryRunNetworkTransaction(mv, null);
+                return true;
             }
-            _ = _invController.TryRunNetworkTransaction(mv, null);
-            return true;
+
+            // Если предмет-родитель слота находится в схроне/контейнере и не может расшириться на месте —
+            // переносим его на сортировочный стол, устанавливаем деталь и возвращаем в схрон (или оставляем на столе).
+            var rootItem = _targetSlot.ParentItem?.GetRootItem() ?? _targetSlot.ParentItem;
+            var sortGrid = _invController.Inventory?.SortingTable?.Grid;
+            var stash = _invController.Inventory?.Stash;
+            var equip = _invController.Inventory?.Equipment;
+            if (rootItem != null && sortGrid != null && rootItem != stash && rootItem != equip &&
+                rootItem.Parent?.Container is EFT.InventoryLogic.Grid origGrid && origGrid != sortGrid)
+            {
+                var sortLoc = sortGrid.FindFreeSpace(rootItem);
+                if (sortLoc != null)
+                {
+                    var mvSort = ItemManipulator.Move(rootItem, sortGrid.CreateItemAddress(sortLoc), _invController, true);
+                    if (mvSort.Succeeded)
+                    {
+                        var txSort = await _invController.TryRunNetworkTransaction(mvSort, null);
+                        if (txSort.Succeed)
+                        {
+                            var mvInSort = ItemManipulator.Move(item, _targetSlot.CreateItemAddress(), _invController, true);
+                            if (mvInSort.Succeeded)
+                            {
+                                await _invController.TryRunNetworkTransaction(mvInSort, null);
+                                var backGrid = origGrid ?? stash?.Grid;
+                                var backLoc = backGrid?.FindFreeSpace(rootItem) ?? stash?.Grid?.FindFreeSpace(rootItem);
+                                if (backLoc != null)
+                                {
+                                    var targetBackGrid = (origGrid != null && origGrid.FindFreeSpace(rootItem) != null) ? origGrid : stash?.Grid;
+                                    if (targetBackGrid != null)
+                                    {
+                                        var mvBack = ItemManipulator.Move(rootItem, targetBackGrid.CreateItemAddress(backLoc), _invController, true);
+                                        if (mvBack.Succeeded)
+                                            await _invController.TryRunNetworkTransaction(mvBack, null);
+                                    }
+                                }
+                                return true;
+                            }
+                            else
+                            {
+                                var revertLoc = origGrid.FindFreeSpace(rootItem);
+                                if (revertLoc != null)
+                                {
+                                    var mvRev = ItemManipulator.Move(rootItem, origGrid.CreateItemAddress(revertLoc), _invController, true);
+                                    if (mvRev.Succeeded)
+                                        await _invController.TryRunNetworkTransaction(mvRev, null);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         private bool EnsureSlotEmptyToStash()
@@ -2145,16 +2243,7 @@ namespace FastMenu
             {
                 if (v.IsStash)
                 {
-                    if (TryEquipToTargetSlotWithNotice(v.Item))
-                    {
-                        CustomDragState.OnRefreshRequested?.Invoke();
-                        _onChanged?.Invoke();
-                        Destroy(gameObject);
-                    }
-                    else
-                    {
-                        FastMenuUI.ShowBottomRightToast(Loc.T("Не удалось надеть предмет в слот", "Failed to equip item to slot"));
-                    }
+                    _ = EquipVariantFromStashAsync(v.Item);
                     return;
                 }
 
@@ -2632,7 +2721,8 @@ namespace FastMenu
                     {
                         var bought = boughtItems.FirstOrDefault(i => i.StringTemplateId == v.Item.StringTemplateId) ?? boughtItems.FirstOrDefault();
                         if (bought != null)
-                            TryEquipToTargetSlotWithNotice(bought);
+                            await TryEquipToTargetSlotAsync(bought);
+                        if (this == null || gameObject == null) return;
                         CustomDragState.OnRefreshRequested?.Invoke();
                         _onChanged?.Invoke();
                         Destroy(gameObject);
@@ -2724,7 +2814,8 @@ namespace FastMenu
                     {
                         var bought = boughtItems.FirstOrDefault(i => i.StringTemplateId == v.Item.StringTemplateId) ?? boughtItems.FirstOrDefault();
                         if (bought != null)
-                            TryEquipToTargetSlotWithNotice(bought);
+                            await TryEquipToTargetSlotAsync(bought);
+                        if (this == null || gameObject == null) return;
                         CustomDragState.OnRefreshRequested?.Invoke();
                         _onChanged?.Invoke();
                         Destroy(gameObject);

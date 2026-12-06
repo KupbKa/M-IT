@@ -39,6 +39,8 @@ namespace FastMenu
         private readonly List<Quest> _lastAllTasksQuests = new();
         private GameObject? _questItemsOverlay;
         private Button? _questItemsBtn;
+        private RectTransform? _listPanelRt;
+        private RectTransform? _detailPanelRt;
 
         internal static CustomQuestsView? ActiveInstance { get; private set; }
         internal Quest? SelectedQuest => _selectedQuest;
@@ -141,6 +143,7 @@ namespace FastMenu
             var listPanel = FastMenuWidgets.CreatePanel("QuestListPanel", transform,
                 new Vector2(0.14f, 0.01f), new Vector2(0.48f, 0.938f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
+            _listPanelRt = listPanel.GetComponent<RectTransform>();
             var (_, content) = FastMenuWidgets.CreateVerticalScroll(listPanel.transform, "QuestListScroll");
             _listContent = content;
             var vlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
@@ -156,6 +159,7 @@ namespace FastMenu
             var detailPanel = FastMenuWidgets.CreatePanel("QuestDetailPanel", transform,
                 new Vector2(0.49f, 0.01f), new Vector2(0.99f, 0.938f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
+            _detailPanelRt = detailPanel.GetComponent<RectTransform>();
 
             _detailTitle = FastMenuWidgets.CreateText(detailPanel.transform, _font, Loc.T("Выберите квест", "Select a quest"), 15.5f,
                 new Vector2(0.03f, 0.935f), new Vector2(0.97f, 0.985f),
@@ -273,7 +277,10 @@ namespace FastMenu
             Refresh();
         }
 
-        public void Refresh()
+        private string _lastQuestsListSig = "";
+        internal static int StashMutationVersion;
+
+        public void Refresh(bool force = false)
         {
             if (_traderColumn == null && _tradingSession?.DisplayableTraders != null)
                 PopulateTraders();
@@ -281,6 +288,22 @@ namespace FastMenu
                 RefreshTraderReputationBadges();
 
             if (_listContent == null || _questController?.Quests == null) return;
+
+            if (_questItemsOverlay != null && _questItemsOverlay.activeSelf)
+                RebuildQuestItemsWindow();
+
+            var sigSb = new System.Text.StringBuilder(128);
+            sigSb.Append(_selectedTraderId).Append('|').Append(_searchQuery).Append('|')
+                 .Append(_tasksOnlyMode ? '1' : '0').Append('|').Append(StashMutationVersion).Append('|');
+            foreach (var kv in _sectionOpen) sigSb.Append(kv.Key).Append(':').Append(kv.Value ? '1' : '0').Append(',');
+            sigSb.Append('|');
+            foreach (var q in _questController.Quests)
+                if (q != null) sigSb.Append(q.Id).Append(':').Append((int)q.QuestStatus).Append(',');
+            string listSig = sigSb.ToString();
+            if (!force && !_tasksOnlyMode && listSig == _lastQuestsListSig && _listContent.childCount > 0)
+                return;
+            _lastQuestsListSig = listSig;
+
             for (int i = _listContent.childCount - 1; i >= 0; i--)
                 Destroy(_listContent.GetChild(i).gameObject);
             _sectionHeaderImages.Clear();
@@ -299,9 +322,6 @@ namespace FastMenu
             if (_tasksOnlyMode)
                 RenderAllTasksInRightPanel(activeList);
 
-            if (_questItemsOverlay != null && _questItemsOverlay.activeSelf)
-                RebuildQuestItemsWindow();
-
             var stashItems = GetAllHandoverSourceItems(CustomDragState.EftSession?.Profile?.Inventory);
 
             _completedQuestRows.Clear();
@@ -317,7 +337,7 @@ namespace FastMenu
                     new Color(0.11f, 0.12f, 0.13f, 1f), FastMenuWidgets.TextGold, () =>
                     {
                         _sectionOpen[mode] = !open;
-                        Refresh();
+                        Refresh(true);
                     });
                 var hle = hdrBtn.gameObject.AddComponent<LayoutElement>();
                 hle.preferredHeight = 30f;
@@ -466,6 +486,10 @@ namespace FastMenu
 
         private string BuildQuestSearchHaystack(Quest q)
         {
+            string cacheKey = q.Id;
+            if (!string.IsNullOrEmpty(cacheKey) && _questSearchCache.TryGetValue(cacheKey, out var cached))
+                return cached;
+
             var sb = new System.Text.StringBuilder(256);
             sb.Append(q.Template?.Name).Append(' ');
             sb.Append(q.Template?.Name?.Localized()).Append(' ');
@@ -506,7 +530,10 @@ namespace FastMenu
                 }
             }
 
-            return sb.ToString().Replace('ё', 'е').Replace('Ё', 'Е');
+            string res = sb.ToString().Replace('ё', 'е').Replace('Ё', 'Е');
+            if (!string.IsNullOrEmpty(cacheKey))
+                _questSearchCache[cacheKey] = res;
+            return res;
         }
 
         private bool MatchesQuestSearch(Quest q, string query)
@@ -548,12 +575,14 @@ namespace FastMenu
             return (avail, active, done);
         }
 
+        private static readonly int[] SectionModes = { 1, 0, 2 };
+
         private void Update()
         {
             var hdrBase = new Color(0.11f, 0.12f, 0.13f, 1f);
-            foreach (var mode in new[] { 1, 0, 2 })
+            for (int i = 0; i < SectionModes.Length; i++)
             {
-                if (_sectionHeaderImages.TryGetValue(mode, out var img) && img != null && img.color != hdrBase)
+                if (_sectionHeaderImages.TryGetValue(SectionModes[i], out var img) && img != null && img.color != hdrBase)
                     img.color = hdrBase;
             }
         }
@@ -563,7 +592,7 @@ namespace FastMenu
             if (qc?.Quests == null) return (0, 0, 0);
             int avail = 0, handover = 0, finish = 0;
             var invObj = inv?.Inventory;
-            List<Item>? stashItems = null;
+            Dictionary<string, int>? tplFlags = null;
             foreach (var q in qc.Quests)
             {
                 if (q == null) continue;
@@ -572,12 +601,81 @@ namespace FastMenu
                 else if (q.QuestStatus == EQuestStatus.AvailableForFinish) finish++;
                 else if (q.QuestStatus == EQuestStatus.Started)
                 {
-                    stashItems ??= GetAllHandoverSourceItems(invObj);
-                    if (HasHandoverItemsInStash(q, stashItems))
+                    tplFlags ??= BuildHandoverTplFlags(invObj);
+                    if (HasHandoverItemsInStash(q, tplFlags))
                         handover++;
                 }
             }
             return (avail, handover, finish);
+        }
+
+        // Bit 1 = any item present, Bit 2 = Found-in-Raid item present
+        private static Dictionary<string, int> BuildHandoverTplFlags(EFT.InventoryLogic.Inventory? inv)
+        {
+            var flags = new Dictionary<string, int>(256, StringComparer.OrdinalIgnoreCase);
+            if (inv == null) return flags;
+            void AddFrom(CompoundItem? root)
+            {
+                if (root == null) return;
+                foreach (var it in root.GetAllItems())
+                {
+                    if (it == null || ReferenceEquals(it, root)) continue;
+                    string tpl = it.StringTemplateId;
+                    if (string.IsNullOrEmpty(tpl)) continue;
+                    int bit = it.SpawnedInSession ? 3 : 1;
+                    if (flags.TryGetValue(tpl, out int prev))
+                    {
+                        if ((prev & bit) != bit)
+                            flags[tpl] = prev | bit;
+                    }
+                    else
+                    {
+                        flags[tpl] = bit;
+                    }
+                }
+            }
+            AddFrom(inv.Stash);
+            AddFrom(inv.QuestRaidItems);
+            AddFrom(inv.QuestStashItems);
+            return flags;
+        }
+
+        private static bool HasHandoverItemsInStash(Quest q, Dictionary<string, int> tplFlags)
+        {
+            if (tplFlags.Count == 0 || q.Conditions == null) return false;
+            if (!q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null) return false;
+            for (int c = 0; c < condList.Count; c++)
+            {
+                if (condList[c] is not EFT.Quests.ConditionHandoverItem cond) continue;
+                double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
+                if (cond.value - cur <= 0 || cond.target == null || cond.target.Length == 0) continue;
+
+                int reqMask = cond.onlyFoundInRaid ? 2 : 1;
+                HashSet<string>? targets = null;
+                if (cond.target.Length > 1 && !_condTargetsCache.TryGetValue(cond, out targets))
+                {
+                    targets = new HashSet<string>(cond.target, StringComparer.OrdinalIgnoreCase);
+                    _condTargetsCache[cond] = targets;
+                }
+
+                foreach (var kv in tplFlags)
+                {
+                    if ((kv.Value & reqMask) == 0) continue;
+                    var ancestors = GetTemplateAncestors(kv.Key);
+                    if (cond.target.Length == 1)
+                    {
+                        if (ancestors.Contains(cond.target[0])) return true;
+                    }
+                    else
+                    {
+                        for (int t = 0; t < cond.target.Length; t++)
+                        {
+                            if (ancestors.Contains(cond.target[t])) return true;
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         internal static List<Item> GetAllHandoverSourceItems(EFT.InventoryLogic.Inventory? inv)
@@ -602,27 +700,25 @@ namespace FastMenu
             return avail || active || done;
         }
 
-        internal static bool DoesItemMatchHandoverCondition(EFT.Quests.ConditionHandoverItem? cond, Item? item)
+        private static readonly Dictionary<EFT.Quests.ConditionHandoverItem, HashSet<string>> _condTargetsCache = new();
+        private static readonly Dictionary<string, HashSet<string>> _tplAncestorsCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static HashSet<string> GetTemplateAncestors(string tplId)
         {
-            if (cond == null || item == null || cond.target == null || cond.target.Length == 0)
-                return false;
-            if (cond.onlyFoundInRaid && !item.SpawnedInSession)
-                return false;
+            if (_tplAncestorsCache.TryGetValue(tplId, out var cached))
+                return cached;
 
-            var targets = new HashSet<string>(cond.target, StringComparer.OrdinalIgnoreCase);
-            if (targets.Contains(item.StringTemplateId))
-                return true;
-
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { tplId };
             var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instantiated
                 ? Comfort.Common.Singleton<EFT.ItemFactory>.Instance
                 : null;
             if (factory != null)
             {
-                string? curId = item.StringTemplateId;
+                string? curId = tplId;
                 int guard = 0;
                 while (!string.IsNullOrEmpty(curId) && guard++ < 16)
                 {
-                    if (targets.Contains(curId)) return true;
+                    set.Add(curId!);
                     if (!factory.ItemTemplates.TryGetValue(curId, out var tpl) || tpl == null) break;
                     curId = tpl.ParentId;
                 }
@@ -631,16 +727,46 @@ namespace FastMenu
             if (Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instantiated)
             {
                 var hb = Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instance;
-                var node = hb?.StructuredItems?[item.TemplateId];
+                var node = hb?.StructuredItems?[tplId];
                 int guard = 0;
                 while (node != null && guard++ < 16)
                 {
-                    if (!string.IsNullOrEmpty(node.Data?.Id) && targets.Contains(node.Data.Id)) return true;
+                    if (!string.IsNullOrEmpty(node.Data?.Id)) set.Add(node.Data.Id);
                     string? pId = node.Data?.ParentId;
                     if (string.IsNullOrEmpty(pId)) break;
-                    if (targets.Contains(pId)) return true;
+                    set.Add(pId!);
                     node = hb?.StructuredItems?[pId];
                 }
+            }
+
+            _tplAncestorsCache[tplId] = set;
+            return set;
+        }
+
+        internal static bool DoesItemMatchHandoverCondition(EFT.Quests.ConditionHandoverItem? cond, Item? item)
+        {
+            if (cond == null || item == null || cond.target == null || cond.target.Length == 0)
+                return false;
+            if (cond.onlyFoundInRaid && !item.SpawnedInSession)
+                return false;
+
+            string tplId = item.StringTemplateId;
+            if (string.IsNullOrEmpty(tplId)) return false;
+
+            var ancestors = GetTemplateAncestors(tplId);
+            if (cond.target.Length == 1)
+                return ancestors.Contains(cond.target[0]);
+
+            if (!_condTargetsCache.TryGetValue(cond, out var targets))
+            {
+                targets = new HashSet<string>(cond.target, StringComparer.OrdinalIgnoreCase);
+                _condTargetsCache[cond] = targets;
+            }
+
+            for (int i = 0; i < cond.target.Length; i++)
+            {
+                if (ancestors.Contains(cond.target[i]))
+                    return true;
             }
             return false;
         }
@@ -1384,26 +1510,29 @@ namespace FastMenu
             }
         }
 
+        private void ApplyQuestPanelsBottomOffset(bool questItemsOpen)
+        {
+            float minY = questItemsOpen ? 0.35f : 0.01f;
+            if (_listPanelRt != null) _listPanelRt.anchorMin = new Vector2(0.14f, minY);
+            if (_detailPanelRt != null) _detailPanelRt.anchorMin = new Vector2(0.49f, minY);
+        }
+
         private void ToggleQuestItemsWindow()
         {
             if (_questItemsOverlay != null && _questItemsOverlay.activeSelf)
             {
                 _questItemsOverlay.SetActive(false);
+                ApplyQuestPanelsBottomOffset(false);
                 if (_questItemsBtn != null) _questItemsBtn.GetComponent<Image>().color = FastMenuWidgets.BtnNormal;
                 return;
             }
             if (_questItemsOverlay == null)
             {
                 _questItemsOverlay = FastMenuWidgets.CreatePanel("QuestItemsTransferWindow", transform,
-                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Color(0.04f, 0.045f, 0.052f, 0.98f), FastMenuWidgets.TextGold);
-                var wrt = _questItemsOverlay.GetComponent<RectTransform>();
-                wrt.sizeDelta = new Vector2(440f, 660f);
-                float savedX = PlayerPrefs.GetFloat("MIT_QuestItemsWin_X", -260f);
-                float savedY = PlayerPrefs.GetFloat("MIT_QuestItemsWin_Y", -10f);
-                wrt.anchoredPosition = new Vector2(savedX, savedY);
-                CustomWindowDragHeader.ClampToScreen(wrt);
+                    new Vector2(0.14f, 0.01f), new Vector2(0.99f, 0.34f),
+                    FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
             }
+            ApplyQuestPanelsBottomOffset(true);
             _questItemsOverlay.SetActive(true);
             _questItemsOverlay.transform.SetAsLastSibling();
             if (_questItemsBtn != null) _questItemsBtn.GetComponent<Image>().color = FastMenuWidgets.BtnActive;
@@ -1416,37 +1545,6 @@ namespace FastMenu
             for (int i = _questItemsOverlay.transform.childCount - 1; i >= 0; i--)
                 Destroy(_questItemsOverlay.transform.GetChild(i).gameObject);
 
-            var wrt = _questItemsOverlay.GetComponent<RectTransform>();
-            var header = FastMenuWidgets.CreatePanel("Header", _questItemsOverlay.transform,
-                new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Color(0.09f, 0.095f, 0.105f, 1f), FastMenuWidgets.BorderOlive);
-            var hrt = header.GetComponent<RectTransform>();
-            hrt.pivot = new Vector2(0.5f, 1f);
-            hrt.offsetMin = new Vector2(0f, -30f);
-            hrt.offsetMax = Vector2.zero;
-            var dragHdr = header.AddComponent<CustomWindowDragHeader>();
-            dragHdr.TargetWindow = wrt;
-            dragHdr.OnDragEnded = () =>
-            {
-                if (wrt == null) return;
-                PlayerPrefs.SetFloat("MIT_QuestItemsWin_X", wrt.anchoredPosition.x);
-                PlayerPrefs.SetFloat("MIT_QuestItemsWin_Y", wrt.anchoredPosition.y);
-                PlayerPrefs.Save();
-            };
-
-            var hdrTxt = FastMenuWidgets.CreateText(header.transform, _font, Loc.T("КВЕСТОВЫЕ ПРЕДМЕТЫ", "QUEST ITEMS"), 13f,
-                new Vector2(0.03f, 0.05f), new Vector2(0.86f, 0.95f),
-                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
-            hdrTxt.raycastTarget = false;
-
-            var closeBtn = FastMenuWidgets.CreateButton(header.transform, _font, "X", 12f,
-                FastMenuWidgets.BtnDanger, Color.white, ToggleQuestItemsWindow);
-            var crt = closeBtn.GetComponent<RectTransform>();
-            crt.anchorMin = new Vector2(0.91f, 0.12f);
-            crt.anchorMax = new Vector2(0.985f, 0.88f);
-            crt.offsetMin = Vector2.zero;
-            crt.offsetMax = Vector2.zero;
-
             var invCtrl = CustomDragState.InvController;
             var inv = CustomDragState.EftSession?.Profile?.Inventory ?? invCtrl?.Inventory;
             if (invCtrl == null || inv == null) return;
@@ -1454,50 +1552,69 @@ namespace FastMenu
             var raidCont = inv.QuestRaidItems ?? invCtrl.Inventory?.QuestRaidItems;
             var stashCont = inv.QuestStashItems ?? invCtrl.Inventory?.QuestStashItems;
 
-            void BuildQuestGridSide(string title, CompoundItem? container, Vector2 minA, Vector2 maxA, bool showTransferBtn)
+            if (raidCont != null && stashCont != null)
             {
-                var panel = FastMenuWidgets.CreatePanel($"QSide_{title}", _questItemsOverlay.transform,
-                    minA, maxA, FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
-                FastMenuWidgets.CreateText(panel.transform, _font, title, 11.5f,
-                    new Vector2(0.03f, 0.89f), new Vector2(showTransferBtn ? 0.68f : 0.97f, 0.985f),
-                    TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+                var trBtn = FastMenuWidgets.CreateButton(_questItemsOverlay.transform, _font, Loc.T("ПЕРЕНЕСТИ", "TRANSFER"), 11.5f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                    {
+                        var raidItems = raidCont.GetAllItems().Where(x => x != null && !ReferenceEquals(x, raidCont)).ToList();
+                        var stashItems = stashCont.GetAllItems().Where(x => x != null && !ReferenceEquals(x, stashCont)).ToList();
+                        var srcItems = raidItems.Count > 0 ? raidItems : stashItems;
+                        var dest = raidItems.Count > 0 ? stashCont : raidCont;
+                        foreach (var qit in srcItems)
+                            CustomDragState.TryMoveIntoContainerDirect(invCtrl, qit, dest, skipRefresh: true);
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                        RebuildQuestItemsWindow();
+                    });
+                var tbrt = trBtn.GetComponent<RectTransform>();
+                tbrt.anchorMin = new Vector2(0.435f, 0.83f);
+                tbrt.anchorMax = new Vector2(0.565f, 0.96f);
+                tbrt.offsetMin = Vector2.zero;
+                tbrt.offsetMax = Vector2.zero;
+            }
 
-                if (showTransferBtn && raidCont != null && stashCont != null)
-                {
-                    var trBtn = FastMenuWidgets.CreateButton(panel.transform, _font, Loc.T("ПЕРЕНЕСТИ", "TRANSFER"), 10.5f,
-                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
-                        {
-                            var raidItems = raidCont.GetAllItems().Where(x => x != null && !ReferenceEquals(x, raidCont)).ToList();
-                            var stashItems = stashCont.GetAllItems().Where(x => x != null && !ReferenceEquals(x, stashCont)).ToList();
-                            var srcItems = raidItems.Count > 0 ? raidItems : stashItems;
-                            var dest = raidItems.Count > 0 ? stashCont : raidCont;
-                            foreach (var qit in srcItems)
-                                CustomDragState.TryMoveIntoContainerDirect(invCtrl, qit, dest, skipRefresh: true);
-                            CustomDragState.OnRefreshRequested?.Invoke();
-                            RebuildQuestItemsWindow();
-                        });
-                    var tbrt = trBtn.GetComponent<RectTransform>();
-                    tbrt.anchorMin = new Vector2(0.69f, 0.90f);
-                    tbrt.anchorMax = new Vector2(0.98f, 0.98f);
-                    tbrt.offsetMin = Vector2.zero;
-                    tbrt.offsetMax = Vector2.zero;
-                }
+            var closeBtn = FastMenuWidgets.CreateButton(_questItemsOverlay.transform, _font, "X", 12f,
+                FastMenuWidgets.BtnDanger, Color.white, ToggleQuestItemsWindow);
+            var crt = closeBtn.GetComponent<RectTransform>();
+            crt.anchorMin = new Vector2(0.965f, 0.85f);
+            crt.anchorMax = new Vector2(0.992f, 0.965f);
+            crt.offsetMin = Vector2.zero;
+            crt.offsetMax = Vector2.zero;
+
+            void BuildQuestGridSide(string title, CompoundItem? container, Vector2 titleMinA, Vector2 titleMaxA, Vector2 gridMinA, Vector2 gridMaxA, bool scrollbarOnLeft)
+            {
+                var lbl = FastMenuWidgets.CreateText(_questItemsOverlay.transform, _font, title, 12f,
+                    titleMinA, titleMaxA, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+                lbl.raycastTarget = false;
 
                 var grid = container?.Grids?.FirstOrDefault();
                 if (grid == null) return;
 
-                var scrollHost = FastMenuWidgets.CreateRect($"QScrollHost_{title}", panel.transform,
-                    new Vector2(0.02f, 0.02f), new Vector2(0.98f, 0.88f), Color.clear);
+                var scrollHost = FastMenuWidgets.CreateRect($"QScrollHost_{title}", _questItemsOverlay.transform,
+                    gridMinA, gridMaxA, Color.clear);
                 scrollHost.GetComponent<Image>().raycastTarget = false;
-                var (_, scrollContent) = FastMenuWidgets.CreateVerticalScroll(scrollHost.transform, $"QScroll_{title}");
-                float availW = (wrt.sizeDelta.x * 0.94f) - 24f;
-                float qCell = Mathf.Clamp(Mathf.Floor(availW / Math.Max(1, grid.GridWidth)), 36f, 52f);
+                var (scroll, scrollContent) = FastMenuWidgets.CreateVerticalScroll(scrollHost.transform, $"QScroll_{title}");
+                if (scrollbarOnLeft)
+                {
+                    var srt = scroll.GetComponent<RectTransform>();
+                    srt.offsetMin = new Vector2(18f, 4f);
+                    srt.offsetMax = new Vector2(-4f, -4f);
+                    if (scroll.verticalScrollbar != null)
+                    {
+                        var sbrt = scroll.verticalScrollbar.GetComponent<RectTransform>();
+                        sbrt.anchorMin = new Vector2(0f, 0f);
+                        sbrt.anchorMax = new Vector2(0f, 1f);
+                        sbrt.offsetMin = new Vector2(4f, 4f);
+                        sbrt.offsetMax = new Vector2(15f, -4f);
+                    }
+                }
+                float qCell = CustomDragState.CurrentStashCellSize > 10f ? CustomDragState.CurrentStashCellSize : 58f;
 
                 var gridRoot = FastMenuWidgets.CreateRect("QuestGridRoot", scrollContent,
-                    new Vector2(0f, 1f), new Vector2(0f, 1f), new Color(0.03f, 0.033f, 0.04f, 0.95f));
+                    new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Color(0.03f, 0.033f, 0.04f, 0.95f));
                 var grt = gridRoot.GetComponent<RectTransform>();
                 grt.pivot = new Vector2(0f, 1f);
-                grt.anchoredPosition = Vector2.zero;
+                grt.anchoredPosition = new Vector2(-0.5f * grid.GridWidth * qCell, 0f);
                 grt.sizeDelta = new Vector2(grid.GridWidth * qCell, grid.GridHeight * qCell);
                 scrollContent.sizeDelta = new Vector2(0f, grid.GridHeight * qCell);
 
@@ -1572,9 +1689,11 @@ namespace FastMenu
             }
 
             BuildQuestGridSide(Loc.T("ПРЕДМЕТЫ ДЛЯ ЗАДАНИЙ НА ПЕРСОНАЖЕ", "IN-RAID QUEST ITEMS"), raidCont,
-                new Vector2(0.02f, 0.495f), new Vector2(0.98f, 0.945f), showTransferBtn: false);
+                new Vector2(0.07f, 0.83f), new Vector2(0.43f, 0.96f),
+                new Vector2(0.01f, 0.02f), new Vector2(0.485f, 0.81f), scrollbarOnLeft: true);
             BuildQuestGridSide(Loc.T("ПРЕДМЕТЫ ДЛЯ ЗАДАНИЙ В СХРОНЕ", "OFF-RAID QUEST STASH"), stashCont,
-                new Vector2(0.02f, 0.015f), new Vector2(0.98f, 0.480f), showTransferBtn: true);
+                new Vector2(0.57f, 0.83f), new Vector2(0.93f, 0.96f),
+                new Vector2(0.515f, 0.02f), new Vector2(0.99f, 0.81f), scrollbarOnLeft: false);
         }
 
         private bool _isCompletingAll;

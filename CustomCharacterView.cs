@@ -150,7 +150,7 @@ namespace FastMenu
             _canvasRoot = canvasRoot;
             _font = font;
 
-            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: false);
+            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: CustomDragState.UseRepairKits);
             CustomDragState.OnSelectionChanged -= UpdateEquipSelectionVisuals;
             CustomDragState.OnSelectionChanged += UpdateEquipSelectionVisuals;
 
@@ -164,8 +164,9 @@ namespace FastMenu
             _invController = invController;
             _healthController = healthController;
             _profile = profile;
-            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: false);
+            CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: CustomDragState.UseRepairKits);
             _subViews?.Rebind(invController, profile);
+            if (_gearBoxSelect != null) _gearBoxSelect.InvController = invController;
             SubscribeController(invController);
             Refresh();
         }
@@ -182,6 +183,7 @@ namespace FastMenu
         }
 
         private InventoryController? _subscribedController;
+        private CustomBoxSelectArea? _gearBoxSelect;
 
         private void SubscribeController(InventoryController invController)
         {
@@ -503,6 +505,9 @@ namespace FastMenu
                 new Vector2(0.260f, 0.062f), new Vector2(0.995f, 0.878f),
                 new Color(0.04f, 0.045f, 0.05f, 0.96f), FastMenuWidgets.BorderOlive);
             _gearPageRt = pageBg.GetComponent<RectTransform>();
+            _gearBoxSelect = pageBg.AddComponent<CustomBoxSelectArea>();
+            _gearBoxSelect.GridRect = _gearPageRt;
+            _gearBoxSelect.InvController = _invController;
 
             ApplyChar3DVisibility(refreshModelIfShown: true);
 
@@ -577,7 +582,7 @@ namespace FastMenu
             var rprt = rightPanel.GetComponent<RectTransform>();
             rprt.offsetMin = new Vector2(348f, 2f);
             rprt.offsetMax = new Vector2(-2f, -2f);
-            var (_, content) = FastMenuWidgets.CreateVerticalScroll(rightPanel.transform, "ContainersScroll");
+            var (_, content) = FastMenuWidgets.CreateVerticalScroll(rightPanel.transform, "ContainersScroll", allowBoxSelectDrag: true);
             content.anchorMin = new Vector2(0f, 1f);
             content.anchorMax = new Vector2(1f, 1f);
             content.pivot = new Vector2(0f, 1f);
@@ -1981,39 +1986,10 @@ namespace FastMenu
 
         private void InsureListWithCompany(List<Item> items, bool includeChildren = false)
         {
-            var tSession = CustomDragState.TradingSession;
-            var ic = tSession?.InsuranceCompany;
-            if (tSession == null || ic == null || items.Count == 0) return;
-
-            ic.SelectedInsurerId = _selectedInsurerId;
-            ic.ClearInsuranceQueue();
-            foreach (var it in items)
-                ic.AddItemToInsuranceQueue(it, includeChildren, true);
-
-            var queue = ic.AllItemsToInsure.ToList();
-            if (queue.Count == 0)
+            if (items == null || items.Count == 0) return;
+            CustomDragState.InsureItemsAsync(items, includeChildren, _selectedInsurerId, () =>
             {
-                var ids = items.Select(x => x.Id).Distinct().ToArray();
-                tSession.InsureItems(ids, _selectedInsurerId, res =>
-                {
-                    if (res.Succeed)
-                    {
-                        ic.RegisterInsuredItems(ids.Select(id => new JsonType.InsuredProfileItems { TraderId = _selectedInsurerId, ItemId = id }), items);
-                        Refresh();
-                        CustomDragState.OnRefreshRequested?.Invoke();
-                    }
-                });
-                return;
-            }
-
-            ic.GetInsurePriceAsync(queue, _ =>
-            {
-                ic.InsureItems(queue, res =>
-                {
-                    ic.ClearInsuranceQueue();
-                    Refresh();
-                    CustomDragState.OnRefreshRequested?.Invoke();
-                });
+                if (this != null && gameObject != null) Refresh();
             });
         }
 
@@ -4518,7 +4494,7 @@ namespace FastMenu
 
             foreach (var q in activeQuests)
             {
-                string qName = q.Template?.Name?.Localized() ?? q.Id;
+                string qName = Loc.QuestName(q);
                 string? qMap = ExtractQuestMapName(q);
                 if (q.Conditions != null && q.Conditions.TryGetValue(EFT.Quests.EQuestStatus.AvailableForFinish, out var conds) && conds != null)
                     ScanConditions(q, qName, qMap, conds);
@@ -4625,34 +4601,7 @@ namespace FastMenu
                         Destroy(popup);
                         _loadoutPopup = null;
                         if (_invController == null) return;
-                        var curEquip = _invController.Inventory?.Equipment;
-                        bool IsAlreadyEquipped(string t) =>
-                            curEquip != null && SavedSlots.Any(st => curEquip.GetSlot(st)?.ContainedItem?.StringTemplateId == t);
-                        var needTpls = new List<string>();
-                        foreach (var grp in capturedQg.Groups)
-                        {
-                            if (grp.Any(IsAlreadyEquipped)) continue;
-                            var inStashPick = grp.FirstOrDefault(t => stashItems.Any(i => i.StringTemplateId == t));
-                            needTpls.Add(inStashPick ?? grp[0]);
-                        }
-                        needTpls = needTpls.Distinct().ToList();
-                        if (needTpls.Count == 0)
-                        {
-                            FastMenuUI.ShowBottomRightToast(Loc.T("Все требуемые предметы для этого квеста уже надеты!", "All required items for this quest are already equipped!"));
-                            return;
-                        }
-                        CustomMissingBuyWindow.Open(
-                            $"{Loc.T("КВЕСТ", "QUEST")}: {capturedQg.QuestName}",
-                            needTpls.Select(t => (t, 1)),
-                            _invController,
-                            _canvasRoot,
-                            _font,
-                            async boughtByTpl =>
-                            {
-                                var allowed = needTpls.Where(t => boughtByTpl.ContainsKey(t)).ToList();
-                                if (allowed.Count > 0)
-                                    await EquipQuestItemsOnlyAsync(allowed, boughtByTpl);
-                            });
+                        ShowQuestTypePickerPopup(capturedQg.QuestName, capturedQg.QuestMap, capturedQg.Tpls, questGroups);
                     });
                 var qble = qBtn.gameObject.AddComponent<LayoutElement>();
                 qble.preferredHeight = 28f;
@@ -4725,7 +4674,7 @@ namespace FastMenu
                         iimg.raycastTarget = false;
                         CustomDragState.BindItemIcon(iimg, dummy);
 
-                        FastMenuWidgets.CreateText(card.transform, _font, dummy.LocalizedShortName(), 8.5f,
+                        FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(dummy), 8.5f,
                             new Vector2(0.04f, 0.78f), new Vector2(0.96f, 0.98f),
                             TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
                     }
@@ -4771,7 +4720,7 @@ namespace FastMenu
                         var reqs = assort.GetSchemeForItem(it);
                         if (reqs == null || reqs.Count == 0 || reqs[0].Count != 1) continue;
                         long p = (long)Math.Ceiling(reqs[0][0].count);
-                        if (p < bestPrice) { bestPrice = p; bestSeller = tr.LocalizedName; }
+                        if (p < bestPrice) { bestPrice = p; bestSeller = Loc.TraderName(tr); }
                     }
                 }
                 if (session?.RagFair != null)
@@ -4800,6 +4749,411 @@ namespace FastMenu
                 foreach (var lbl in kv.Value)
                 {
                     if (lbl != null) lbl.text = finalTxt;
+                }
+            }
+        }
+
+        private (string Key, string Label) ClassifyQuestItemType(string tpl, List<Item> stashItems, EFT.ItemFactory? factory, InventoryEquipment? equip)
+        {
+            Item? item = stashItems.FirstOrDefault(i => i.StringTemplateId == tpl)
+                         ?? factory?.GetPresetItem(tpl)
+                         ?? factory?.CreateItem(MongoID.Generate(), tpl, null);
+            if (item == null) return ("Other", Loc.T("Снаряжение", "Gear"));
+            if (item is Weapon) return ("Weapon", Loc.T("Оружие", "Weapon"));
+
+            if (equip != null)
+            {
+                bool Fits(EquipmentSlot sl) => equip.GetSlot(sl)?.CanAccept(item) == true;
+                if (Fits(EquipmentSlot.FaceCover)) return ("FaceCover", Loc.T("Маска / Балаклава", "Face Cover"));
+                if (Fits(EquipmentSlot.Headwear)) return ("Headwear", Loc.T("Головной убор / Шлем", "Headwear"));
+                if (Fits(EquipmentSlot.Eyewear)) return ("Eyewear", Loc.T("Очки", "Eyewear"));
+                if (Fits(EquipmentSlot.Earpiece)) return ("Earpiece", Loc.T("Наушники", "Headset"));
+                if (Fits(EquipmentSlot.TacticalVest)) return ("TacticalVest", Loc.T("Разгрузка", "Tactical Rig"));
+                if (Fits(EquipmentSlot.ArmorVest)) return ("ArmorVest", Loc.T("Бронежилет", "Body Armor"));
+                if (Fits(EquipmentSlot.Backpack)) return ("Backpack", Loc.T("Рюкзак", "Backpack"));
+                if (Fits(EquipmentSlot.Holster) || Fits(EquipmentSlot.FirstPrimaryWeapon) || Fits(EquipmentSlot.SecondPrimaryWeapon))
+                    return ("Weapon", Loc.T("Оружие", "Weapon"));
+                if (Fits(EquipmentSlot.ArmBand)) return ("ArmBand", Loc.T("Повязка", "Armband"));
+            }
+            return ("Other", Loc.T("Снаряжение", "Gear"));
+        }
+
+        private async void ShowQuestTypePickerPopup(
+            string questName,
+            string? questMap,
+            List<string> allTpls,
+            List<(string QuestName, string? QuestMap, List<string> Tpls, List<List<string>> Groups)> backQuestGroups)
+        {
+            if (_loadoutPopup != null) { Destroy(_loadoutPopup); _loadoutPopup = null; }
+
+            var stash = _invController?.Inventory?.Stash;
+            var equip = _invController?.Inventory?.Equipment;
+            var stashItems = stash?.GetAllItems().Where(i => i != null && i != stash).ToList() ?? new List<Item>();
+            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+            var hb = Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instance;
+            var traders = CustomDragState.TradingSession?.Traders?.Where(t => t != null).ToList() ?? new List<Trader>();
+            var session = CustomDragState.EftSession;
+            int playerLv = session?.Profile?.Info?.Level ?? 1;
+            int minLv = EFT.UI.Ragfair.RagFair.Settings?.minUserLevel ?? 15;
+            bool ragfairOpen = session?.RagFair != null && playerLv >= minLv;
+
+            // Ensure trader assortments are loaded for fast price sorting
+            foreach (var tr in traders)
+            {
+                if (tr.CurrentAssortment == null)
+                {
+                    try { await tr.RefreshAssortment(true, false); } catch { }
+                }
+            }
+
+            // Group templates by item type and rank by cheapest price
+            var byType = new Dictionary<string, (string Label, List<(string Tpl, bool IsEquipped, bool InStash, long TraderPrice, string TraderSeller, long SortPrice, bool CanBuy)> Items)>();
+            var typeOrder = new List<string>();
+
+            foreach (var tpl in allTpls.Distinct())
+            {
+                var (tKey, tLabel) = ClassifyQuestItemType(tpl, stashItems, factory, equip);
+                if (!byType.TryGetValue(tKey, out var bucket))
+                {
+                    bucket = (tLabel, new List<(string, bool, bool, long, string, long, bool)>());
+                    byType[tKey] = bucket;
+                    typeOrder.Add(tKey);
+                }
+
+                bool isEq = equip != null && SavedSlots.Any(st => equip.GetSlot(st)?.ContainedItem?.StringTemplateId == tpl);
+                bool inSt = stashItems.Any(i => i.StringTemplateId == tpl);
+
+                long bestTrPrice = long.MaxValue;
+                string bestTrSeller = "";
+                foreach (var tr in traders)
+                {
+                    var assort = tr.CurrentAssortment;
+                    var grid = (tr.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                    if (assort == null || grid == null) continue;
+                    foreach (var itKv in grid.ItemCollection)
+                    {
+                        var it = itKv.Key;
+                        if (it == null || it.StringTemplateId != tpl) continue;
+                        var reqs = assort.GetSchemeForItem(it);
+                        if (reqs == null || reqs.Count == 0 || reqs[0].Count != 1) continue;
+                        long p = (long)Math.Ceiling(reqs[0][0].count);
+                        if (p < bestTrPrice) { bestTrPrice = p; bestTrSeller = Loc.TraderName(tr); }
+                    }
+                }
+
+                bool onRagfair = ragfairOpen && factory?.ItemTemplates != null &&
+                                 factory.ItemTemplates.TryGetValue(tpl, out var tmpl) && !tmpl.QuestItem && tmpl.CanSellOnRagfair;
+                bool canBuy = isEq || inSt || bestTrPrice < long.MaxValue || onRagfair;
+
+                long sortPrice;
+                if (isEq || inSt) sortPrice = 0;
+                else if (bestTrPrice < long.MaxValue) sortPrice = bestTrPrice;
+                else if (onRagfair && hb != null)
+                {
+                    double bp = hb.GetBasePrice(tpl);
+                    sortPrice = bp > 0 ? (long)Math.Ceiling(bp) : long.MaxValue - 1;
+                }
+                else sortPrice = long.MaxValue;
+
+                bucket.Items.Add((tpl, isEq, inSt, bestTrPrice, bestTrSeller, sortPrice, canBuy));
+            }
+
+            // Pick top 3 cheapest available options per type
+            var typeGroups = new List<(string Key, string Label, List<(string Tpl, bool IsEquipped, bool InStash, long TraderPrice, string TraderSeller)> Options)>();
+            foreach (var k in typeOrder)
+            {
+                var b = byType[k];
+                var avail = b.Items.Where(x => x.CanBuy).OrderBy(x => x.SortPrice).Take(3).ToList();
+                if (avail.Count == 0)
+                    avail = b.Items.OrderBy(x => x.SortPrice).Take(3).ToList();
+                if (avail.Count > 0)
+                {
+                    typeGroups.Add((k, b.Label, avail.Select(x => (x.Tpl, x.IsEquipped, x.InStash, x.TraderPrice, x.TraderSeller)).ToList()));
+                }
+            }
+
+            Vector2 cs = FastMenuWidgets.GetCanvasScreenSize(_canvasRoot as RectTransform);
+            float winW = Mathf.Clamp(430f, 400f, cs.x * 0.65f);
+            float winH = Mathf.Clamp(typeGroups.Count * 146f + 115f, 260f, cs.y * 0.82f);
+
+            var popup = FastMenuWidgets.CreatePanel("QuestTypePickerPopup", _canvasRoot,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Color(0.05f, 0.055f, 0.065f, 0.99f), FastMenuWidgets.BorderOlive);
+            var prt = popup.GetComponent<RectTransform>();
+            prt.sizeDelta = new Vector2(winW, winH);
+            prt.anchoredPosition = Vector2.zero;
+            var dragger = popup.AddComponent<CustomWindowDragHeader>();
+            dragger.TargetWindow = prt;
+            _loadoutPopup = popup;
+
+            string title = !string.IsNullOrEmpty(questMap)
+                ? Loc.T($"КВЕСТ: {questName} ({questMap})", $"QUEST: {questName} ({questMap})")
+                : Loc.T($"КВЕСТ: {questName}", $"QUEST: {questName}");
+            FastMenuWidgets.CreateText(popup.transform, _font, title, 12f,
+                new Vector2(0.03f, 1f), new Vector2(0.88f, 1f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+            var hTxt = popup.GetComponentInChildren<TextMeshProUGUI>();
+            if (hTxt != null)
+            {
+                var hrt = hTxt.GetComponent<RectTransform>();
+                hrt.anchorMin = new Vector2(0f, 1f);
+                hrt.anchorMax = new Vector2(1f, 1f);
+                hrt.pivot = new Vector2(0f, 1f);
+                hrt.anchoredPosition = new Vector2(12f, -4f);
+                hrt.sizeDelta = new Vector2(-46f, 28f);
+            }
+
+            var closeBtn = FastMenuWidgets.CreateButton(popup.transform, _font, "✕", 11.5f,
+                FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () => { Destroy(popup); _loadoutPopup = null; });
+            var clrt = closeBtn.GetComponent<RectTransform>();
+            clrt.anchorMin = new Vector2(1f, 1f);
+            clrt.anchorMax = new Vector2(1f, 1f);
+            clrt.pivot = new Vector2(1f, 1f);
+            clrt.anchoredPosition = new Vector2(-6f, -5f);
+            clrt.sizeDelta = new Vector2(26f, 24f);
+
+            var hintTxt = FastMenuWidgets.CreateText(popup.transform, _font,
+                Loc.T("Выберите по 1 предмету каждого нужного типа (3 самых дешёвых варианта):",
+                      "Pick 1 item per required type (top 3 cheapest options):"),
+                10f, new Vector2(0f, 1f), new Vector2(1f, 1f),
+                TextAlignmentOptions.MidlineLeft, new Color(0.75f, 0.76f, 0.78f, 1f));
+            var hirt = hintTxt.GetComponent<RectTransform>();
+            hirt.pivot = new Vector2(0f, 1f);
+            hirt.anchoredPosition = new Vector2(12f, -30f);
+            hirt.sizeDelta = new Vector2(-24f, 18f);
+
+            var (scroll, content) = FastMenuWidgets.CreateVerticalScroll(popup.transform, "QuestTypePickerScroll");
+            var scrt = scroll.GetComponent<RectTransform>();
+            scrt.anchorMin = new Vector2(0f, 0f);
+            scrt.anchorMax = new Vector2(1f, 1f);
+            scrt.offsetMin = new Vector2(8f, 44f);
+            scrt.offsetMax = new Vector2(-8f, -52f);
+            var cvlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            cvlg.spacing = 8f;
+            cvlg.padding = new RectOffset(4, 4, 4, 4);
+            cvlg.childForceExpandWidth = true;
+            cvlg.childForceExpandHeight = false;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var selectedByType = new Dictionary<string, string>();
+            var cardImages = new Dictionary<(string TypeKey, string Tpl), (Image Bg, Image Border)>();
+            var priceLabels = new Dictionary<string, List<TextMeshProUGUI>>();
+            TextMeshProUGUI? confirmBtnTxt = null;
+
+            Color bgGrey = new Color(0.11f, 0.115f, 0.125f, 0.96f);
+            Color borderGrey = new Color(0.32f, 0.33f, 0.35f, 0.9f);
+            Color bgSelected = new Color(0.14f, 0.25f, 0.14f, 0.98f);
+            Color borderSelected = FastMenuWidgets.TextGreen;
+
+            void RefreshConfirmLabel()
+            {
+                if (confirmBtnTxt != null)
+                    confirmBtnTxt.text = Loc.T($"ОДЕТЬ / КУПИТЬ ({selectedByType.Count})", $"EQUIP / BUY ({selectedByType.Count})");
+            }
+
+            foreach (var tg in typeGroups)
+            {
+                string capturedTypeKey = tg.Key;
+                var tBox = FastMenuWidgets.CreatePanel($"TypeBox_{tg.Key}", content, Vector2.zero, Vector2.one,
+                    new Color(0.075f, 0.082f, 0.092f, 0.97f), FastMenuWidgets.BorderOlive);
+                var tvlg = tBox.AddComponent<VerticalLayoutGroup>();
+                tvlg.padding = new RectOffset(6, 6, 5, 6);
+                tvlg.spacing = 4f;
+                tvlg.childForceExpandWidth = true;
+                tvlg.childForceExpandHeight = false;
+                tBox.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+                var hdrTxt = FastMenuWidgets.CreateText(tBox.transform, _font,
+                    $"{tg.Label.ToUpperInvariant()} ({Loc.T("выберите 1", "pick 1")})", 10.5f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+                var hdrLe = hdrTxt.gameObject.AddComponent<LayoutElement>();
+                hdrLe.preferredHeight = 20f;
+                hdrLe.minHeight = 20f;
+
+                var rowGo = new GameObject("TypeOptionsRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+                rowGo.transform.SetParent(tBox.transform, false);
+                var rle = rowGo.AddComponent<LayoutElement>();
+                rle.preferredHeight = 104f;
+                rle.minHeight = 104f;
+                var hlg = rowGo.GetComponent<HorizontalLayoutGroup>();
+                hlg.spacing = 6f;
+                hlg.childForceExpandWidth = false;
+                hlg.childForceExpandHeight = true;
+
+                foreach (var opt in tg.Options)
+                {
+                    string capturedTpl = opt.Tpl;
+                    var card = FastMenuWidgets.CreatePanel($"Opt_{opt.Tpl}", rowGo.transform, Vector2.zero, Vector2.one, bgGrey, borderGrey);
+                    var cle = card.AddComponent<LayoutElement>();
+                    cle.preferredWidth = 118f;
+                    cle.minWidth = 118f;
+
+                    var bgImg = card.GetComponent<Image>();
+                    Image? borderImg = null;
+                    foreach (var img in card.GetComponentsInChildren<Image>(true))
+                    {
+                        if (img != bgImg && img.gameObject.name.IndexOf("Border", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            borderImg = img;
+                            break;
+                        }
+                    }
+                    cardImages[(capturedTypeKey, capturedTpl)] = (bgImg, borderImg ?? bgImg);
+
+                    var cardBtn = card.AddComponent<Button>();
+                    cardBtn.transition = Selectable.Transition.None;
+                    cardBtn.onClick.AddListener(() =>
+                    {
+                        if (selectedByType.TryGetValue(capturedTypeKey, out var cur) && cur == capturedTpl)
+                        {
+                            selectedByType.Remove(capturedTypeKey);
+                            bgImg.color = bgGrey;
+                            if (borderImg != null) borderImg.color = borderGrey;
+                        }
+                        else if (selectedByType.ContainsKey(capturedTypeKey))
+                        {
+                            FastMenuUI.ShowBottomRightToast(Loc.T(
+                                "Предмет этого типа уже выбран. Нажмите на выбранный, чтобы снять выбор.",
+                                "An item of this type is already selected. Click it first to deselect."));
+                            return;
+                        }
+                        else
+                        {
+                            selectedByType[capturedTypeKey] = capturedTpl;
+                            bgImg.color = bgSelected;
+                            if (borderImg != null) borderImg.color = borderSelected;
+                        }
+                        RefreshConfirmLabel();
+                    });
+
+                    var dummy = stashItems.FirstOrDefault(i => i.StringTemplateId == capturedTpl)
+                                ?? factory?.GetPresetItem(capturedTpl)
+                                ?? factory?.CreateItem(MongoID.Generate(), capturedTpl, null);
+                    if (dummy != null)
+                    {
+                        var iconGo = FastMenuWidgets.CreateRect("Icon", card.transform,
+                            new Vector2(0.10f, 0.24f), new Vector2(0.90f, 0.78f), Color.white);
+                        var iimg = iconGo.GetComponent<Image>();
+                        iimg.preserveAspect = true;
+                        iimg.raycastTarget = false;
+                        CustomDragState.BindItemIcon(iimg, dummy);
+
+                        FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(dummy), 8.5f,
+                            new Vector2(0.04f, 0.78f), new Vector2(0.96f, 0.98f),
+                            TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+                    }
+
+                    string initPriceStr = opt.IsEquipped
+                        ? Loc.T("Надето", "Equipped")
+                        : (opt.InStash
+                            ? Loc.T("В схроне", "In stash")
+                            : (opt.TraderPrice < long.MaxValue
+                                ? $"{opt.TraderPrice:N0} ₽ ({opt.TraderSeller})"
+                                : Loc.T("Поиск цены...", "Searching price...")));
+                    Color initCol = (opt.IsEquipped || opt.InStash) ? FastMenuWidgets.TextGreen : new Color(0.75f, 0.76f, 0.78f, 1f);
+                    var pTxt = FastMenuWidgets.CreateText(card.transform, _font, initPriceStr, 8.2f,
+                        new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.24f),
+                        TextAlignmentOptions.Center, initCol);
+                    if (!opt.IsEquipped && !opt.InStash && opt.TraderPrice == long.MaxValue)
+                    {
+                        if (!priceLabels.TryGetValue(capturedTpl, out var pList)) { pList = new List<TextMeshProUGUI>(); priceLabels[capturedTpl] = pList; }
+                        pList.Add(pTxt);
+                    }
+                }
+            }
+
+            var backBtn = FastMenuWidgets.CreateButton(popup.transform, _font, Loc.T("НАЗАД", "BACK"), 11f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
+                {
+                    Destroy(popup);
+                    _loadoutPopup = null;
+                    ShowQuestEquipSelectorPopup(backQuestGroups);
+                });
+            var brt = backBtn.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0f);
+            brt.anchorMax = new Vector2(0.32f, 0f);
+            brt.pivot = new Vector2(0f, 0f);
+            brt.anchoredPosition = new Vector2(10f, 8f);
+            brt.sizeDelta = new Vector2(-14f, 30f);
+
+            var confirmBtn = FastMenuWidgets.CreateButton(popup.transform, _font,
+                Loc.T("ОДЕТЬ / КУПИТЬ (0)", "EQUIP / BUY (0)"), 11f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, async () =>
+                {
+                    if (selectedByType.Count == 0)
+                    {
+                        FastMenuUI.ShowBottomRightToast(Loc.T("Выберите хотя бы один предмет.", "Select at least one item."));
+                        return;
+                    }
+                    var chosenTpls = selectedByType.Values.Distinct().ToList();
+                    Destroy(popup);
+                    _loadoutPopup = null;
+                    if (_invController == null) return;
+
+                    var curEquip = _invController.Inventory?.Equipment;
+                    bool AllHaveOrEquipped = chosenTpls.All(t =>
+                        (curEquip != null && SavedSlots.Any(st => curEquip.GetSlot(st)?.ContainedItem?.StringTemplateId == t)) ||
+                        stashItems.Any(i => i.StringTemplateId == t));
+                    if (AllHaveOrEquipped)
+                    {
+                        await EquipQuestItemsOnlyAsync(chosenTpls, null);
+                        return;
+                    }
+
+                    CustomMissingBuyWindow.Open(
+                        $"{Loc.T("КВЕСТ", "QUEST")}: {questName}",
+                        chosenTpls.Select(t => (t, 1)),
+                        _invController,
+                        _canvasRoot,
+                        _font,
+                        async boughtByTpl =>
+                        {
+                            var allowed = chosenTpls.Where(t => boughtByTpl.ContainsKey(t)).ToList();
+                            if (allowed.Count > 0)
+                                await EquipQuestItemsOnlyAsync(allowed, boughtByTpl);
+                        });
+                });
+            var crt = confirmBtn.GetComponent<RectTransform>();
+            crt.anchorMin = new Vector2(0.34f, 0f);
+            crt.anchorMax = new Vector2(1f, 0f);
+            crt.pivot = new Vector2(0f, 0f);
+            crt.anchoredPosition = new Vector2(4f, 8f);
+            crt.sizeDelta = new Vector2(-14f, 30f);
+            confirmBtnTxt = confirmBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            // Query Flea Market prices only for the few displayed options without a trader price
+            if (session?.RagFair != null)
+            {
+                foreach (var kv in priceLabels)
+                {
+                    if (popup == null) return;
+                    string tpl = kv.Key;
+                    long bestPrice = long.MaxValue;
+                    string bestSeller = "";
+                    try
+                    {
+                        var res = await session.GetOffers(0, 15, 5, false, 0, 0, 0, 0, 0, 0, 100, false, true, 0, false,
+                            tpl, "", "", new Dictionary<string, int>(), 0, false);
+                        if (popup == null) return;
+                        if (res.Succeed && res.Value?.offers != null)
+                        {
+                            foreach (var off in res.Value.offers)
+                            {
+                                if (!CanPurchaseRagfairOffer(off, playerLv, minLv, traders, out _)) continue;
+                                if (off.RequirementsCost < bestPrice)
+                                {
+                                    bestPrice = off.RequirementsCost;
+                                    bestSeller = Loc.T("Барахолка", "Flea Market");
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                    string finalTxt = bestPrice < long.MaxValue ? $"{bestPrice:N0} ₽ ({bestSeller})" : Loc.T("Нет в продаже", "Not for sale");
+                    foreach (var lbl in kv.Value)
+                    {
+                        if (lbl != null) lbl.text = finalTxt;
+                    }
                 }
             }
         }
@@ -5964,6 +6318,12 @@ namespace FastMenu
                 }
             }
             hostRt.sizeDelta = new Vector2(Math.Max(10f, x), gridH);
+            if (x <= 325f)
+            {
+                hsr.horizontalScrollbar = null;
+                hsr.horizontal = false;
+                hsbGo.SetActive(false);
+            }
         }
 
         private void SpawnSlotItem(Transform host, Item item, bool readOnly = false)
@@ -6556,7 +6916,8 @@ namespace FastMenu
                 foreach (var sl in eq.AllSlots)
                 {
                     if (sl == null) continue;
-                    if (sl.ID == "Pockets" || sl.ID == "SecuredContainer" || sl.ID == "Dogtag" || sl.ID == "Scabbard") continue;
+                    if (sl.ID == "Pockets" || sl.ID == "SecuredContainer" || sl.ID == "Dogtag" || sl.ID == "Scabbard" ||
+                        (sl.ID != null && sl.ID.StartsWith("SpecialSlot", StringComparison.OrdinalIgnoreCase))) continue;
                     sb.Append(sl.ID).Append(':');
                     if (sl.ContainedItem != null)
                         AppendVisualSlotsOnly(sl.ContainedItem);

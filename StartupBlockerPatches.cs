@@ -145,7 +145,7 @@ namespace FastMenu
                 return false;
             }
             HideVanillaLoaders();
-            FastMenuUI.UpdateLoadingProgress("Загрузка сцен...", 0.25f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка сцен...", "Loading scenes..."), 0.25f);
             return true;
         }
 
@@ -161,7 +161,7 @@ namespace FastMenu
             else
             {
                 HideVanillaLoaders();
-                FastMenuUI.UpdateLoadingProgress("Загрузка сцен...", 0.25f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка сцен...", "Loading scenes..."), 0.25f);
             }
             await app.LoadLoginScenes();
         }
@@ -172,7 +172,7 @@ namespace FastMenu
         {
             if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
-            FastMenuUI.UpdateLoadingProgress("Загрузка конфигурации...", 0.45f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка конфигурации...", "Loading configuration..."), 0.45f);
         }
 
         [HarmonyPatch(nameof(TarkovApplication.PrepareData))]
@@ -181,7 +181,7 @@ namespace FastMenu
         {
             if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
-            FastMenuUI.UpdateLoadingProgress("Загрузка профиля...", 0.65f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка профиля...", "Loading profile..."), 0.65f);
         }
 
         [HarmonyPatch(nameof(TarkovApplication.LoadHandbook))]
@@ -189,7 +189,7 @@ namespace FastMenu
         private static void LoadHandbookPrefix()
         {
             if (!FastMenuPlugin.IsMenuActive) return;
-            FastMenuUI.UpdateLoadingProgress("Загрузка справочника...", 0.78f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка справочника...", "Loading handbook..."), 0.78f);
         }
 
         [HarmonyPatch(nameof(TarkovApplication.LoadLocations))]
@@ -197,7 +197,7 @@ namespace FastMenu
         private static void LoadLocationsPrefix()
         {
             if (!FastMenuPlugin.IsMenuActive) return;
-            FastMenuUI.UpdateLoadingProgress("Загрузка локаций...", 0.88f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка локаций...", "Loading locations..."), 0.88f);
         }
 
         [HarmonyPatch(nameof(TarkovApplication.MainMenuLoad))]
@@ -206,7 +206,7 @@ namespace FastMenu
         {
             if (!FastMenuPlugin.IsMenuActive) return;
             HideVanillaLoaders();
-            FastMenuUI.UpdateLoadingProgress("Подготовка M&IT...", 0.94f);
+            FastMenuUI.UpdateLoadingProgress(Loc.T("Подготовка M&IT...", "Preparing M&IT..."), 0.94f);
         }
 
         private static void HideVanillaLoaders()
@@ -267,7 +267,7 @@ namespace FastMenu
                     PreloaderUI.Instance.MenuTaskBar.gameObject.SetActive(false);
                 }
 
-                FastMenuUI.UpdateLoadingProgress("Готово", 1f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Готово", "Ready"), 1f);
                 FastMenuUI.ShowMainShell(__instance);
 
                 __result = Task.FromResult(true);
@@ -320,7 +320,7 @@ namespace FastMenu
         private static void HideoutAwakePrefix()
         {
             if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
-                FastMenuUI.UpdateLoadingProgress("Загрузка комнат убежища...", 0.65f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Загрузка комнат убежища...", "Loading hideout areas..."), 0.65f);
         }
 
         [HarmonyPatch(typeof(EFT.Hideout.HideoutController), nameof(EFT.Hideout.HideoutController.InitHideoutAreas))]
@@ -328,7 +328,7 @@ namespace FastMenu
         private static void InitHideoutAreasPostfix()
         {
             if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
-                FastMenuUI.UpdateLoadingProgress("Подготовка персонажа...", 0.88f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Подготовка персонажа...", "Preparing character..."), 0.88f);
         }
 
         [HarmonyPatch(typeof(EFT.Hideout.HideoutScreenRear), nameof(EFT.Hideout.HideoutScreenRear.Show),
@@ -339,7 +339,7 @@ namespace FastMenu
             if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout)
             {
                 firstPerson = true;
-                FastMenuUI.UpdateLoadingProgress("Вход в убежище...", 0.95f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Вход в убежище...", "Entering hideout..."), 0.95f);
             }
         }
 
@@ -393,7 +393,7 @@ namespace FastMenu
                     FastMenuUI.TeleportPlayerNearHideoutArea(playerOwner, FastMenuUI.TargetFirstPersonArea);
                 }
 
-                FastMenuUI.UpdateLoadingProgress("Готово", 1f);
+                FastMenuUI.UpdateLoadingProgress(Loc.T("Готово", "Ready"), 1f);
                 FastMenuUI.HideLoadingScreenOnly();
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
@@ -2451,16 +2451,99 @@ namespace FastMenu
         }
     }
 
-    // Allow modifying/equipping weapons without vital parts out-of-raid (FastMenuUI blocks raid entry until fixed)
+    // Allow modifying/equipping weapons without vital parts out-of-raid (and in-raid when in-raid modding bypass is active)
     [HarmonyPatch(typeof(EFT.InventoryLogic.ItemManipulator), "CheckMissingParts")]
     internal static class OutOfRaidEquippedWeaponModdingPatch
     {
         [HarmonyPrefix]
         private static bool Prefix(ref EFT.InventoryLogic.Slot.MissingVitalPartsError? error, ref bool __result)
         {
-            if (!FastMenuPlugin.IsMenuActive || CustomDragState.IsActuallyInRaid) return true;
+            if (!FastMenuPlugin.IsMenuActive) return true;
+            if (CustomDragState.IsActuallyInRaid && !CustomDragState.CanBypassInRaidModdingLock(CustomDragState.InvController))
+                return true;
             error = null;
             __result = true;
+            return false;
+        }
+    }
+
+    // Bypass Mod.CanBeMoved's in-raid / RaidModdable / Slot.Required lock when in-raid modding is enabled
+    [HarmonyPatch(typeof(EFT.InventoryLogic.Mod), nameof(EFT.InventoryLogic.Mod.CanBeMoved))]
+    internal static class InRaidModCanBeMovedPatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(EFT.InventoryLogic.Mod __instance, ref Diz.LanguageExtensions.Option<bool> __result)
+        {
+            if (!FastMenuPlugin.IsMenuActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!CustomDragState.CanBypassInRaidModdingLock(CustomDragState.InvController)) return true;
+            if (__instance?.Parent?.Container is EFT.InventoryLogic.Slot srcSlot && srcSlot.Locked) return true;
+            __result = true;
+            return false;
+        }
+    }
+
+    // Bypass MovePathCheck's in-raid / RaidModdable / Slot.Required lock while still enforcing DestinationCheck
+    [HarmonyPatch(typeof(EFT.InventoryLogic.ItemManipulator), "MovePathCheck")]
+    internal static class InRaidMovePathCheckPatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(
+            EFT.InventoryLogic.Item item,
+            EFT.InventoryLogic.ItemAddress to,
+            EFT.InventoryLogic.ItemController itemController,
+            ref Diz.LanguageExtensions.Option<Diz.LanguageExtensions.None> __result)
+        {
+            if (!FastMenuPlugin.IsMenuActive || !CustomDragState.IsActuallyInRaid) return true;
+            if (!CustomDragState.CanBypassInRaidModdingLock(CustomDragState.InvController)) return true;
+
+            var srcSlot = item?.Parent?.Container as EFT.InventoryLogic.Slot;
+            var dstSlot = to?.Container as EFT.InventoryLogic.Slot;
+            bool touchesWeaponMod =
+                item is EFT.InventoryLogic.Mod ||
+                (srcSlot != null && (srcSlot.ParentItem is EFT.InventoryLogic.Weapon || srcSlot.ParentItem is EFT.InventoryLogic.Mod)) ||
+                (dstSlot != null && (dstSlot.ParentItem is EFT.InventoryLogic.Weapon || dstSlot.ParentItem is EFT.InventoryLogic.Mod));
+            if (!touchesWeaponMod) return true;
+            if ((srcSlot != null && srcSlot.Locked) || (dstSlot != null && dstSlot.Locked)) return true;
+            if (to?.Container?.ID == "Dogtag") return true;
+
+            var destRes = EFT.InventoryLogic.ItemManipulator.DestinationCheck(item!.Parent, to, itemController);
+            __result = destRes.Failed
+                ? (Diz.LanguageExtensions.Option<Diz.LanguageExtensions.None>)destRes.Error
+                : Diz.LanguageExtensions.None._;
+            return false;
+        }
+    }
+
+    // Memory cleanup optimization adapted from SPT Speedups (author: Kaz)
+    [HarmonyPatch(typeof(InGameMemoryManagement), nameof(InGameMemoryManagement.Collect),
+        new[] { typeof(int), typeof(GCCollectionMode), typeof(bool), typeof(bool), typeof(bool) })]
+    internal static class MemoryCleanupOptimizationPatch
+    {
+        private static float _lastCleanupTime = -999f;
+        private static long _lastHeapBytes;
+
+        [HarmonyPrefix]
+        private static bool Prefix(bool force, ref float __result)
+        {
+            if (!FastMenuPlugin.IsMenuActive || !(FastMenuPlugin.EnableMemoryCleanupOptimization?.Value ?? true))
+                return true;
+
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            long currentHeap = GC.GetTotalMemory(false);
+            if (!force && now - _lastCleanupTime < 60f && (currentHeap - _lastHeapBytes) < 256L * 1024L * 1024L)
+            {
+                InGameMemoryManagement.GCEnabled = true;
+                __result = 0f;
+                return false;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            GC.Collect();
+            sw.Stop();
+            _lastCleanupTime = now;
+            _lastHeapBytes = GC.GetTotalMemory(false);
+            InGameMemoryManagement.GCEnabled = true;
+            __result = (float)sw.Elapsed.TotalMilliseconds;
             return false;
         }
     }

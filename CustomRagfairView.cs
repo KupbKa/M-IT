@@ -2041,6 +2041,92 @@ namespace FastMenu
             le.minHeight = 27f;
         }
 
+        private bool GetOfferLockReason(EFT.UI.Ragfair.Offer offer, out string reason)
+        {
+            reason = "";
+            if (offer == null) return false;
+
+            bool isTraderOffer = offer.MemberType == EMemberCategory.Trader ||
+                                 (offer.User != null && offer.User.MemberType == EMemberCategory.Trader);
+
+            if (!isTraderOffer && _session?.RagFair != null && !_session.RagFair.Available)
+            {
+                int minLvl = 15;
+                try
+                {
+                    var prop = HarmonyLib.AccessTools.Property(_session.RagFair.GetType(), "MinUserLevel")
+                            ?? HarmonyLib.AccessTools.Property(_session.RagFair.GetType(), "RagfairMinUserLevel");
+                    if (prop != null && prop.GetValue(_session.RagFair) is int ml && ml > 0) minLvl = ml;
+                }
+                catch { }
+                reason = Loc.T($"Нужен {minLvl} ур. ЧВК (Барахолка)", $"Requires PMC level {minLvl} (Flea Market)");
+                return true;
+            }
+
+            if (isTraderOffer && !string.IsNullOrEmpty(offer.User?.Id))
+            {
+                var tr = (_session?.Traders ?? CustomDragState.TradingSession?.Traders)?.FirstOrDefault(t => t != null && t.Id == offer.User.Id);
+                string trName = tr != null ? Loc.TraderName(tr) : Loc.T("Торговец", "Trader");
+                if (tr != null)
+                {
+                    if (tr.Info != null && !tr.Info.Unlocked)
+                    {
+                        reason = Loc.T($"Требуется открыть: {trName}", $"Unlock trader: {trName}");
+                        return true;
+                    }
+                    if (offer.LoyaltyLevel > tr.LoyaltyLevel)
+                    {
+                        reason = Loc.T($"{trName}: ур. лояльности {offer.LoyaltyLevel}", $"{trName}: Loyalty LL{offer.LoyaltyLevel}");
+                        return true;
+                    }
+                }
+                else if (_session?.Profile?.TradersInfo != null &&
+                         _session.Profile.TradersInfo.TryGetValue(offer.User.Id, out var tInfo) && tInfo != null)
+                {
+                    if (!tInfo.Unlocked)
+                    {
+                        reason = Loc.T($"Требуется открыть: {trName}", $"Unlock trader: {trName}");
+                        return true;
+                    }
+                    if (offer.LoyaltyLevel > tInfo.LoyaltyLevel)
+                    {
+                        reason = Loc.T($"{trName}: ур. лояльности {offer.LoyaltyLevel}", $"{trName}: Loyalty LL{offer.LoyaltyLevel}");
+                        return true;
+                    }
+                }
+            }
+
+            if (offer.Locked || offer.NotAvailable)
+            {
+                var qc = CustomDragState.QuestController;
+                string itemTpl = offer.Item?.StringTemplateId ?? "";
+                if (qc?.Quests != null && !string.IsNullOrEmpty(itemTpl))
+                {
+                    foreach (var q in qc.Quests)
+                    {
+                        if (q?.Rewards == null) continue;
+                        if (!q.Rewards.TryGetValue(EQuestStatus.Success, out var rewards) || rewards == null) continue;
+                        foreach (var r in rewards)
+                        {
+                            if (r == null || r.type != ERewardType.AssortmentUnlock) continue;
+                            bool matchTpl = r.items != null && r.items.Any(fi => fi != null && string.Equals(fi._tpl.ToString(), itemTpl, StringComparison.OrdinalIgnoreCase));
+                            if (matchTpl)
+                            {
+                                reason = Loc.T($"Квест: {Loc.QuestName(q)}", $"Quest: {Loc.QuestName(q)}");
+                                return true;
+                            }
+                        }
+                    }
+                }
+                reason = offer.LoyaltyLevel > 1
+                    ? Loc.T($"Заблокировано (лояльность {offer.LoyaltyLevel} / квест)", $"Locked (LL{offer.LoyaltyLevel} / quest)")
+                    : Loc.T("Заблокировано (требуется квест)", "Locked (quest required)");
+                return true;
+            }
+
+            return false;
+        }
+
         private void RenderOfferGrid(List<EFT.UI.Ragfair.Offer> offers)
         {
             for (int i = _offersContent.childCount - 1; i >= 0; i--)
@@ -2052,12 +2138,31 @@ namespace FastMenu
             foreach (var p in packed)
             {
                 var captured = p.Entry;
+                bool isLocked = GetOfferLockReason(captured, out string lockReason);
                 bool isBarterOffer = IsBarterOffer(captured);
-                string cardLbl = isBarterOffer ? Loc.T("⇄ ОБМЕН", "⇄ BARTER") : FormatOfferPrice(captured);
-                Color cardBorder = isBarterOffer ? new Color(0.32f, 0.76f, 0.92f, 0.95f) : FastMenuWidgets.BorderOlive;
+                string cardLbl = isLocked
+                    ? $"<color=#FF6050>{lockReason}</color>"
+                    : (isBarterOffer ? Loc.T("⇄ ОБМЕН", "⇄ BARTER") : FormatOfferPrice(captured));
+                Color cardBorder = isLocked
+                    ? new Color(0.85f, 0.25f, 0.25f, 0.90f)
+                    : (isBarterOffer ? new Color(0.32f, 0.76f, 0.92f, 0.95f) : FastMenuWidgets.BorderOlive);
                 var tile = FastMenuWidgets.SpawnStashStyleTile(
                     _offersContent, captured.Item, p.X, p.Y, p.W, p.H, cell, _font,
-                    cardLbl, cardBorder, () => ShowBuyConfirm(captured));
+                    cardLbl, cardBorder, () =>
+                    {
+                        if (isLocked)
+                        {
+                            FastMenuUI.ShowBottomRightToast(lockReason);
+                            return;
+                        }
+                        ShowBuyConfirm(captured);
+                    });
+                if (isLocked)
+                {
+                    var icTr = tile.transform.Find("Icon");
+                    if (icTr != null && icTr.TryGetComponent<Image>(out var icImg))
+                        icImg.color = new Color(0.45f, 0.45f, 0.45f, 0.9f);
+                }
                 int availCnt = GetMaxOfferBuyCount(captured);
                 string stockStr = captured.UnlimitedCount ? "∞" : availCnt.ToString();
                 var stockTmp = FastMenuWidgets.CreateText(tile.transform, _font, stockStr, 9.5f,
@@ -2069,6 +2174,8 @@ namespace FastMenu
                 hover.Offer = captured;
                 hover.CanvasRoot = transform.root;
                 hover.Font = _font;
+                if (isLocked)
+                    hover.GetExtraLine = () => $"<color=#FF6050>{lockReason}</color>";
 
                 tile.AddComponent<CanvasGroup>();
                 var rDrag = tile.AddComponent<RagfairOfferDraggable>();
@@ -2610,46 +2717,8 @@ namespace FastMenu
                 }
             }
 
-            if (offer.Item is Ammo)
-            {
-                int maxAvail = GetMaxOfferBuyCount(offer);
-                if (maxAvail > 1)
-                {
-                    ShowRagfairQuantityPopup(offer, maxAvail, qty => PurchaseOffer(offer, -1, -1, ItemRotation.Horizontal, qty));
-                    return;
-                }
-            }
-
-            if (_confirmPopup != null) Destroy(_confirmPopup);
-            _confirmPopup = FastMenuWidgets.CreatePanel("RagfairBuyConfirm", transform,
-                new Vector2(0.28f, 0.35f), new Vector2(0.72f, 0.65f),
-                new Color(0.05f, 0.055f, 0.065f, 0.99f), FastMenuWidgets.BorderOlive);
-
-            string priceStr = FormatOfferPrice(offer);
-            FastMenuWidgets.CreateText(_confirmPopup.transform, _font,
-                Loc.T($"<size=15><color=#E0C060>ПОДТВЕРЖДЕНИЕ ПОКУПКИ</color></size>\n\n{offer.Item?.LocalizedName()}\nЦена: {priceStr}", $"<size=15><color=#E0C060>PURCHASE CONFIRMATION</color></size>\n\n{offer.Item?.LocalizedName()}\nPrice: {priceStr}"),
-                13f, new Vector2(0.05f, 0.35f), new Vector2(0.95f, 0.92f),
-                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
-
-            var yesBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("BUY", "КУПИТЬ", "BUY"), 13f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
-                {
-                    Destroy(_confirmPopup);
-                    PurchaseOffer(offer, -1, -1, ItemRotation.Horizontal, 1);
-                });
-            var yrt = yesBtn.GetComponent<RectTransform>();
-            yrt.anchorMin = new Vector2(0.08f, 0.08f);
-            yrt.anchorMax = new Vector2(0.47f, 0.28f);
-            yrt.offsetMin = Vector2.zero;
-            yrt.offsetMax = Vector2.zero;
-
-            var noBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL").ToUpperInvariant(), 13f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(_confirmPopup));
-            var nrt = noBtn.GetComponent<RectTransform>();
-            nrt.anchorMin = new Vector2(0.53f, 0.08f);
-            nrt.anchorMax = new Vector2(0.92f, 0.28f);
-            nrt.offsetMin = Vector2.zero;
-            nrt.offsetMax = Vector2.zero;
+            int maxAvail = GetMaxOfferBuyCount(offer);
+            ShowRagfairQuantityPopup(offer, Math.Max(1, maxAvail), qty => PurchaseOffer(offer, -1, -1, ItemRotation.Horizontal, qty));
         }
 
         private void ShowRagfairQuantityPopup(EFT.UI.Ragfair.Offer offer, int maxCount, Action<int> onConfirm)

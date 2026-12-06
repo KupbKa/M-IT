@@ -30,6 +30,7 @@ namespace FastMenu
         private TMP_FontAsset? _font;
         private Func<Dictionary<string, List<Item>>, Task>? _onCompleted;
         private Action? _onClosed;
+        private bool _pickOneMode;
 
         private RectTransform _gridHost = null!;
         private TextMeshProUGUI _statusText = null!;
@@ -98,7 +99,8 @@ namespace FastMenu
             Func<Dictionary<string, List<Item>>, Task>? onCompleted = null,
             string? actionLabel = null,
             IReadOnlyDictionary<string, List<string>>? childTplsByContainer = null,
-            Action? onClosed = null)
+            Action? onClosed = null,
+            bool pickOneMode = false)
         {
             CloseActive();
             if (invController == null || canvasRoot == null) return;
@@ -147,6 +149,7 @@ namespace FastMenu
             _active._font = font;
             _active._onCompleted = onCompleted;
             _active._onClosed = onClosed;
+            _active._pickOneMode = pickOneMode;
             _active._childTplsByContainer = childTplsByContainer;
             _active._entries.AddRange(list);
 
@@ -251,7 +254,7 @@ namespace FastMenu
             UpdateFilterBtnsVisual();
 
             _closeBtn = FastMenuWidgets.CreateButton(header.transform, _font, "X", 12f,
-                FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () => { if (!_isBusy) Destroy(gameObject); });
+                FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () => Destroy(gameObject));
             var crt = _closeBtn.GetComponent<RectTransform>();
             crt.anchorMin = new Vector2(0.92f, 0.12f);
             crt.anchorMax = new Vector2(0.985f, 0.88f);
@@ -466,27 +469,33 @@ namespace FastMenu
             int condFrom = _requireFull100 ? 100 : 0;
             bool onlyFunc = _requireWorkingWeapon;
 
+            static async Task<T?> WithTimeout<T>(Task<T> task, int ms = 2500) where T : struct
+            {
+                var completed = await Task.WhenAny(task, Task.Delay(ms));
+                return ReferenceEquals(completed, task) ? await task : null;
+            }
+
             try
             {
-                var rBuild = await session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 0, onlyFunc,
-                    "", "", "", new Dictionary<string, int> { [tplId] = 1 }, 1, false);
+                var rBuild = await WithTimeout(session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 0, onlyFunc,
+                    "", "", "", new Dictionary<string, int> { [tplId] = 1 }, 1, false));
                 if (this == null || gameObject == null) return result;
-                if (rBuild.Succeed) Collect(rBuild.Value?.offers);
+                if (rBuild.HasValue && rBuild.Value.Succeed) Collect(rBuild.Value.Value?.offers);
 
                 if (!HasUsableOffer())
                 {
-                    var rHb = await session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 0, onlyFunc,
-                        tplId, "", "", new Dictionary<string, int>(), 0, false);
+                    var rHb = await WithTimeout(session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 0, onlyFunc,
+                        tplId, "", "", new Dictionary<string, int>(), 0, false));
                     if (this == null || gameObject == null) return result;
-                    if (rHb.Succeed) Collect(rHb.Value?.offers);
+                    if (rHb.HasValue && rHb.Value.Succeed) Collect(rHb.Value.Value?.offers);
                 }
 
                 if (!HasUsableOffer())
                 {
-                    var rPlayers = await session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 2, onlyFunc,
-                        "", "", "", new Dictionary<string, int> { [tplId] = 1 }, 1, false);
+                    var rPlayers = await WithTimeout(session.GetOffers(0, limit, 5, false, 0, 0, 0, 0, 0, condFrom, 100, false, true, 2, onlyFunc,
+                        "", "", "", new Dictionary<string, int> { [tplId] = 1 }, 1, false));
                     if (this == null || gameObject == null) return result;
-                    if (rPlayers.Succeed) Collect(rPlayers.Value?.offers);
+                    if (rPlayers.HasValue && rPlayers.Value.Succeed) Collect(rPlayers.Value.Value?.offers);
                 }
             }
             catch { }
@@ -499,21 +508,28 @@ namespace FastMenu
             _actionBtn.interactable = false;
             if (_statusText != null) _statusText.text = Loc.T("Загрузка вариантов из схрона, торговцев и барахолки...", "Loading options from stash, traders, and Flea Market...");
 
-            var session = CustomDragState.EftSession;
-            var stashItems = CollectAllPlayerStashItems();
-            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
-            var traders = GetAllTraders();
-            int playerLv = session?.Profile?.Info?.Level ?? 1;
-            int minLv = EFT.UI.Ragfair.RagFair.Settings?.minUserLevel ?? 15;
-
-            foreach (var tr in traders)
+            try
             {
-                if (tr.CurrentAssortment == null)
+                var session = CustomDragState.EftSession;
+                var stashItems = CollectAllPlayerStashItems();
+                var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+                var traders = GetAllTraders();
+                int playerLv = session?.Profile?.Info?.Level ?? 1;
+                int minLv = EFT.UI.Ragfair.RagFair.Settings?.minUserLevel ?? 15;
+
+                foreach (var tr in traders)
                 {
-                    try { await tr.RefreshAssortment(true, false); } catch { }
-                    if (this == null || gameObject == null) return;
+                    if (tr.CurrentAssortment == null)
+                    {
+                        try
+                        {
+                            var refreshTask = tr.RefreshAssortment(true, false);
+                            await Task.WhenAny(refreshTask, Task.Delay(2500));
+                        }
+                        catch { }
+                        if (this == null || gameObject == null) return;
+                    }
                 }
-            }
 
             var stashCountsByTpl = stashItems
                 .Where(i => !string.IsNullOrEmpty(i.StringTemplateId))
@@ -750,10 +766,23 @@ namespace FastMenu
                     _selectedBySlot[entry.SlotIndex] = null;
                 }
             }
-
-            _isBusy = false;
-            UpdateFilterBtnsVisual();
-            AutoSelectAllBest();
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[MissingBuy] RefreshAllOffersAsync error: {ex.Message}");
+            }
+            finally
+            {
+                if (this != null && gameObject != null)
+                {
+                    _isBusy = false;
+                    UpdateFilterBtnsVisual();
+                    if (!_pickOneMode)
+                        AutoSelectAllBest();
+                    else
+                        Render();
+                }
+            }
         }
 
         private static string FormatConditionText(Item it)
@@ -949,7 +978,9 @@ namespace FastMenu
                 winRt.sizeDelta = new Vector2(winW, winH);
             }
 
-            bool allSelected = _entries.Count == 0 || (selectedCount == _entries.Count && unavailableCount == 0);
+            bool allSelected = _pickOneMode
+                ? selectedCount > 0
+                : (_entries.Count == 0 || (selectedCount == _entries.Count && unavailableCount == 0));
             _actionBtn.interactable = !_isBusy && allSelected;
             if (_skipBtn != null) _skipBtn.interactable = !_isBusy && _entries.Count > 0;
             if (_actionBtnTxt != null)
@@ -964,7 +995,13 @@ namespace FastMenu
 
             if (_statusText != null)
             {
-                if (_entries.Count == 0)
+                if (_pickOneMode)
+                {
+                    _statusText.text = selectedCount > 0
+                        ? Loc.T($"Выбрано: {selectedCount} — нажмите {_actionLabel}", $"Selected: {selectedCount} — click {_actionLabel}")
+                        : Loc.T("Нажмите на нужную деталь, чтобы выбрать из схрона или купить", "Click a compatible part to pick from stash or buy");
+                }
+                else if (_entries.Count == 0)
                     _statusText.text = Loc.T($"Все предметы исключены — нажмите {_actionLabel}", $"All items excluded — click {_actionLabel}");
                 else if (unavailableCount > 0)
                     _statusText.text = Loc.T($"<color=#E86050>Предмет(ов) нет ни в схроне, ни в продаже: {unavailableCount}</color> (можно убрать через ✕)", $"<color=#E86050>Item(s) not in stash or market: {unavailableCount}</color> (remove via ✕)");
@@ -1364,7 +1401,7 @@ namespace FastMenu
             }
 
             var skipChildQuota = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            if (!allowSkipMissing)
+            if (!allowSkipMissing && !_pickOneMode)
             {
                 foreach (var entry in _entries)
                 {
@@ -1505,7 +1542,8 @@ namespace FastMenu
                                     continue;
                                 }
                                 if (res.Failed && res.Error != null &&
-                                    res.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    (res.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     res.Error.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0))
                                 {
                                     await System.Threading.Tasks.Task.Delay(350);
                                     await WithTimeoutAsync(CustomDragState.WaitPendingTransactionsAsync(), 5000);
@@ -1541,7 +1579,7 @@ namespace FastMenu
                                 {
                                     if (curVar.Item != null) _failedOfferIds.Add(curVar.Item.Id);
                                     lastReason = $"{curVar.SellerLabel}: {res.Error ?? Loc.T("товар раскупили", "out of stock")}";
-                                    try { await curVar.Trader.RefreshAssortment(true, false); } catch { }
+                                    try { await WithTimeoutAsync(curVar.Trader.RefreshAssortment(true, false), 2500); } catch { }
                                     if (this == null || gameObject == null) return;
                                     curVar = null;
                                 }
@@ -1563,35 +1601,43 @@ namespace FastMenu
                                 }
                                 var before2 = new HashSet<string>(stashGrid.Items.Select(i => i.Id));
                                 if (CustomDragState.EftSession != null)
-                                    await CustomDragState.EftSession.FlushOperationQueue();
+                                    await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                                 var rfApi = CustomDragState.EftSession?.RagFair;
                                 if (rfApi == null) break;
-                                var r2 = await rfApi.Purchase(
-                                    new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) });
-                                if (r2.Failed && CustomDragState.PurgeDeadPaymentStackFromError(r2.Error, _invController))
+                                var (r2Ok, r2) = await WithTimeoutAsync(rfApi.Purchase(
+                                    new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) }), 15000);
+                                if (r2Ok && r2.Failed && CustomDragState.PurgeDeadPaymentStackFromError(r2.Error, _invController))
                                 {
                                     refs = await CustomDragState.BuildExactRagfairRefsAsync(_invController, curVar.RagfairOffer, take);
                                     if (refs != null && CustomDragState.EftSession?.RagFair != null)
                                     {
                                         before2 = new HashSet<string>(stashGrid.Items.Select(i => i.Id));
-                                        r2 = await CustomDragState.EftSession.RagFair.Purchase(
-                                            new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) });
+                                        (r2Ok, r2) = await WithTimeoutAsync(CustomDragState.EftSession.RagFair.Purchase(
+                                            new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) }), 15000);
                                     }
                                 }
-                                if (r2.Failed && r2.Error != null &&
-                                    r2.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0)
+                                if (r2Ok && r2.Failed && r2.Error != null &&
+                                    (r2.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     r2.Error.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0))
                                 {
                                     await System.Threading.Tasks.Task.Delay(300);
                                     if (CustomDragState.EftSession != null)
-                                        await CustomDragState.EftSession.FlushOperationQueue();
-                                    r2 = await rfApi.Purchase(
-                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) });
+                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
+                                    (r2Ok, r2) = await WithTimeoutAsync(rfApi.Purchase(
+                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(curVar.RagfairOffer, take, refs) }), 15000);
                                 }
                                 if (this == null || gameObject == null) return;
+                                if (!r2Ok)
+                                {
+                                    _failedOfferIds.Add(curVar.RagfairOffer.Id);
+                                    lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                    curVar = null;
+                                    continue;
+                                }
                                 if (!r2.Failed)
                                 {
                                     if (CustomDragState.EftSession != null)
-                                        await CustomDragState.EftSession.FlushOperationQueue();
+                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                                     resList.AddRange(stashGrid.Items.Where(i => i != null && !before2.Contains(i.Id)));
                                     remaining -= take;
                                     if (remaining > 0)
@@ -1640,29 +1686,36 @@ namespace FastMenu
                             }
                             var rfApi = CustomDragState.EftSession?.RagFair;
                             if (rfApi == null) break;
-                            var r = await rfApi.Purchase(
-                                new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) });
-                            if (r.Failed && CustomDragState.PurgeDeadPaymentStackFromError(r.Error, _invController))
+                            var (rOk, r) = await WithTimeoutAsync(rfApi.Purchase(
+                                new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) }), 15000);
+                            if (rOk && r.Failed && CustomDragState.PurgeDeadPaymentStackFromError(r.Error, _invController))
                             {
                                 refs = await CustomDragState.BuildExactRagfairRefsAsync(_invController, cand, take);
                                 if (refs != null && CustomDragState.EftSession?.RagFair != null)
                                 {
-                                    r = await CustomDragState.EftSession.RagFair.Purchase(
-                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) });
+                                    (rOk, r) = await WithTimeoutAsync(CustomDragState.EftSession.RagFair.Purchase(
+                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) }), 15000);
                                 }
                             }
-                            if (r.Failed && r.Error != null &&
-                                r.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0)
+                            if (rOk && r.Failed && r.Error != null &&
+                                (r.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 r.Error.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0))
                             {
                                 await System.Threading.Tasks.Task.Delay(350);
                                 refs = await CustomDragState.BuildExactRagfairRefsAsync(_invController, cand, take);
                                 if (refs != null && CustomDragState.EftSession?.RagFair != null)
                                 {
-                                    r = await CustomDragState.EftSession.RagFair.Purchase(
-                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) });
+                                    (rOk, r) = await WithTimeoutAsync(CustomDragState.EftSession.RagFair.Purchase(
+                                        new EFT.CommoditiesToPurchase { new EFT.CommodityToPurchase(cand, take, refs) }), 15000);
                                 }
                             }
                             if (this == null || gameObject == null) return;
+                            if (!rOk)
+                            {
+                                _failedOfferIds.Add(cand.Id);
+                                lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                continue;
+                            }
                             if (r.Failed)
                             {
                                 _failedOfferIds.Add(cand.Id);
@@ -1670,14 +1723,14 @@ namespace FastMenu
                                 continue;
                             }
                             if (CustomDragState.EftSession != null)
-                                await CustomDragState.EftSession.FlushOperationQueue();
+                                await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                             remaining -= take;
                         }
 
                         if (remaining == 0)
                         {
                             if (CustomDragState.EftSession != null)
-                                await CustomDragState.EftSession.FlushOperationQueue();
+                                await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
                             resList.AddRange(stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !before.Contains(i.Id)));
                             bought = true;
                         }
@@ -1703,12 +1756,14 @@ namespace FastMenu
             if (this == null || gameObject == null) return;
             if (failedItems.Count > 0)
             {
+                string summary = string.Join("; ", failedItems.Select(f => $"{f.Name}: {f.Reason}"));
+                FastMenuPlugin.Log.LogWarning($"[FastMenu] ExecuteExchangeAsync failed ({failedItems.Count}): {summary}");
                 SetBusyProgress(false, 0f, "");
                 await RefreshAllOffersAsync();
                 if (_statusText != null)
                 {
-                    string summary = string.Join("; ", failedItems.Take(2).Select(f => $"{f.Name}: {f.Reason}"));
-                    _statusText.text = $"<color=#E86050>{Loc.T("Ошибка покупки", "Purchase error")}:</color> {summary}";
+                    string uiSummary = string.Join("; ", failedItems.Take(2).Select(f => $"{f.Name}: {f.Reason}"));
+                    _statusText.text = $"<color=#E86050>{Loc.T("Ошибка покупки", "Purchase error")}:</color> {uiSummary}";
                 }
                 CustomDragState.OnRefreshRequested?.Invoke();
                 return;
