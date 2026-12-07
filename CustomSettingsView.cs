@@ -586,8 +586,8 @@ namespace FastMenu
                     "Mod creator: <color=#E0C060>KupbKa</color> (Kirill Trofimov)."), 54f);
             AddInfoBlock(Loc.T("Идеи и тесты", "Ideas & Testing"),
                 Loc.T(
-                    "Идеи и тестирование мода: <color=#E0C060>Zarublyu</color> (Евгений), <color=#E0C060>ZIKE</color> (Алексей), <color=#E0C060>Vindan</color> (Фёдор), <color=#E0C060>AlfaMIM</color> (Станислав), <color=#E0C060>Fallen777</color> (Станислав).",
-                    "Ideas and testing: <color=#E0C060>Zarublyu</color> (Evgeniy), <color=#E0C060>ZIKE</color> (Alexey), <color=#E0C060>Vindan</color> (Fedor), <color=#E0C060>AlfaMIM</color> (Stanislav), <color=#E0C060>Fallen777</color> (Stanislav)."), 64f);
+                    "Идеи и тестирование мода: <color=#E0C060>Zarublyu</color> (Евгений), <color=#E0C060>ZIKE</color> (Алексей), <color=#E0C060>Vindan</color> (Фёдор), <color=#E0C060>AlfaMIM</color> (Станислав), <color=#E0C060>Fallen777</color> (Станислав), <color=#E0C060>HandGrade</color>.",
+                    "Ideas and testing: <color=#E0C060>Zarublyu</color> (Evgeniy), <color=#E0C060>ZIKE</color> (Alexey), <color=#E0C060>Vindan</color> (Fedor), <color=#E0C060>AlfaMIM</color> (Stanislav), <color=#E0C060>Fallen777</color> (Stanislav), <color=#E0C060>HandGrade</color>."), 72f);
         }
 
         private void AddInfoBlock(string title, string body, float height)

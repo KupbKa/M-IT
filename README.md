@@ -172,3 +172,10 @@ Please attach your <code>BepInEx/LogOutput.log</code> when opening a GitHub Issu
    ```bash
    dotnet build FastMenu.csproj -c Release
    ```
+
+---
+
+## Credits & Testing
+
+- **Creator:** KupbKa (Kirill Trofimov)
+- **Ideas & Testing:** Zarublyu, ZIKE, Vindan, AlfaMIM, Fallen777, HandGrade

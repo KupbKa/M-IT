@@ -127,6 +127,7 @@ namespace FastMenu
         public static string? DraggedCraftSchemeId;
         public static Item? DraggedCraftItem;
         public static Item? DraggedClaimItem;
+        public static List<Item>? DraggedClaimItems;
         public static Action? OnClaimItemCompleted;
         public static bool IsSplitDrag;
         public static Vector2 DragPressPosition;
@@ -486,6 +487,23 @@ namespace FastMenu
             BeginDrag(item, ItemRotation.Horizontal, sprite, canvasRoot, isTraderItem: true);
             DraggedTraderItem = null;
             DraggedClaimItem = item;
+            DraggedClaimItems = null;
+            OnClaimItemCompleted = onCompleted;
+            UpdateGhostSize();
+        }
+
+        public static void BeginDragClaimItems(List<Item> items, Sprite? sprite, Transform canvasRoot, Action? onCompleted = null)
+        {
+            if (items == null || items.Count == 0) return;
+            if (items.Count == 1)
+            {
+                BeginDragClaimItem(items[0], sprite, canvasRoot, onCompleted);
+                return;
+            }
+            BeginDrag(items[0], ItemRotation.Horizontal, sprite, canvasRoot, isTraderItem: true);
+            DraggedTraderItem = null;
+            DraggedClaimItem = items[0];
+            DraggedClaimItems = new List<Item>(items);
             OnClaimItemCompleted = onCompleted;
             UpdateGhostSize();
         }
@@ -534,6 +552,7 @@ namespace FastMenu
             DraggedCraftSchemeId = null;
             DraggedCraftItem = null;
             DraggedClaimItem = null;
+            DraggedClaimItems = null;
             DraggedHideoutSlot = null;
             OnClaimItemCompleted = null;
             if (GhostObj != null)
@@ -1829,6 +1848,35 @@ namespace FastMenu
                             return true;
                     }
                 }
+            }
+            return false;
+        }
+
+        public static bool CanAcceptIntoContainerGrid(Item? dragged, Item? target)
+        {
+            if (dragged == null || target is not CompoundItem ci || ci.Grids == null || ci.Grids.Length == 0)
+                return false;
+            if (dragged == ci || ci.IsChildOf(dragged) || dragged.IsChildOf(ci))
+                return false;
+
+            if (dragged.StackMaxSize > 1 && dragged.StackObjectsCount > 0)
+            {
+                foreach (var g in ci.Grids)
+                {
+                    if (g == null) continue;
+                    foreach (var it in g.Items)
+                    {
+                        if (it != null && it != dragged && it.StringTemplateId == dragged.StringTemplateId &&
+                            it.StackObjectsCount < it.StackMaxSize)
+                            return true;
+                    }
+                }
+            }
+
+            foreach (var g in ci.Grids)
+            {
+                if (g != null && g.TryFindLocationForItem(dragged, out _))
+                    return true;
             }
             return false;
         }
@@ -4182,7 +4230,8 @@ namespace FastMenu
             bool compatHover = !valid && CustomDragState.DraggedItem != null &&
                                CustomDragState.HoveredItem != null &&
                                CustomDragState.HoveredItem != dragged &&
-                               CustomDragState.CanAcceptDrop(dragged, CustomDragState.HoveredItem);
+                               (CustomDragState.CanAcceptDrop(dragged, CustomDragState.HoveredItem) ||
+                                CustomDragState.CanAcceptIntoContainerGrid(dragged, CustomDragState.HoveredItem));
             if (compatHover)
             {
                 _dropPreviewRt!.gameObject.SetActive(false);
@@ -4245,6 +4294,30 @@ namespace FastMenu
             }
         }
 
+        private async System.Threading.Tasks.Task ClaimMultipleItemsAsync(List<Item> items, Action? onDone)
+        {
+            int moved = 0;
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                foreach (var it in items)
+                {
+                    if (await CustomMessagesView.ClaimAttachmentItemAsync(_invController, it))
+                        moved++;
+                }
+            }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
+            }
+            if (moved > 0)
+            {
+                onDone?.Invoke();
+                Refresh();
+                CustomDragState.OnRefreshRequested?.Invoke();
+            }
+        }
+
         private void TryDropAtPointer(PointerEventData eventData)
         {
             if (CustomDragState.DraggedRagfairOffer != null)
@@ -4278,6 +4351,14 @@ namespace FastMenu
                 }
                 CustomDragState.EndDrag();
                 CustomDragState.OnHideoutSlotDroppedAtCell?.Invoke(hs.Area, hs.SlotIdx, hx, hy, rot);
+                return;
+            }
+            if (CustomDragState.DraggedClaimItems != null && CustomDragState.DraggedClaimItems.Count > 1)
+            {
+                var claimItems = CustomDragState.DraggedClaimItems;
+                var onDone = CustomDragState.OnClaimItemCompleted;
+                CustomDragState.EndDrag();
+                _ = ClaimMultipleItemsAsync(claimItems, onDone);
                 return;
             }
             if (CustomDragState.DraggedClaimItem != null)

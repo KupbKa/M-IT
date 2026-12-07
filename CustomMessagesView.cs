@@ -593,12 +593,18 @@ namespace FastMenu
                 SelectDialogue(dlg, title);
         }
 
+        private readonly List<Item> _currentAttachmentItems = new();
+        private readonly HashSet<Item> _selectedAttachItems = new();
+        private readonly Dictionary<Item, Image> _attachTileBgs = new();
+
         private void RefreshAttachmentsGrid(ChatShared.UpdatableChatDialogue dlg)
         {
             if (_attachContent == null || _social == null) return;
             for (int i = _attachContent.childCount - 1; i >= 0; i--)
                 Destroy(_attachContent.GetChild(i).gameObject);
 
+            _selectedAttachItems.Clear();
+            _attachTileBgs.Clear();
             if (_attachHeader != null) _attachHeader.text = Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ЗАГРУЗКА...)", "MESSAGE ATTACHMENTS (LOADING...)");
             _social.AllAttachmentsFromDialog(dlg._id, msgs =>
             {
@@ -609,6 +615,8 @@ namespace FastMenu
         private void RefreshAttachmentsGridForMessage(ChatShared.UpdatableChatDialogue dlg, ChatShared.DialogueChatMessage targetMsg)
         {
             if (_attachContent == null || _social == null) return;
+            _selectedAttachItems.Clear();
+            _attachTileBgs.Clear();
             var directItems = targetMsg.Items?.Stash?.Grid?.Items?.Where(x => x != null).ToList();
             if (directItems != null && directItems.Count > 0)
             {
@@ -627,22 +635,36 @@ namespace FastMenu
 
         private void RenderAttachmentMessages(ChatShared.DialogueChatMessage[]? msgs)
         {
-            if (this == null || _attachContent == null) return;
-            for (int i = _attachContent.childCount - 1; i >= 0; i--)
-                Destroy(_attachContent.GetChild(i).gameObject);
-
-            var items = new List<Item>();
+            _currentAttachmentItems.Clear();
             if (msgs != null)
             {
                 foreach (var m in msgs)
                 {
                     var list = m?.Items?.Stash?.Grid?.Items;
-                    if (list != null) items.AddRange(list.Where(x => x != null));
+                    if (list != null) _currentAttachmentItems.AddRange(list.Where(x => x != null));
                 }
             }
+            RenderAttachmentItemsList(preserveScroll: false);
+        }
+
+        private void RenderAttachmentItemsList(bool preserveScroll)
+        {
+            if (this == null || _attachContent == null) return;
+
+            var attachScroll = _attachContent.GetComponentInParent<ScrollRect>();
+            float savedScrollY = preserveScroll && attachScroll != null ? attachScroll.verticalNormalizedPosition : 1f;
+
+            for (int i = _attachContent.childCount - 1; i >= 0; i--)
+                Destroy(_attachContent.GetChild(i).gameObject);
+            _attachTileBgs.Clear();
+
+            var items = _currentAttachmentItems;
+            _selectedAttachItems.RemoveWhere(it => it == null || !items.Contains(it));
 
             if (_attachHeader != null)
-                _attachHeader.text = items.Count > 0 ? Loc.T($"ИНВЕНТАРЬ СООБЩЕНИЙ ({items.Count})", $"MESSAGE ATTACHMENTS ({items.Count})") : Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ПУСТО)", "MESSAGE ATTACHMENTS (EMPTY)");
+                _attachHeader.text = items.Count > 0
+                    ? Loc.T($"ИНВЕНТАРЬ СООБЩЕНИЙ ({items.Count}) — Shift+ЛКМ: мультивыбор", $"MESSAGE ATTACHMENTS ({items.Count}) — Shift+LMB: multi-select")
+                    : Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ПУСТО)", "MESSAGE ATTACHMENTS (EMPTY)");
             if (_claimBtn != null)
                 _claimBtn.gameObject.SetActive(items.Count > 0 && _invController != null);
 
@@ -668,22 +690,70 @@ namespace FastMenu
             {
                 var captured = p.Entry;
                 string btm = captured.StackObjectsCount > 1 ? captured.StackObjectsCount.ToString() : "";
-                var tile = FastMenuWidgets.SpawnStashStyleTile(_attachContent, captured, p.X, p.Y, p.W, p.H, cell, _font,
-                    btm, FastMenuWidgets.BorderOlive, () => _ = ClaimSingleItemAsync(captured));
-                var hover = tile.AddComponent<RagfairOfferHover>();
+                bool isSel = _selectedAttachItems.Contains(captured);
+                Color borderCol = isSel ? FastMenuWidgets.TextGreen : FastMenuWidgets.BorderOlive;
+                GameObject? tileRef = null;
+                tileRef = FastMenuWidgets.SpawnStashStyleTile(_attachContent, captured, p.X, p.Y, p.W, p.H, cell, _font,
+                    btm, borderCol, () =>
+                    {
+                        bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                        if (shift)
+                        {
+                            if (!_selectedAttachItems.Add(captured))
+                                _selectedAttachItems.Remove(captured);
+                            if (tileRef != null)
+                            {
+                                var img = tileRef.GetComponent<Image>();
+                                if (img != null)
+                                    img.color = _selectedAttachItems.Contains(captured)
+                                        ? new Color(0.16f, 0.28f, 0.16f, 0.95f)
+                                        : new Color(0.08f, 0.09f, 0.10f, 0.95f);
+                            }
+                            return;
+                        }
+                        _ = ClaimSingleItemAsync(captured);
+                    });
+                if (tileRef != null)
+                {
+                    var bgImg = tileRef.GetComponent<Image>();
+                    if (bgImg != null)
+                    {
+                        _attachTileBgs[captured] = bgImg;
+                        if (isSel) bgImg.color = new Color(0.16f, 0.28f, 0.16f, 0.95f);
+                    }
+                }
+                var hover = tileRef.AddComponent<RagfairOfferHover>();
                 hover.Item = captured;
                 hover.CanvasRoot = transform.root;
                 hover.Font = _font;
-                tile.AddComponent<CanvasGroup>();
-                var cDrag = tile.AddComponent<ClaimAttachmentDraggable>();
+                tileRef.AddComponent<CanvasGroup>();
+                var cDrag = tileRef.AddComponent<ClaimAttachmentDraggable>();
                 cDrag.Item = captured;
                 cDrag.CanvasRoot = transform.root;
+                cDrag.GetMultiSelected = () => _selectedAttachItems.Count > 1 && _selectedAttachItems.Contains(captured)
+                    ? _selectedAttachItems.Where(x => x != null && _currentAttachmentItems.Contains(x)).ToList()
+                    : null;
                 cDrag.OnClaimed = () =>
                 {
-                    Refresh();
-                    if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+                    RemoveClaimedItemsFromView(cDrag.LastDraggedItems ?? new List<Item> { captured });
                 };
             }
+
+            if (preserveScroll && attachScroll != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                attachScroll.verticalNormalizedPosition = Mathf.Clamp01(savedScrollY);
+            }
+        }
+
+        private void RemoveClaimedItemsFromView(IEnumerable<Item> claimed)
+        {
+            foreach (var it in claimed)
+            {
+                _currentAttachmentItems.Remove(it);
+                _selectedAttachItems.Remove(it);
+            }
+            RenderAttachmentItemsList(preserveScroll: true);
         }
 
         private void OnMarkAllReadClicked()
@@ -913,8 +983,8 @@ namespace FastMenu
             var stashGrid = invCtrl?.Inventory?.Stash?.Grid;
             if (invCtrl == null || stashGrid == null || item == null) return false;
 
-            // Если забираем деньги автоматически — сначала дополняем существующие пачки до максимума
-            if (targetX < 0 && targetY < 0 && IsMoneyTpl(item.StringTemplateId) && item.StackMaxSize > 1)
+            // Если забираем любой стакающийся предмет автоматически (клик / Ctrl+клик / Забрать всё) — сначала дополняем существующие пачки в схроне
+            if (targetX < 0 && targetY < 0 && item.StackMaxSize > 1)
             {
                 var allStashItems = invCtrl.Inventory.Stash.GetAllItems()
                     .Where(x => x != null && x != item && x.StringTemplateId == item.StringTemplateId && x.StackObjectsCount < x.StackMaxSize)
@@ -969,8 +1039,7 @@ namespace FastMenu
             if (await ClaimAttachmentItemAsync(_invController, item))
             {
                 CustomDragState.OnRefreshRequested?.Invoke();
-                Refresh();
-                if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+                RemoveClaimedItemsFromView(new[] { item });
             }
         }
 
@@ -1042,6 +1111,8 @@ namespace FastMenu
         public Item Item = null!;
         public Transform CanvasRoot = null!;
         public Action? OnClaimed;
+        public Func<List<Item>?>? GetMultiSelected;
+        public List<Item>? LastDraggedItems;
         private CanvasGroup? _cg;
 
         public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
@@ -1051,7 +1122,17 @@ namespace FastMenu
             _cg.blocksRaycasts = false;
             _cg.alpha = 0.55f;
             var iconImg = transform.Find("Icon")?.GetComponent<Image>();
-            CustomDragState.BeginDragClaimItem(Item, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+            var multi = GetMultiSelected?.Invoke();
+            if (multi != null && multi.Count > 1)
+            {
+                LastDraggedItems = multi;
+                CustomDragState.BeginDragClaimItems(multi, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+            }
+            else
+            {
+                LastDraggedItems = null;
+                CustomDragState.BeginDragClaimItem(Item, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+            }
         }
 
         public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData) { }

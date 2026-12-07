@@ -244,8 +244,18 @@ namespace FastMenu
         }
 
         private static bool IsInRaidOnlyTrader(string? traderId) =>
+            string.Equals(traderId, "638f541a29ffd1183d187f57", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(traderId, "638f541a29ffd6050d31c8c7", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(traderId, "656f0f98d80a697f855d34b1", StringComparison.OrdinalIgnoreCase);
+
+        private bool IsTraderUnlockedForQuest(string? traderId)
+        {
+            if (string.IsNullOrEmpty(traderId)) return true;
+            if (IsInRaidOnlyTrader(traderId)) return false;
+            var tr = _tradingSession?.Traders?.FirstOrDefault(t => string.Equals(t?.Id, traderId, StringComparison.OrdinalIgnoreCase));
+            if (tr?.Info != null && !tr.Info.Unlocked) return false;
+            return true;
+        }
 
         private static readonly Dictionary<string, (string Ru, string En)> TraderFallbackNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -315,7 +325,7 @@ namespace FastMenu
                 baseQuests = baseQuests.Where(q => MatchesQuestSearch(q, _searchQuery));
 
             var baseList = baseQuests.ToList();
-            var availList = baseList.Where(q => q.QuestStatus == EQuestStatus.AvailableForStart).ToList();
+            var availList = baseList.Where(q => q.QuestStatus == EQuestStatus.AvailableForStart && IsTraderUnlockedForQuest(q.Template?.TraderId)).ToList();
             var activeList = baseList.Where(q => q.QuestStatus == EQuestStatus.Started || q.QuestStatus == EQuestStatus.AvailableForFinish).ToList();
             var doneList = baseList.Where(q => q.QuestStatus == EQuestStatus.Success).ToList();
 
@@ -369,7 +379,7 @@ namespace FastMenu
                             lastClicked = captured;
                             lastClickTime = now;
                             if (isDouble && captured.QuestStatus == EQuestStatus.AvailableForStart && _questController != null &&
-                                !IsInRaidOnlyTrader(captured.Template?.TraderId))
+                                IsTraderUnlockedForQuest(captured.Template?.TraderId))
                             {
                                 await _questController.AcceptQuest(captured, true);
                                 Refresh();
@@ -1237,7 +1247,7 @@ namespace FastMenu
         {
             if (_selectedQuest == null || _questController == null) return;
             var q = _selectedQuest;
-            if (IsInRaidOnlyTrader(q.Template?.TraderId)) return;
+            if (!IsTraderUnlockedForQuest(q.Template?.TraderId)) return;
             bool finishedNow = false;
             if (q.QuestStatus == EQuestStatus.AvailableForStart)
             {
@@ -1701,12 +1711,24 @@ namespace FastMenu
         {
             if (_isCompletingAll || _questController == null) return;
             _isCompletingAll = true;
+            CustomDragState.SuppressCharRefresh = true;
             try
             {
                 var stashItems = GetAllHandoverSourceItems(CustomDragState.EftSession?.Profile?.Inventory);
+                var byTpl = new Dictionary<string, List<Item>>(256, StringComparer.OrdinalIgnoreCase);
+                foreach (var it in stashItems)
+                {
+                    if (it == null || string.IsNullOrEmpty(it.StringTemplateId)) continue;
+                    if (!byTpl.TryGetValue(it.StringTemplateId, out var list))
+                    {
+                        list = new List<Item>(4);
+                        byTpl[it.StringTemplateId] = list;
+                    }
+                    list.Add(it);
+                }
 
                 // 1. Hand over matching stash items for active quests so they can become AvailableForFinish
-                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.Started && !IsInRaidOnlyTrader(q.Template?.TraderId)).ToList())
+                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.Started && IsTraderUnlockedForQuest(q.Template?.TraderId)).ToList())
                 {
                     if (q.Conditions == null || !q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null)
                         continue;
@@ -1719,12 +1741,32 @@ namespace FastMenu
 
                         var matched = new List<Item>();
                         int collected = 0;
-                        foreach (var it in stashItems)
+
+                        // Fast O(1) lookup by template ID first; fall back to full scan only if target is a category
+                        bool anyDirectHit = false;
+                        foreach (var tgt in cond.target)
                         {
-                            if (!DoesItemMatchHandoverCondition(cond, it)) continue;
-                            matched.Add(it);
-                            collected += Math.Max(1, it.StackObjectsCount);
+                            if (string.IsNullOrEmpty(tgt) || !byTpl.TryGetValue(tgt, out var candidates)) continue;
+                            anyDirectHit = true;
+                            for (int i = 0; i < candidates.Count && collected < need; i++)
+                            {
+                                var it = candidates[i];
+                                if (!DoesItemMatchHandoverCondition(cond, it)) continue;
+                                matched.Add(it);
+                                collected += Math.Max(1, it.StackObjectsCount);
+                            }
                             if (collected >= need) break;
+                        }
+
+                        if (!anyDirectHit && collected < need)
+                        {
+                            foreach (var it in stashItems)
+                            {
+                                if (!DoesItemMatchHandoverCondition(cond, it)) continue;
+                                matched.Add(it);
+                                collected += Math.Max(1, it.StackObjectsCount);
+                                if (collected >= need) break;
+                            }
                         }
 
                         if (matched.Count == 0) continue;
@@ -1732,22 +1774,27 @@ namespace FastMenu
                         if (res.Succeed)
                         {
                             foreach (var m in matched)
+                            {
                                 stashItems.Remove(m);
+                                if (!string.IsNullOrEmpty(m.StringTemplateId) && byTpl.TryGetValue(m.StringTemplateId, out var cList))
+                                    cList.Remove(m);
+                            }
                         }
                     }
                 }
 
                 // 2. Finish all quests that are ready (rewards go to trader Messages as in vanilla)
-                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.AvailableForFinish && !IsInRaidOnlyTrader(q.Template?.TraderId)).ToList())
+                foreach (var q in _questController.Quests.Where(q => q.QuestStatus == EQuestStatus.AvailableForFinish && IsTraderUnlockedForQuest(q.Template?.TraderId)).ToList())
                 {
                     var finishRes = await _questController.FinishQuest(q, true);
                     if (finishRes.Failed)
                         Debug.LogWarning($"[FastMenu] CompleteAll FinishQuest failed for {q.Id}: {finishRes.Error}");
                 }
 
+                StashMutationVersion++;
                 RefreshTraderReputationBadges();
                 CustomDragState.OnRefreshRequested?.Invoke();
-                Refresh();
+                Refresh(true);
             }
             catch (Exception ex)
             {
@@ -1755,6 +1802,7 @@ namespace FastMenu
             }
             finally
             {
+                CustomDragState.SuppressCharRefresh = false;
                 _isCompletingAll = false;
             }
         }
