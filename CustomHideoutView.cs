@@ -420,7 +420,7 @@ namespace FastMenu
 
             var topBar = FastMenuWidgets.CreateRect("HideoutTopActions", leftPanel.transform,
                 new Vector2(0.015f, 0.925f), new Vector2(0.985f, 0.988f), Color.clear);
-            var collectAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ЗАБРАТЬ ГОТОВОЕ", "COLLECT READY"), 10.5f,
+            var collectAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ЗАБРАТЬ ГОТОВОЕ", "COLLECT READY"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => _ = CollectAllFinishedCraftsAsync());
             var cabrt = collectAllBtn.GetComponent<RectTransform>();
             cabrt.anchorMin = new Vector2(0f, 0.05f);
@@ -428,7 +428,7 @@ namespace FastMenu
             cabrt.offsetMin = Vector2.zero;
             cabrt.offsetMax = Vector2.zero;
 
-            var repeatBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПОВТОРИТЬ КРАФТ", "REPEAT CRAFT"), 10.5f,
+            var repeatBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПОВТОРИТЬ КРАФТ", "REPEAT CRAFT"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, OpenRepeatCraftPopup);
             var rbrt = repeatBtn.GetComponent<RectTransform>();
             rbrt.anchorMin = new Vector2(0.51f, 0.05f);
@@ -893,7 +893,7 @@ namespace FastMenu
                 }
                 else
                 {
-                    kv.Value.TimerText.text = Loc.T("ГОТОВО", "READY");
+                    kv.Value.TimerText.text = Loc.Eft("Arena/Armory/LevelReward/unlockedState");
                     if (!_completingAreas.Contains(kv.Key))
                         CompleteAreaUpgradeAsync(kv.Key);
                 }
@@ -921,13 +921,13 @@ namespace FastMenu
                     var tileSch = _recipes?.ProductionSchemes?.FirstOrDefault(s => s != null && s._id == kv.Key);
                     bool needsPow = tileSch == null || DoesRecipeRequirePower(tileSch.areaType, tileSch);
                     if (!craftPowerReady && needsPow)
-                        kv.Value.Label.text = !powerOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.T("НЕТ ТОПЛИВА", "NO FUEL");
+                        kv.Value.Label.text = !powerOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.Eft("RestSpace/NoFuel");
                     else
                         kv.Value.Label.text = TimeSpan.FromSeconds(left).ToString(left >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
                 }
                 else
                 {
-                    kv.Value.Label.text = Loc.Eft("GET", "ЗАБРАТЬ", "GET");
+                    kv.Value.Label.text = Loc.Eft("GET");
                     kv.Value.Label.color = FastMenuWidgets.TextGreen;
                     if (kv.Value.Border != null) kv.Value.Border.color = FastMenuWidgets.TextGreen;
                 }
@@ -943,7 +943,7 @@ namespace FastMenu
                     var rowSch = _recipes?.ProductionSchemes?.FirstOrDefault(s => s != null && s._id == kv.Key);
                     bool needsPow = DoesRecipeRequirePower(kv.Value.AreaType, rowSch);
                     string tStr = (!craftPowerReady && needsPow)
-                        ? (!powerOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.T("НЕТ ТОПЛИВА", "NO FUEL"))
+                        ? (!powerOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.Eft("RestSpace/NoFuel"))
                         : TimeSpan.FromSeconds(left).ToString(left >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
                     kv.Value.Label.text = $"{kv.Value.ItemShortName} • {tStr}";
                     kv.Value.Label.color = (!craftPowerReady && needsPow)
@@ -952,7 +952,7 @@ namespace FastMenu
                 }
                 else
                 {
-                    kv.Value.Label.text = $"{kv.Value.ItemShortName} • {Loc.T("ГОТОВО", "READY")}";
+                    kv.Value.Label.text = $"{kv.Value.ItemShortName} • {Loc.Eft("Arena/Armory/LevelReward/unlockedState")}";
                     kv.Value.Label.color = FastMenuWidgets.TextGreen;
                 }
             }
@@ -966,7 +966,7 @@ namespace FastMenu
                 if (_btcRowLabel != null)
                 {
                     _btcRowLabel.text = readyCount > 0
-                        ? $"0.2BTC • {Loc.T("ГОТОВО", "READY")} (x{readyCount})"
+                        ? $"0.2BTC • {Loc.Eft("Arena/Armory/LevelReward/unlockedState")} (x{readyCount})"
                         : (!genOn ? Loc.T("Нет электричества", "No power") : (gpuCount == 0 ? Loc.T("Нет карт", "No GPUs") : $"0.2BTC • {TimeSpan.FromSeconds(Math.Max(0, nextUnix - now)):hh\\:mm\\:ss}"));
                     _btcRowLabel.color = readyCount > 0
                         ? FastMenuWidgets.TextGreen
@@ -999,7 +999,7 @@ namespace FastMenu
                 var (scSt, scSecLive, _) = GetScavCaseProductionState();
                 if (scSt == 1)
                 {
-                    _scavCaseOverlayLabel.text = Loc.T($"ДИКИЕ В ПУТИ — ОСТАЛОСЬ: {TimeSpan.FromSeconds(scSecLive):hh\\:mm\\:ss}", $"SCAVS ON RUN — LEFT: {TimeSpan.FromSeconds(scSecLive):hh\\:mm\\:ss}");
+                    _scavCaseOverlayLabel.text = $"{Loc.Eft("ScavCase")}: {TimeSpan.FromSeconds(scSecLive):hh\\:mm\\:ss}";
                 }
                 else
                 {
@@ -1026,84 +1026,48 @@ namespace FastMenu
             }
         }
 
-        internal static string GetAreaNameRu(EAreaType t) => t switch
+        internal static string GetAreaNameRu(EAreaType t)
         {
-            EAreaType.Vents => Loc.T("Вентиляция", "Vents"),
-            EAreaType.Security => Loc.T("Безопасность", "Security"),
-            EAreaType.WaterCloset => Loc.T("Санузел", "Lavatory"),
-            EAreaType.Stash => Loc.T("Схрон", "Stash"),
-            EAreaType.Generator => Loc.T("Генератор", "Generator"),
-            EAreaType.Heating => Loc.T("Отопление", "Heating"),
-            EAreaType.WaterCollector => Loc.T("Водосборник", "Water Collector"),
-            EAreaType.MedStation => Loc.T("Медблок", "Medstation"),
-            EAreaType.Kitchen => Loc.T("Пищеблок", "Nutrition Unit"),
-            EAreaType.RestSpace => Loc.T("Зона отдыха", "Rest Space"),
-            EAreaType.Workbench => Loc.T("Верстак", "Workbench"),
-            EAreaType.IntelligenceCenter => Loc.T("Разведцентр", "Intelligence Center"),
-            EAreaType.ShootingRange => Loc.T("Тир", "Shooting Range"),
-            EAreaType.Library => Loc.T("Библиотека", "Library"),
-            EAreaType.ScavCase => Loc.T("Ящик диких", "Scav Case"),
-            EAreaType.Illumination => Loc.T("Освещение", "Illumination"),
-            EAreaType.PlaceOfFame => Loc.T("Стенд славы", "Hall of Fame"),
-            EAreaType.AirFilteringUnit => Loc.T("Воздушный фильтр", "Air Filtering Unit"),
-            EAreaType.SolarPower => Loc.T("Солнечная батарея", "Solar Power"),
-            EAreaType.BoozeGenerator => Loc.T("Самогонный аппарат", "Booze Generator"),
-            EAreaType.BitcoinFarm => Loc.T("Биткоин-ферма", "Bitcoin Farm"),
-            EAreaType.Gym => Loc.T("Спортзал", "Gym"),
-            EAreaType.WeaponStand => Loc.T("Оружейный стенд", "Weapon Rack"),
-            EAreaType.WeaponStandSecondary => Loc.T("Оружейный стенд (задняя)", "Weapon Rack (Secondary)"),
-            EAreaType.EquipmentPresetsStand => Loc.T("Стенд снаряжения", "Gear Rack"),
-            EAreaType.CircleOfCultists => Loc.T("Сектантский круг", "Cultist Circle"),
-            EAreaType.EmergencyWall => Loc.T("Аварийная стена", "Defective Wall"),
-            EAreaType.ChristmasIllumination => Loc.T("Новогодняя ёлка", "Christmas Tree"),
-            _ => t.ToString()
-        };
-
-        private static readonly Dictionary<string, string> SkillNamesRu = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Endurance"] = "Выносливость",
-            ["Strength"] = "Сила",
-            ["Vitality"] = "Жизнеспособность",
-            ["Health"] = "Здоровье",
-            ["StressResistance"] = "Стрессоустойчивость",
-            ["Metabolism"] = "Метаболизм",
-            ["Immunity"] = "Иммунитет",
-            ["Perception"] = "Восприятие",
-            ["Intellect"] = "Интеллект",
-            ["Attention"] = "Внимание",
-            ["Charisma"] = "Харизма",
-            ["Memory"] = "Память",
-            ["Surgery"] = "Хирургия",
-            ["CovertMovement"] = "Скрытное передвижение",
-            ["Search"] = "Поиск",
-            ["MagDrills"] = "Работа с магазинами",
-            ["HideoutManagement"] = "Управление убежищем",
-            ["Crafting"] = "Крафт",
-            ["WeaponMaintenance"] = "Обслуживание оружия",
-            ["Troubleshooting"] = "Устранение неполадок",
-            ["AimDrills"] = "Прицеливание",
-            ["RecoilControl"] = "Контроль отдачи",
-            ["Throwing"] = "Метание гранат",
-            ["Sniping"] = "Снайперские винтовки",
-            ["HeavyVests"] = "Тяжёлые бронежилеты",
-            ["LightVests"] = "Лёгкие бронежилеты"
-        };
+            if (Loc.TryEftRaw($"hideout_area_{(int)t}_name", out var eftName) && !string.IsNullOrEmpty(eftName))
+                return eftName.Trim();
+            return t switch
+            {
+                EAreaType.Vents => Loc.Eft("hideout_area_0_name"),
+                EAreaType.Security => Loc.Eft("hideout_area_1_name"),
+                EAreaType.WaterCloset => Loc.Eft("hideout_area_2_name"),
+                EAreaType.Stash => Loc.Eft("Tutorial_TabGearStash_Title"),
+                EAreaType.Generator => Loc.Eft("hideout_area_4_name"),
+                EAreaType.Heating => Loc.T("Отопление", "Heating"),
+                EAreaType.WaterCollector => Loc.Eft("hideout_area_6_name"),
+                EAreaType.MedStation => Loc.Eft("hideout_area_7_name"),
+                EAreaType.Kitchen => Loc.Eft("hideout_area_8_name"),
+                EAreaType.RestSpace => Loc.Eft("RestSpace"),
+                EAreaType.Workbench => Loc.Eft("hideout_area_10_name"),
+                EAreaType.IntelligenceCenter => Loc.Eft("hideout_area_11_name"),
+                EAreaType.ShootingRange => Loc.Eft("hideout_area_12_name"),
+                EAreaType.Library => Loc.Eft("hideout_area_13_name"),
+                EAreaType.ScavCase => Loc.Eft("ScavCase"),
+                EAreaType.Illumination => Loc.Eft("hideout_area_15_name"),
+                EAreaType.PlaceOfFame => Loc.T("Стенд славы", "Hall of Fame"),
+                EAreaType.AirFilteringUnit => Loc.Eft("AirFilteringUnit"),
+                EAreaType.SolarPower => Loc.Eft("SolarPower"),
+                EAreaType.BoozeGenerator => Loc.Eft("BoozeGenerator"),
+                EAreaType.BitcoinFarm => Loc.T("Биткоин-ферма", "Bitcoin Farm"),
+                EAreaType.Gym => Loc.T("Спортзал", "Gym"),
+                EAreaType.WeaponStand => Loc.Eft("WEAPONSTAND"),
+                EAreaType.WeaponStandSecondary => Loc.T("Оружейный стенд (задняя)", "Weapon Rack (Secondary)"),
+                EAreaType.EquipmentPresetsStand => Loc.T("Стенд снаряжения", "Gear Rack"),
+                EAreaType.CircleOfCultists => Loc.Eft("CIRCLEOFCULTISTS"),
+                EAreaType.EmergencyWall => Loc.Eft("EmergencyWall"),
+                EAreaType.ChristmasIllumination => Loc.Eft("hideout_area_21_name"),
+                _ => t.ToString()
+            };
+        }
 
         internal static string GetSkillNameRu(string skillId)
         {
             if (string.IsNullOrEmpty(skillId)) return skillId;
-            if (!Loc.IsRu)
-            {
-                string enLoc = skillId.Localized();
-                if (!string.IsNullOrEmpty(enLoc) && !string.Equals(enLoc, skillId, StringComparison.OrdinalIgnoreCase) && !Loc.IsGameRu)
-                    return enLoc;
-                return skillId;
-            }
-            if (SkillNamesRu.TryGetValue(skillId, out var ru)) return ru;
-            string loc = skillId.Localized();
-            return !string.IsNullOrEmpty(loc) && !string.Equals(loc, skillId, StringComparison.OrdinalIgnoreCase)
-                ? loc
-                : skillId;
+            return Loc.Key(skillId);
         }
 
         public void Refresh()
@@ -1237,7 +1201,7 @@ namespace FastMenu
 
                 var capturedArea = area;
                 var nameBtn = FastMenuWidgets.CreateButton(row.transform, _font,
-                    $"{GetAreaNameRu(area.AreaType)} ({Loc.T("Ур.", "Lv.")} {area.Level})", 12f,
+                    $"{GetAreaNameRu(area.AreaType)} ({Loc.Eft("LVLKILLLIST")} {area.Level})", 12f,
                     Color.clear, nameColor, () =>
                     {
                         if (roomLocked) return;
@@ -1297,10 +1261,10 @@ namespace FastMenu
                     SyncBitcoinFarmState(area, out int btcReady, out int btcNext, out int btcGpus, out bool btcGen);
                     long nowBtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     string btcText = btcReady > 0
-                        ? $"0.2BTC • {Loc.T("ГОТОВО", "READY")} (x{btcReady})"
+                        ? $"0.2BTC • {Loc.Eft("Arena/Armory/LevelReward/unlockedState")} (x{btcReady})"
                         : (!btcGen ? Loc.T("Нет электричества", "No power") : (btcGpus == 0 ? Loc.T("Нет карт", "No GPUs") : $"0.2BTC • {TimeSpan.FromSeconds(Math.Max(0, btcNext - nowBtc)):hh\\:mm\\:ss}"));
                     Color btcCol = btcReady > 0 ? FastMenuWidgets.TextGreen : (btcGen && btcGpus > 0 ? FastMenuWidgets.TextGold : new Color(0.88f, 0.35f, 0.30f, 1f));
-                    _btcRowLabel = FastMenuWidgets.CreateText(row.transform, _font, btcText, 9.5f,
+                    _btcRowLabel = FastMenuWidgets.CreateText(row.transform, _font, btcText, 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, btcCol);
                     _btcRowLabel.raycastTarget = false;
@@ -1312,12 +1276,12 @@ namespace FastMenu
                     var activeSch = _recipes?.ProductionSchemes?.FirstOrDefault(s => s != null && s._id == activeCraftId);
                     bool needsPow = DoesRecipeRequirePower(area.Type, activeSch);
                     string initText = cLeft <= 0
-                        ? $"{activeCraftShortName} • {Loc.T("ГОТОВО", "READY")}"
+                        ? $"{activeCraftShortName} • {Loc.Eft("Arena/Armory/LevelReward/unlockedState")}"
                         : ((!hasF || !powOn) && needsPow
-                            ? $"{activeCraftShortName} • {(!powOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.T("НЕТ ТОПЛИВА", "NO FUEL"))}"
+                            ? $"{activeCraftShortName} • {(!powOn ? Loc.T("НЕТ СВЕТА", "NO POWER") : Loc.Eft("RestSpace/NoFuel"))}"
                             : $"{activeCraftShortName} • {TimeSpan.FromSeconds(cLeft).ToString(cLeft >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss")}");
                     Color initCol = cLeft <= 0 ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextGold;
-                    var craftRowLbl = FastMenuWidgets.CreateText(row.transform, _font, initText, 9.5f,
+                    var craftRowLbl = FastMenuWidgets.CreateText(row.transform, _font, initText, 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, initCol);
                     craftRowLbl.raycastTarget = false;
@@ -1325,7 +1289,7 @@ namespace FastMenu
                 }
                 else if (!constructing && area.AreaType == EAreaType.AirFilteringUnit && area.Level > 0)
                 {
-                    _airFilterRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 9.5f,
+                    _airFilterRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                     _airFilterRowLabel.raycastTarget = false;
@@ -1333,7 +1297,7 @@ namespace FastMenu
                 }
                 else if (!constructing && area.AreaType == EAreaType.Gym && area.Level > 0)
                 {
-                    _gymRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 9.5f,
+                    _gymRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                     _gymRowLabel.raycastTarget = false;
@@ -1341,7 +1305,7 @@ namespace FastMenu
                 }
                 else if (!constructing && area.AreaType == EAreaType.ScavCase && area.Level > 0)
                 {
-                    _scavCaseRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 9.5f,
+                    _scavCaseRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                     _scavCaseRowLabel.raycastTarget = false;
@@ -1349,7 +1313,7 @@ namespace FastMenu
                 }
                 else if (!constructing && area.AreaType == EAreaType.CircleOfCultists && area.Level > 0)
                 {
-                    _cultistRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 9.5f,
+                    _cultistRowLabel = FastMenuWidgets.CreateText(row.transform, _font, "", 12f,
                         new Vector2(0.45f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                     _cultistRowLabel.raycastTarget = false;
@@ -1368,10 +1332,10 @@ namespace FastMenu
                 }
                 else
                 {
-                    string upgLabel = isMaxLevel ? Loc.T("МАКС.", "MAX") : Loc.T($"УР. {nextLevel}", $"LV. {nextLevel}");
+                    string upgLabel = isMaxLevel ? Loc.Eft("ragfair/MAX.") : Loc.T($"УР. {nextLevel}", $"LV. {nextLevel}");
                     Color upgBg = (isMaxLevel || upgradeLocked) ? new Color(0.14f, 0.14f, 0.15f, 0.7f) : FastMenuWidgets.BtnNormal;
                     Color upgTxt = (isMaxLevel || upgradeLocked) ? new Color(0.45f, 0.45f, 0.47f, 0.85f) : FastMenuWidgets.TextGold;
-                    var upgBtn = FastMenuWidgets.CreateButton(row.transform, _font, upgLabel, 10.5f,
+                    var upgBtn = FastMenuWidgets.CreateButton(row.transform, _font, upgLabel, 12f,
                         upgBg, upgTxt, () => { if (!isMaxLevel && !upgradeLocked) ShowUpgradeConfirm(capturedArea); });
                     upgBtn.interactable = !isMaxLevel && !upgradeLocked;
                     var ubrt = upgBtn.GetComponent<RectTransform>();
@@ -1394,14 +1358,14 @@ namespace FastMenu
                         {
                             bool ok = tr != null && (tr.Info == null || tr.Info.Unlocked);
                             string col = ok ? "#7CC850" : "#E05050";
-                            reqLines.Add($"<color={col}>• {tName} — требуется открыть торговца</color>");
+                            reqLines.Add(Loc.T($"<color={col}>• {tName} — требуется открыть торговца</color>", $"<color={col}>• {tName} — trader unlock required</color>"));
                         }
                         else
                         {
                             int curLl = tr?.LoyaltyLevel ?? 0;
                             bool ok = curLl >= reqLl;
                             string col = ok ? "#7CC850" : "#E05050";
-                            reqLines.Add($"<color={col}>• {tName} — УЛ {reqLl} (сейчас {curLl})</color>");
+                            reqLines.Add(Loc.T($"<color={col}>• {tName} — УЛ {reqLl} (сейчас {curLl})</color>", $"<color={col}>• {tName} — LL {reqLl} (now {curLl})</color>"));
                         }
                     }
                 }
@@ -1574,11 +1538,15 @@ namespace FastMenu
             if (activeInArea != null)
             {
                 areaSchemes = new List<EFT.Hideout.ProductionScheme> { activeInArea };
-                _craftsHeader.text = $"{GetAreaNameRu((EAreaType)_selectedAreaType)}: идёт изготовление (заберите готовый предмет)";
+                _craftsHeader.text = Loc.T(
+                    $"{GetAreaNameRu((EAreaType)_selectedAreaType)}: идёт изготовление (заберите готовый предмет)",
+                    $"{GetAreaNameRu((EAreaType)_selectedAreaType)}: crafting in progress (collect finished item)");
             }
             else
             {
-                _craftsHeader.text = $"{GetAreaNameRu((EAreaType)_selectedAreaType)} (Ур. {currentAreaLv}): доступных крафтов ({areaSchemes.Count})";
+                _craftsHeader.text = Loc.T(
+                    $"{GetAreaNameRu((EAreaType)_selectedAreaType)} (Ур. {currentAreaLv}): доступных крафтов ({areaSchemes.Count})",
+                    $"{GetAreaNameRu((EAreaType)_selectedAreaType)} (Lv. {currentAreaLv}): available crafts ({areaSchemes.Count})");
             }
 
             var entries = new List<(EFT.Hideout.ProductionScheme Scheme, Item EndItem)>();
@@ -1605,7 +1573,7 @@ namespace FastMenu
 
                 string bottomLabel;
                 if (isReady)
-                    bottomLabel = "ЗАБРАТЬ";
+                    bottomLabel = Loc.Eft("Get items").Trim().ToUpperInvariant();
                 else if (isCrafting)
                     bottomLabel = TimeSpan.FromSeconds(Math.Max(0, completeUnix - now)).ToString(completeUnix - now >= 3600 ? @"hh\:mm\:ss" : @"mm\:ss");
                 else if (isWaterNoFilter)
@@ -1985,12 +1953,12 @@ namespace FastMenu
             var (st, rem, _) = GetScavCaseProductionState();
             if (st == 1)
             {
-                _scavCaseRowLabel.text = $"Дикие • {FormatDurationShort(rem)}";
+                _scavCaseRowLabel.text = $"{Loc.Eft("5807c3f124597746bf2db2ce Name")} • {FormatDurationShort(rem)}";
                 _scavCaseRowLabel.color = FastMenuWidgets.TextGold;
             }
             else if (st == 2)
             {
-                _scavCaseRowLabel.text = "Дикие • ГОТОВО";
+                _scavCaseRowLabel.text = $"{Loc.Eft("5807c3f124597746bf2db2ce Name")} • {Loc.Eft("READY")}";
                 _scavCaseRowLabel.color = FastMenuWidgets.TextGreen;
             }
             else
@@ -2707,7 +2675,7 @@ namespace FastMenu
                     hrt.pivot = new Vector2(0f, 1f);
                     hrt.anchoredPosition = new Vector2(8f, curY);
                     hrt.sizeDelta = new Vector2(viewW - 16f, 22f);
-                    FastMenuWidgets.CreateText(hdrGo.transform, _font, sectionTitle!, 11.5f,
+                    FastMenuWidgets.CreateText(hdrGo.transform, _font, sectionTitle!, 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                     curY -= 26f;
                 }
@@ -2738,7 +2706,7 @@ namespace FastMenu
                         brt.sizeDelta = new Vector2(slotW, slotH);
 
                         string sLabel = !string.IsNullOrEmpty(slot.Name) ? slot.Name.Localized() : slot.ID;
-                        FastMenuWidgets.CreateText(box.transform, _font, sLabel, 9f,
+                        FastMenuWidgets.CreateText(box.transform, _font, sLabel, 12f,
                             new Vector2(0.04f, 0.76f), new Vector2(0.96f, 0.98f),
                             TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
 
@@ -2752,7 +2720,7 @@ namespace FastMenu
                             iimg.raycastTarget = false;
                             CustomDragState.BindItemIcon(iimg, it);
 
-                            FastMenuWidgets.CreateText(box.transform, _font, it.LocalizedShortName(), 9f,
+                            FastMenuWidgets.CreateText(box.transform, _font, it.LocalizedShortName(), 12f,
                                 new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
                                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
@@ -2777,7 +2745,7 @@ namespace FastMenu
                         }
                         else
                         {
-                            FastMenuWidgets.CreateText(box.transform, _font, Loc.T("ПУСТО", "EMPTY"), 9.5f,
+                            FastMenuWidgets.CreateText(box.transform, _font, Loc.Eft("Empty"), 12f,
                                 new Vector2(0.04f, 0.16f), new Vector2(0.96f, 0.76f),
                                 TextAlignmentOptions.Center, new Color(0.42f, 0.42f, 0.44f, 0.85f));
                         }
@@ -2888,7 +2856,7 @@ namespace FastMenu
                                 var badge = FastMenuWidgets.GetItemBottomRightBadge(invCtrl, it);
                                 if (badge.HasValue)
                                 {
-                                    FastMenuWidgets.CreateText(tile.transform, _font, badge.Value.Text, 9f,
+                                    FastMenuWidgets.CreateText(tile.transform, _font, badge.Value.Text, 12f,
                                         new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.30f),
                                         TextAlignmentOptions.BottomRight, badge.Value.Color);
                                 }
@@ -2929,24 +2897,24 @@ namespace FastMenu
                         curY -= manH;
                     }
                     else
-                        RenderStashBlock(areaStash, false, $"МАНЕКЕН {_selectedMannequinIdx + 1}");
+                        RenderStashBlock(areaStash, false, Loc.Eft("Hideout/EquipmentPresetsStand/MannequinTab", $"МАНЕКЕН {_selectedMannequinIdx + 1}", $"MANNEQUIN {_selectedMannequinIdx + 1}").Replace("{0}", (_selectedMannequinIdx + 1).ToString()).Trim());
                 }
                 else
                 {
-                    RenderStashBlock(areaStash, false, "СТОЙКА СНАРЯЖЕНИЯ");
+                    RenderStashBlock(areaStash, false, GetAreaNameRu(EAreaType.EquipmentPresetsStand).ToUpperInvariant());
                 }
             }
             else if (areaType == EAreaType.WeaponStand)
             {
                 CompoundItem? secondaryStash = null;
                 invCtrl.Inventory?.HideoutAreaStashes?.TryGetValue(EAreaType.WeaponStandSecondary, out secondaryStash);
-                RenderStashBlock(areaStash, false, secondaryStash != null ? "ПЕРЕДНЯЯ СТОРОНА" : null);
+                RenderStashBlock(areaStash, false, secondaryStash != null ? Loc.T("ПЕРЕДНЯЯ СТОРОНА", "FRONT SIDE") : null);
                 if (secondaryStash != null)
-                    RenderStashBlock(secondaryStash, false, "ЗАДНЯЯ СТОРОНА");
+                    RenderStashBlock(secondaryStash, false, Loc.T("ЗАДНЯЯ СТОРОНА", "BACK SIDE"));
             }
             else if (areaType == EAreaType.PlaceOfFame)
             {
-                RenderStashBlock(areaStash, isLocked, "ЖЕТОНЫ И ТРОФЕИ");
+                RenderStashBlock(areaStash, isLocked, Loc.T("ЖЕТОНЫ И ТРОФЕИ", "DOGTAGS & TROPHIES"));
             }
             else
             {
@@ -2989,7 +2957,7 @@ namespace FastMenu
                 if (boxBorder != null && slot != null && slot.ContainedItem == null)
                     _areaSlotBorders.Add((slot, boxBorder));
 
-                FastMenuWidgets.CreateText(box.transform, _font, title, 9f,
+                FastMenuWidgets.CreateText(box.transform, _font, title, 12f,
                     new Vector2(0.04f, 0.78f), new Vector2(0.96f, 0.98f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
 
@@ -3025,13 +2993,13 @@ namespace FastMenu
                         iimg.preserveAspect = true;
                         iimg.raycastTarget = false;
                         CustomDragState.BindItemIcon(iimg, it);
-                        FastMenuWidgets.AttachArmorClassBadge(box.transform, it, _font, 10f);
+                        FastMenuWidgets.AttachArmorClassBadge(box.transform, it, _font, 12f);
                         FastMenuWidgets.AttachFirBadge(box.transform, it, _font);
 
                         var badge = FastMenuWidgets.GetItemBottomRightBadge(invCtrl, it);
                         if (badge.HasValue)
                         {
-                            FastMenuWidgets.CreateText(box.transform, _font, badge.Value.Text, 9f,
+                            FastMenuWidgets.CreateText(box.transform, _font, badge.Value.Text, 12f,
                                 new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.28f),
                                 TextAlignmentOptions.BottomRight, badge.Value.Color);
                         }
@@ -3052,7 +3020,7 @@ namespace FastMenu
 
                         if (Enum.TryParse<EquipmentSlot>(slotId, out var occEqSlot))
                         {
-                            var swapBtn = FastMenuWidgets.CreateButton(box.transform, _font, "↻", 10.5f,
+                            var swapBtn = FastMenuWidgets.CreateButton(box.transform, _font, "↻", 12f,
                                 new Color(0.16f, 0.17f, 0.19f, 0.92f), FastMenuWidgets.TextGold, () =>
                                 {
                                     CustomMedicineWindow.OpenSlot(occEqSlot, slot, invCtrl, transform.root, _font, _session?.Profile, () => RefreshCraftsGrid());
@@ -3103,7 +3071,7 @@ namespace FastMenu
                     phrt.pivot = new Vector2(0f, 1f);
                     phrt.anchoredPosition = new Vector2(rightX, rightY);
                     phrt.sizeDelta = new Vector2(rightW, 20f);
-                    FastMenuWidgets.CreateText(pHdrGo.transform, _font, Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS"), 11f,
+                    FastMenuWidgets.CreateText(pHdrGo.transform, _font, Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS"), 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                     rightY -= 24f;
 
@@ -3202,7 +3170,7 @@ namespace FastMenu
                     shrt.pivot = new Vector2(0f, 1f);
                     shrt.anchoredPosition = new Vector2(rightX, rightY);
                     shrt.sizeDelta = new Vector2(rightW, 20f);
-                    FastMenuWidgets.CreateText(sHdrGo.transform, _font, Loc.Eft("SPECIAL SLOTS", "СПЕЦСЛОТЫ", "SPECIAL SLOTS"), 11f,
+                    FastMenuWidgets.CreateText(sHdrGo.transform, _font, Loc.Eft("SPECIAL SLOTS", "СПЕЦСЛОТЫ", "SPECIAL SLOTS"), 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                     rightY -= 24f;
 
@@ -3274,7 +3242,7 @@ namespace FastMenu
                     hrt.pivot = new Vector2(0f, 1f);
                     hrt.anchoredPosition = new Vector2(rightX, rightY);
                     hrt.sizeDelta = new Vector2(rightW, 20f);
-                    FastMenuWidgets.CreateText(hdrGo.transform, _font, ci.LocalizedName(), 11f,
+                    FastMenuWidgets.CreateText(hdrGo.transform, _font, ci.LocalizedName(), 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                     rightY -= 24f;
 
@@ -3481,12 +3449,11 @@ namespace FastMenu
                     {
                         _ = RevealScavCaseRewardsAsync(scKey);
                     }
-                    _craftsHeader.text = _fetchingScavRewards
-                        ? "ЯЩИК ДИКИХ: ДИКИЕ ВЕРНУЛИСЬ — ВЫКЛАДЫВАЕМ ДОБЫЧУ..."
-                        : "ЯЩИК ДИКИХ: ДИКИЕ ВЕРНУЛИСЬ — НАЖМИТЕ ДЛЯ ПОЛУЧЕНИЯ НАГРАДЫ";
+                    string scTitle = Loc.Eft("ScavCase");
+                    _craftsHeader.text = scTitle;
                     _craftsContent.sizeDelta = new Vector2(500f, 180f);
                     var retryBtn = FastMenuWidgets.CreateButton(_craftsContent, _font,
-                        _fetchingScavRewards ? "ПОЛУЧЕНИЕ НАГРАДЫ..." : "ЗАБРАТЬ НАГРАДУ ЯЩИКА ДИКИХ", 14f,
+                        Loc.Eft("Get items").Trim().ToUpperInvariant(), 14f,
                         FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, () =>
                         {
                             if (_fetchingScavRewards) return;
@@ -3507,7 +3474,7 @@ namespace FastMenu
             var rewardItems = _pendingScavCaseRewards.ToList();
             if (rewardItems.Count == 0) return false;
 
-            _craftsHeader.text = $"ЯЩИК ДИКИХ: ПРИНЕСЁННАЯ НАГРАДА ({rewardItems.Count} предм.)";
+            _craftsHeader.text = $"{Loc.Eft("ScavCase")} ({rewardItems.Count})";
             FastMenuWidgets.ComputeFullWidthGridMetrics(_craftsContent, CustomDragState.CurrentStashCellSize, 8, out int cols, out float cell, out float viewW);
             var packed = FastMenuWidgets.PackItemsTight(rewardItems, x => x, cols, out int totalRows);
             float itemsH = Math.Max(1, totalRows) * cell;
@@ -3517,7 +3484,7 @@ namespace FastMenu
             {
                 var capItem = p.Entry;
                 var tile = FastMenuWidgets.SpawnStashStyleTile(_craftsContent, capItem, p.X, p.Y, p.W, p.H, cell, _font,
-                    "ЗАБРАТЬ", FastMenuWidgets.TextGreen, () =>
+                    Loc.Eft("Get items").Trim().ToUpperInvariant(), FastMenuWidgets.TextGreen, () =>
                     {
                         if (scKey != "revealed")
                         {
@@ -3583,12 +3550,12 @@ namespace FastMenu
                     Loc.T($"{GetAreaNameRu(t).ToUpper()} (УР. {area.Level}) — БОНУСЫ КОМНАТЫ", $"{GetAreaNameRu(t).ToUpper()} (LV. {area.Level}) — ZONE BONUSES"), 11.5f,
                     new Vector2(0.02f, isRestWithSlot ? 0.78f : 0.68f), new Vector2(0.98f, 0.96f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
-                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, bonusSummary, 11f,
+                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, bonusSummary, 12f,
                     new Vector2(0.02f, isRestWithSlot ? 0.48f : 0.08f), new Vector2(0.98f, isRestWithSlot ? 0.76f : 0.64f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGreen);
                 if (isRestWithSlot)
                 {
-                    FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, Loc.T("СЛОТ ИГРОВОГО ДИСКА", "GAME DISC SLOT"), 10f,
+                    FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, Loc.T("СЛОТ ИГРОВОГО ДИСКА", "GAME DISC SLOT"), 12f,
                         new Vector2(0.02f, 0.40f), new Vector2(0.45f, 0.50f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                     BuildAreaSlotsRow(area, 0.04f, 0.40f, 0.02f, 0.14f);
@@ -3630,7 +3597,7 @@ namespace FastMenu
                 tbrt.offsetMin = Vector2.zero;
                 tbrt.offsetMax = Vector2.zero;
 
-                _genFuelText = FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, "", 11.5f,
+                _genFuelText = FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, "", 12f,
                     new Vector2(0.44f, 0.70f), new Vector2(0.98f, 0.94f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
@@ -3652,12 +3619,12 @@ namespace FastMenu
                     EAreaType.AirFilteringUnit => FormatAirFilterHeaderText(area),
                     EAreaType.WaterCollector => Loc.T("СЛОТЫ ФИЛЬТРОВ ДЛЯ ВОДЫ", "WATER FILTER SLOTS"),
                     EAreaType.PlaceOfFame => Loc.T("УГОЛОК БОЕВОЙ СЛАВЫ (ЖЕТОНЫ / ТРОФЕИ)", "HALL OF FAME (DOGTAGS / TROPHIES)"),
-                    EAreaType.WeaponStand => Loc.T("ОРУЖЕЙНЫЙ СТЕНД", "WEAPON RACK"),
+                    EAreaType.WeaponStand => Loc.Eft("WEAPONSTAND"),
                     EAreaType.CircleOfCultists => Loc.T("СЕКТАНТСКИЙ КРУГ (ЖЕРТВОПРИНОШЕНИЕ)", "CULTIST CIRCLE (SACRIFICE)"),
                     EAreaType.EquipmentPresetsStand => Loc.T($"СТАНЦИЯ СНАРЯЖЕНИЯ (УР. {area.Level}) — МАНЕКЕНЫ", $"GEAR RACK (LV. {area.Level}) — MANNEQUINS"),
                     _ => Loc.T("СЛОТЫ ЗОНЫ", "ZONE SLOTS")
                 };
-                var hdrTmp = FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, hdr, 11.5f,
+                var hdrTmp = FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, hdr, 12f,
                     new Vector2(0.02f, 0.72f), new Vector2(t == EAreaType.CircleOfCultists ? 0.56f : 0.98f, 0.94f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                 if (t == EAreaType.AirFilteringUnit) _airFilterHeaderText = hdrTmp;
@@ -3674,7 +3641,7 @@ namespace FastMenu
                         string fameText = validDogtags > 0 && expBonus > 0
                             ? Loc.T($"<color=#7CC850>Ускорение прокачки группы умений «Боевые»: +{expBonus:0.#}%</color>  (жетонов против. фракции: {validDogtags})", $"<color=#7CC850>Combat skills leveling bonus: +{expBonus:0.#}%</color>  (enemy dogtags: {validDogtags})")
                             : Loc.T("Перетаскивайте жетоны и трофеи из схрона (забрать можно ЛКМ или перетаскиванием)", "Drag dogtags and trophies from stash (LMB or drag to take back)");
-                        FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, fameText, 10.5f,
+                        FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, fameText, 12f,
                             new Vector2(0.02f, 0.10f), new Vector2(0.98f, 0.60f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                         return true;
@@ -3687,7 +3654,9 @@ namespace FastMenu
                         {
                             int capMi = mi;
                             bool selM = mi == _selectedMannequinIdx;
-                            var mBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, $"МАНЕКЕН {mi + 1}", 10.5f,
+                            string mLabel = Loc.Eft("Hideout/EquipmentPresetsStand/MannequinTab", $"МАНЕКЕН {mi + 1}", $"MANNEQUIN {mi + 1}")
+                                .Replace("{0}", (mi + 1).ToString()).Trim().ToUpperInvariant();
+                            var mBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, mLabel, 12f,
                                 selM ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                                 selM ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                                 {
@@ -3701,7 +3670,7 @@ namespace FastMenu
                             mrt.offsetMin = Vector2.zero;
                             mrt.offsetMax = Vector2.zero;
                         }
-                        var swapKitBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, "ОБМЕНЯТЬ", 10f,
+                        var swapKitBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, Loc.Eft("Exchange").Trim().ToUpperInvariant(), 12f,
                             FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => SwapActiveMannequinWithCharacterAsync(area));
                         var skrt = swapKitBtn.GetComponent<RectTransform>();
                         skrt.anchorMin = new Vector2(0.54f, 0.14f);
@@ -3709,7 +3678,7 @@ namespace FastMenu
                         skrt.offsetMin = Vector2.zero;
                         skrt.offsetMax = Vector2.zero;
 
-                        var equipKitBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, "НАДЕТЬ", 10f,
+                        var equipKitBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, Loc.Eft("WEAR").Trim().ToUpperInvariant(), 12f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGreen, () => EquipActiveMannequinOntoCharacterAsync(area));
                         var ekrt = equipKitBtn.GetComponent<RectTransform>();
                         ekrt.anchorMin = new Vector2(0.77f, 0.14f);
@@ -3732,10 +3701,11 @@ namespace FastMenu
                             SyncCultistCircleRewardsIfEmptyAsync(cKey);
 
                         {
+                            string sacText = Loc.Eft("HideoutInteractions/Sacrifice").Trim().ToUpperInvariant();
                             string btnLbl = cState == 1
-                                ? $"РИТУАЛ: {TimeSpan.FromSeconds(cSec):hh\\:mm\\:ss}"
-                                : "НАЧАТЬ РИТУАЛ";
-                            var sacBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, btnLbl, 10.5f,
+                                ? $"{Loc.Eft("Ritual")}: {TimeSpan.FromSeconds(cSec):hh\\:mm\\:ss}"
+                                : sacText;
+                            var sacBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, btnLbl, 12f,
                                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, async () =>
                                 {
                                     if (cState == 1) return;
@@ -3747,7 +3717,7 @@ namespace FastMenu
                                                      && circleStash.Grids.Any(g => g != null && g.Items.Any());
                                     if (!hasItems)
                                     {
-                                        _craftsHeader.text = "Положите предметы (до 5 шт.) в круг сектантов!";
+                                        _craftsHeader.text = Loc.T("Положите предметы (до 5 шт.) в круг сектантов!", "Place items (up to 5) in the Cultist Circle!");
                                         return;
                                     }
                                     var res = await _session.StartCultistsProduction();
@@ -3783,13 +3753,13 @@ namespace FastMenu
                                         _cultistSyncedKey = "";
                                         SaveCultistState(cSchemeId, nowS + cultDur);
                                         FastMenuUI.Sync3DHideoutAreaStashes();
-                                        _craftsHeader.text = "Жертвоприношение начато!";
-                                        FastMenuUI.ShowBottomRightToast("Жертвоприношение начато!");
+                                        _craftsHeader.text = Loc.T("Жертвоприношение начато!", "Sacrifice started!");
+                                        FastMenuUI.ShowBottomRightToast(Loc.T("Жертвоприношение начато!", "Sacrifice started!"));
                                         SyncCultistCircleRewardsIfEmptyAsync(cSchemeId);
                                     }
                                     else
                                     {
-                                        _craftsHeader.text = $"Ошибка: {res.Error}";
+                                        _craftsHeader.text = $"{Loc.T("Ошибка:", "Error:")} {res.Error}";
                                     }
                                     Refresh();
                                     RefreshCraftsGrid();
@@ -3807,18 +3777,19 @@ namespace FastMenu
                         if ((area.Slots?.Length ?? 0) > 0)
                             BuildAreaSlotsRow(area, 0.12f, 0.64f, 0.02f, 0.11f);
 
+                        string sacBtnHint = Loc.Eft("HideoutInteractions/Sacrifice").Trim().ToUpperInvariant();
                         string cultHint = cState == 1
-                            ? "Идёт ритуал жертвоприношения — ожидайте завершения таймера"
+                            ? Loc.T("Идёт ритуал жертвоприношения — ожидайте завершения таймера", "Sacrifice ritual in progress — wait for timer")
                             : cState == 2
-                                ? $"Дары сектантов в круге ({curCircleCount} шт.) — заберите их в схрон"
-                                : $"Положите до {maxCircleCount} предметов в круг ({curCircleCount}/{maxCircleCount}) и нажмите «ПРИНЕСТИ В ЖЕРТВУ»";
-                        FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, cultHint, 10f,
+                                ? Loc.T($"Дары сектантов в круге ({curCircleCount} шт.) — заберите их в схрон", $"Cultist gifts in circle ({curCircleCount}) — collect to stash")
+                                : Loc.T($"Положите до {maxCircleCount} предметов в круг ({curCircleCount}/{maxCircleCount}) и нажмите «{sacBtnHint}»", $"Place up to {maxCircleCount} items in the circle ({curCircleCount}/{maxCircleCount}) and press \"{sacBtnHint}\"");
+                        FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, cultHint, 12f,
                             new Vector2((area.Slots?.Length ?? 0) > 0 ? 0.13f : 0.02f, 0.10f), new Vector2(0.73f, 0.64f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                         return true;
                     }
                     FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font,
-                        "Перетаскивайте предметы из схрона и обратно в ячейки ниже", 10.5f,
+                        Loc.T("Перетаскивайте предметы из схрона и обратно в ячейки ниже", "Drag items to and from stash into the slots below"), 12f,
                         new Vector2(0.02f, 0.10f), new Vector2(t == EAreaType.CircleOfCultists ? 0.74f : 0.98f, 0.60f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                     return true;
@@ -3832,7 +3803,7 @@ namespace FastMenu
             {
                 var (scState, scSec, scKey) = GetScavCaseProductionState();
                 _activeScavCaseProdKey = scKey;
-                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, "ЯЩИК ДИКИХ — ОТПРАВИТЬ ДИКИХ ЗА ЛУТОМ:", 11.5f,
+                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, Loc.Eft("ScavCase"), 12f,
                     new Vector2(0.02f, 0.72f), new Vector2(0.98f, 0.95f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -3856,12 +3827,12 @@ namespace FastMenu
                         var firstReq = itemReqs.FirstOrDefault();
                         string reqName = firstReq != null
                             ? Loc.TplShortName(firstReq.TemplateId)
-                            : Loc.T("Запуск", "Launch");
+                            : Loc.Eft("Start");
                         int need = firstReq?.IntCount ?? 0;
                         string lbl = firstReq != null
                             ? $"{reqName}\nx{need:N0}"
                             : sc._id;
-                        var btn = FastMenuWidgets.CreateButton(row.transform, _font, lbl, 10f,
+                        var btn = FastMenuWidgets.CreateButton(row.transform, _font, lbl, 12f,
                             scState == 0 ? FastMenuWidgets.BtnNormal : new Color(0.14f, 0.14f, 0.15f, 0.80f),
                             scState == 0 ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim,
                             () =>
@@ -3873,7 +3844,7 @@ namespace FastMenu
                                     .Select(r => (r.TemplateId, Math.Max(1, r.IntCount)))
                                     .ToList();
                                 CustomMissingBuyWindow.Open(
-                                    $"{Loc.T("ЯЩИК ДИКИХ", "SCAV CASE")}: {reqName}",
+                                    $"{Loc.Eft("ScavCase")}: {reqName}",
                                     entries,
                                     invCtrl,
                                     transform.root,
@@ -3882,7 +3853,7 @@ namespace FastMenu
                                     {
                                         await StartScavCaseAsync(capturedSc, selectedDict);
                                     },
-                                    Loc.T("ОТПРАВИТЬ", "SEND"));
+                                    Loc.Eft("Start").ToUpperInvariant());
                             });
                         btn.interactable = scState == 0;
                         if (scState == 0 && firstReq != null)
@@ -3906,7 +3877,7 @@ namespace FastMenu
                 }
                 else
                 {
-                    FastMenuWidgets.CreateText(row.transform, _font, Loc.T("Схемы Ящика диких загружаются...", "Loading Scav Case schemes..."), 11.5f,
+                    FastMenuWidgets.CreateText(row.transform, _font, Loc.T("Схемы Ящика диких загружаются...", "Loading Scav Case schemes..."), 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
                 }
 
@@ -3917,15 +3888,14 @@ namespace FastMenu
                         new Vector2(0.02f, 0.08f), new Vector2(0.98f, 0.68f),
                         new Color(0.04f, 0.045f, 0.055f, 0.90f), FastMenuWidgets.TextGold);
                     _scavCaseOverlayLabel = FastMenuWidgets.CreateText(waitOverlay.transform, _font,
-                        Loc.T($"ДИКИЕ В ПУТИ — ОСТАЛОСЬ: {TimeSpan.FromSeconds(scSec):hh\\:mm\\:ss}", $"SCAVS ON RUN — LEFT: {TimeSpan.FromSeconds(scSec):hh\\:mm\\:ss}"), 13f,
+                        $"{Loc.Eft("ScavCase")}: {TimeSpan.FromSeconds(scSec):hh\\:mm\\:ss}", 13f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                 }
                 else if (scState == 2)
                 {
                     int rwCount = _pendingScavCaseRewards.Count;
-                    string claimText = rwCount > 0
-                        ? Loc.T($"ЗАБРАТЬ ВСЮ НАГРАДУ ЯЩИКА ДИКИХ ({rwCount}) — или забирайте ниже по одному", $"COLLECT ALL SCAV CASE REWARDS ({rwCount}) — or collect individually below")
-                        : Loc.T("ЗАБРАТЬ НАГРАДУ ЯЩИКА ДИКИХ", "COLLECT SCAV CASE REWARD");
+                    string getLbl = Loc.Eft("Get items").Trim().ToUpperInvariant();
+                    string claimText = rwCount > 0 ? $"{getLbl} ({rwCount})" : getLbl;
                     var claimOverlayBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, claimText, 12.5f,
                         new Color(0.08f, 0.22f, 0.08f, 0.96f), FastMenuWidgets.TextGreen, () =>
                         {
@@ -3954,11 +3924,16 @@ namespace FastMenu
                 bool severePain = hc != null && hc.HasSevereMusclePainEffect();
                 bool mildPain = hc != null && hc.HasMildMusclePainEffect();
 
-                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, "СПОРТЗАЛ — ТРЕНИРОВКА (СИЛА / ВЫНОСЛИВОСТЬ)", 11f,
+                string gymName = Loc.Eft("hideout_area_23_name").ToUpperInvariant();
+                string strName = Loc.Key("Strength").ToUpperInvariant();
+                string endName = Loc.Key("Endurance").ToUpperInvariant();
+                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font,
+                    $"{gymName} — {Loc.T("ТРЕНИРОВКА", "TRAINING")} ({strName} / {endName})", 12f,
                     new Vector2(0.02f, 0.72f), new Vector2(0.45f, 0.95f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-                var enterGym3dBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, "ВОЙТИ В СПОРТЗАЛ", 10.5f,
+                string enterGymLabel = Loc.T($"ВОЙТИ В {gymName}", $"ENTER {gymName}");
+                var enterGym3dBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, enterGymLabel, 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => FastMenuUI.EnterFirstPersonHideout(EAreaType.Gym));
                 var eg3rt = enterGym3dBtn.GetComponent<RectTransform>();
                 eg3rt.anchorMin = new Vector2(0.46f, 0.70f);
@@ -3966,8 +3941,10 @@ namespace FastMenu
                 eg3rt.offsetMin = Vector2.zero;
                 eg3rt.offsetMax = Vector2.zero;
 
-                string btnText = severePain ? "УСТАЛОСТЬ МЫШЦ" : (_gymQteActive ? "ЖАТЬ! (ПРОБЕЛ)" : "НАЧАТЬ ТРЕНИРОВКУ");
-                var startBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, btnText, 10.5f,
+                string btnText = severePain
+                    ? Loc.Eft("SevereMusclePain").ToUpperInvariant()
+                    : (_gymQteActive ? Loc.T("ЖАТЬ! (ПРОБЕЛ)", "PRESS! (SPACE)") : Loc.T("НАЧАТЬ ТРЕНИРОВКУ", "START WORKOUT"));
+                var startBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, btnText, 12f,
                     severePain ? new Color(0.28f, 0.12f, 0.12f, 0.9f) : FastMenuWidgets.BtnActive,
                     severePain ? new Color(0.92f, 0.42f, 0.40f, 1f) : FastMenuWidgets.TextGold, () =>
                     {
@@ -3993,12 +3970,12 @@ namespace FastMenu
                 _gymCursorRt = cursor.GetComponent<RectTransform>();
 
                 string statusMsg = severePain
-                    ? "Сильная усталость мышц — тренировка недоступна, пока не пройдёт дебафф"
+                    ? Loc.T($"{Loc.Eft("SevereMusclePain")} — тренировка недоступна, пока не пройдёт дебафф", $"{Loc.Eft("SevereMusclePain")} — workout unavailable until debuff expires")
                     : mildPain
-                        ? "Лёгкая усталость мышц (можно ещё тренироваться) — жмите ПРОБЕЛ в зелёной зоне"
-                        : "Нажмите ПРОБЕЛ в зелёной зоне (или «ВОЙТИ В СПОРТЗАЛ» для 3D-скамьи)";
+                        ? Loc.T($"{Loc.Eft("MildMusclePain")} (можно ещё тренироваться) — жмите ПРОБЕЛ в зелёной зоне", $"{Loc.Eft("MildMusclePain")} (can still train) — press SPACE in the green zone")
+                        : Loc.T("Нажмите ПРОБЕЛ в зелёной зоне (или «ВОЙТИ В СПОРТЗАЛ» для 3D-скамьи)", "Press SPACE in the green zone (or ENTER GYM for 3D bench)");
                 _gymStatusTxt = FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font,
-                    statusMsg, 11f,
+                    statusMsg, 12f,
                     new Vector2(0.02f, 0.04f), new Vector2(0.98f, 0.26f),
                     TextAlignmentOptions.Center, severePain ? new Color(0.92f, 0.42f, 0.40f, 1f) : FastMenuWidgets.TextBeige);
                 return true;
@@ -4014,7 +3991,7 @@ namespace FastMenu
                 string srDesc = area.Level >= 3
                     ? Loc.T("• Испытание экипированного оружия по мишеням без расхода патронов\n• Ускорение прокачки группы умений «Боевые»: +10%", "• Test equipped weapons on targets without spending ammo\n• Combat skills leveling bonus: +10%")
                     : Loc.T("• Испытание экипированного оружия по мишеням без расхода патронов", "• Test equipped weapons on targets without spending ammo");
-                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, srDesc, 11f,
+                FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, srDesc, 12f,
                     new Vector2(0.02f, 0.10f), new Vector2(0.64f, 0.68f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGreen);
 
@@ -4500,11 +4477,11 @@ namespace FastMenu
                 : gpuCount == 0
                     ? $"<color=#E05050>{Loc.T("Вставьте карту, чтобы фармить биткоин", "Insert a GPU to farm Bitcoin")}</color>"
                     : Loc.T($"СЛОТЫ ВИДЕОКАРТ: {gpuCount}/{maxSlots}  |  1 BTC за {FormatDurationShort((int)Math.Round(GetBtcSecondsPerCoin(gpuCount)))}", $"GPU SLOTS: {gpuCount}/{maxSlots}  |  1 BTC in {FormatDurationShort((int)Math.Round(GetBtcSecondsPerCoin(gpuCount)))}");
-            FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, hdrText, 11.5f,
+            FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, hdrText, 12f,
                 new Vector2(0.02f, 0.84f), new Vector2(0.76f, 0.98f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var insertAllBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, Loc.T("ВСТАВИТЬ ВСЕ", "INSERT ALL"), 10.5f,
+            var insertAllBtn = FastMenuWidgets.CreateButton(_zoneControlsPanel.transform, _font, Loc.T("ВСТАВИТЬ ВСЕ", "INSERT ALL"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => InsertAllAvailableGpus(area, maxSlots));
             var iabrt = insertAllBtn.GetComponent<RectTransform>();
             iabrt.anchorMin = new Vector2(0.80f, 0.84f);
@@ -4549,7 +4526,7 @@ namespace FastMenu
                         drag.CanvasRoot = transform.root;
                         drag.OnTakeRequested = () => _ = TakeItemFromSlotInternalAsync(area, slotIdx);
                     }
-                    FastMenuWidgets.CreateText(card.transform, _font, $"#{i + 1}", 8.5f,
+                    FastMenuWidgets.CreateText(card.transform, _font, $"#{i + 1}", 12f,
                         new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.18f),
                         TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                 }
@@ -4557,7 +4534,7 @@ namespace FastMenu
                 {
                     var emptyCard = FastMenuWidgets.CreatePanel($"EmptyGpu_{slotIdx}", gpuContent,
                         Vector2.zero, Vector2.one, FastMenuWidgets.BtnNormal, FastMenuWidgets.BorderOlive);
-                    var et = FastMenuWidgets.CreateText(emptyCard.transform, _font, $"#{i + 1}\n2x1", 9f,
+                    var et = FastMenuWidgets.CreateText(emptyCard.transform, _font, $"#{i + 1}\n2x1", 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
                     et.raycastTarget = false;
                     var emptyGpuBtn = emptyCard.AddComponent<Button>();
@@ -4697,13 +4674,15 @@ namespace FastMenu
 
         private static string FormatBitcoinHeaderText(int level, int readyCount, int nextUnix, int gpuCount, bool genOn, long now)
         {
+            string btcName = Loc.Eft("hideout_area_20_name");
+            string lvLabel = Loc.T($"Ур. {level}", $"Lv. {level}");
             return !genOn
-                ? $"Биткоин-ферма (Ур. {level}): Нет электричества ({readyCount}/3 BTC)"
+                ? Loc.T($"{btcName} ({lvLabel}): Нет электричества ({readyCount}/3 BTC)", $"{btcName} ({lvLabel}): No power ({readyCount}/3 BTC)")
                 : readyCount >= 3
-                    ? $"Биткоин-ферма (Ур. {level}): 3/3 BTC (максимум, заберите биткоины)"
+                    ? Loc.T($"{btcName} ({lvLabel}): 3/3 BTC (максимум, заберите биткоины)", $"{btcName} ({lvLabel}): 3/3 BTC (max, collect bitcoins)")
                     : gpuCount == 0
-                        ? $"Биткоин-ферма (Ур. {level}): Вставьте карту, чтобы фармить биткоин ({readyCount}/3 BTC)"
-                        : $"Биткоин-ферма (Ур. {level}): готово {readyCount}/3 BTC  |  след. через {(nextUnix > now ? FormatDurationShort((int)(nextUnix - now)) : "00:00")}";
+                        ? Loc.T($"{btcName} ({lvLabel}): Вставьте карту, чтобы фармить биткоин ({readyCount}/3 BTC)", $"{btcName} ({lvLabel}): Insert a GPU to farm bitcoins ({readyCount}/3 BTC)")
+                        : Loc.T($"{btcName} ({lvLabel}): готово {readyCount}/3 BTC  |  след. через {(nextUnix > now ? FormatDurationShort((int)(nextUnix - now)) : "00:00")}", $"{btcName} ({lvLabel}): ready {readyCount}/3 BTC  |  next in {(nextUnix > now ? FormatDurationShort((int)(nextUnix - now)) : "00:00")}");
         }
 
         private void RenderBitcoinFarmBottomSlots(EFT.AreaInfo area)
@@ -4736,7 +4715,7 @@ namespace FastMenu
                 var capItem = factory?.CreateItem(MongoID.Generate(), BitcoinTpl, null) ?? btcItem;
                 if (capItem == null) continue;
                 var tile = FastMenuWidgets.SpawnStashStyleTile(grt, capItem, i, 0, 1, 1, cell, _font,
-                    "ЗАБРАТЬ", FastMenuWidgets.TextGreen, () => _ = CollectBitcoinFromSlotAsync());
+                    Loc.Eft("Get items").Trim().ToUpperInvariant(), FastMenuWidgets.TextGreen, () => _ = CollectBitcoinFromSlotAsync());
                 var tileImg = tile.GetComponentsInChildren<Image>(true).FirstOrDefault(im => im.gameObject.name == "Icon")
                            ?? tile.GetComponentsInChildren<Image>(true).FirstOrDefault(im => im.gameObject != tile);
                 var craftDrag = tile.AddComponent<CustomCraftDragItem>();
@@ -4897,7 +4876,7 @@ namespace FastMenu
                 string fuelStr = totalFuel > 0.01
                     ? Loc.T($"Топливо: <color=#7CC850>{totalFuel:0.#} ед.</color> (~{(int)remTime.TotalHours:D2}:{remTime.Minutes:D2})", $"Fuel: <color=#7CC850>{totalFuel:0.#} u.</color> (~{(int)remTime.TotalHours:D2}:{remTime.Minutes:D2})")
                     : $"<color=#E05050>{Loc.T("Топлива нет", "No fuel")}</color>";
-                _genFuelText.text = $"{Loc.T("Статус:", "Status:")} {(area.Active ? $"<color=#7CC850>{Loc.T("ВКЛ", "ON")}</color>" : $"<color=#E05050>{Loc.T("ВЫКЛ", "OFF")}</color>")}  |  {fuelStr}";
+                _genFuelText.text = $"{Loc.T("Статус:", "Status:")} {(area.Active ? $"<color=#7CC850>{Loc.Eft("on")}</color>" : $"<color=#E05050>{Loc.Eft("off")}</color>")}  |  {fuelStr}";
             }
             if (_genActiveSlotFuelText != null)
             {
@@ -5090,7 +5069,7 @@ namespace FastMenu
                         img.raycastTarget = false;
                         CustomDragState.BindItemIcon(img, it);
 
-                        var nameTmp = FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(it), 9.5f,
+                        var nameTmp = FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(it), 12f,
                             new Vector2(0.04f, 0.78f), new Vector2(0.96f, 0.98f),
                             TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                         nameTmp.raycastTarget = false;
@@ -5106,7 +5085,7 @@ namespace FastMenu
                                 _genActiveSlotMaxFuel = res.MaxResource;
                                 shownVal = Math.Max(0, res.Value - _burnedFuelUnits);
                             }
-                            var resTxt = FastMenuWidgets.CreateText(card.transform, _font, $"{shownVal:0.#}/{res.MaxResource:0}", 9.5f,
+                            var resTxt = FastMenuWidgets.CreateText(card.transform, _font, $"{shownVal:0.#}/{res.MaxResource:0}", 12f,
                                 new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
                                 TextAlignmentOptions.Center, FastMenuWidgets.TextGreen);
                             resTxt.raycastTarget = false;
@@ -5114,7 +5093,7 @@ namespace FastMenu
                         }
                         else
                         {
-                            var subTmp = FastMenuWidgets.CreateText(card.transform, _font, "ЛКМ / перетащите", 8.5f,
+                            var subTmp = FastMenuWidgets.CreateText(card.transform, _font, "ЛКМ / перетащите", 12f,
                                 new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
                                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
                             subTmp.raycastTarget = false;
@@ -5136,7 +5115,7 @@ namespace FastMenu
                     {
                         var btn = card.AddComponent<Button>();
                         btn.onClick.AddListener(() => _ = TakeItemFromSlotInternalAsync(area, slotIdx));
-                        var occTmp = FastMenuWidgets.CreateText(card.transform, _font, "Занято", 10f,
+                        var occTmp = FastMenuWidgets.CreateText(card.transform, _font, "Занято", 12f,
                             Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                         occTmp.raycastTarget = false;
                     }
@@ -5151,13 +5130,13 @@ namespace FastMenu
                                            area.AreaType == EAreaType.RestSpace ||
                                            area.AreaType == EAreaType.CircleOfCultists;
                     string emptyLabel = area.AreaType == EAreaType.CircleOfCultists
-                        ? "Амулет\n(ЛКМ / перетащите)"
+                        ? $"{Loc.Eft("64d0b40fbe2eed70e254e2d4 ShortName")}\n({Loc.T("ЛКМ / перетащите", "LMB / drag")})"
                         : area.AreaType == EAreaType.RestSpace
-                            ? "Игровой диск\n(ЛКМ / перетащите)"
+                            ? Loc.T("Игровой диск\n(ЛКМ / перетащите)", "Game disc\n(LMB / drag)")
                             : hasSlotQuickBuy
-                                ? $"Слот {i + 1}\n(ЛКМ / перетащите)"
-                                : $"Слот {i + 1}\n(перетащите)";
-                    var emptyTxt = FastMenuWidgets.CreateText(emptyCard.transform, _font, emptyLabel, 9.5f,
+                                ? Loc.T($"Слот {i + 1}\n(ЛКМ / перетащите)", $"Slot {i + 1}\n(LMB / drag)")
+                                : Loc.T($"Слот {i + 1}\n(перетащите)", $"Slot {i + 1}\n(drag)");
+                    var emptyTxt = FastMenuWidgets.CreateText(emptyCard.transform, _font, emptyLabel, 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
                     emptyTxt.raycastTarget = false;
                     if (hasSlotQuickBuy)
@@ -5374,8 +5353,8 @@ namespace FastMenu
                         };
                     }
 
-                    if (_craftsHeader != null) _craftsHeader.text = "Ящик диких отправлен!";
-                    FastMenuUI.ShowBottomRightToast("Дикие отправлены за добычей!");
+                    if (_craftsHeader != null) _craftsHeader.text = Loc.Eft("ScavCase");
+                    FastMenuUI.ShowBottomRightToast(Loc.Eft("hideout_area_14_name"));
                     CustomDragState.OnRefreshRequested?.Invoke();
                     Refresh();
                     RefreshCraftsGrid();
@@ -5400,14 +5379,14 @@ namespace FastMenu
             if (hc != null && hc.HasSevereMusclePainEffect())
             {
                 if (_gymStatusTxt != null)
-                    _gymStatusTxt.text = "Сильная усталость мышц — тренировка недоступна!";
+                    _gymStatusTxt.text = Loc.T($"{Loc.Eft("SevereMusclePain")} — тренировка недоступна!", $"{Loc.Eft("SevereMusclePain")} — workout unavailable!");
                 return;
             }
             _gymResults.Clear();
             _gymRound = 0;
             _gymQteId = "";
             _gymEvents = null;
-            if (_gymStatusTxt != null) _gymStatusTxt.text = "Загрузка тренировки...";
+            if (_gymStatusTxt != null) _gymStatusTxt.text = Loc.T("Загрузка тренировки...", "Loading workout...");
 
             if (_session != null)
             {
@@ -5709,7 +5688,7 @@ namespace FastMenu
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
             }
 
-            var craftAllBtn = FastMenuWidgets.CreateButton(_repeatPopup.transform, _font, "СКРАФТИТЬ", 14f,
+            var craftAllBtn = FastMenuWidgets.CreateButton(_repeatPopup.transform, _font, Loc.T("СКРАФТИТЬ", "CRAFT"), 14f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, async () =>
                 {
                     if (_repeatPopup != null) { Destroy(_repeatPopup); _repeatPopup = null; }
@@ -5891,6 +5870,11 @@ namespace FastMenu
                 _activeCrafts.Remove(schemeId);
                 SaveActiveCrafts();
                 _craftTileTimers.Remove(schemeId);
+                if (_areaRowCraftLabels.TryGetValue(schemeId, out var rowCraftInfo))
+                {
+                    if (rowCraftInfo.Label != null) rowCraftInfo.Label.text = "";
+                    _areaRowCraftLabels.Remove(schemeId);
+                }
                 _session.Profile?.Hideout?.Production?.Remove(schemeId);
                 var schemeObj = _recipes?.ProductionSchemes?.FirstOrDefault(s => s != null && s._id == schemeId);
                 if (_recipes?.ScavCaseSchemes?.Any(s => s != null && s._id == schemeId) == true)
@@ -5904,6 +5888,7 @@ namespace FastMenu
                 RecordCraftHistory(schemeObj, Loc.ItemShortName(endItem));
                 _craftsHeader.text = Loc.T($"Получено: {Loc.ItemShortName(endItem)}", $"Received: {Loc.ItemShortName(endItem)}");
                 CustomDragState.OnRefreshRequested?.Invoke();
+                Refresh();
                 RefreshCraftsGrid();
                 return true;
             }
@@ -5935,7 +5920,7 @@ namespace FastMenu
                     int curLv = curAreas?.FirstOrDefault(a => a != null && a.AreaType == reqArea)?.Level ?? 0;
                     if (curLv < reqLv)
                     {
-                        _craftsHeader.text = $"Требуется: {GetAreaNameRu(reqArea)} Ур. {reqLv} (сейчас {curLv})";
+                        _craftsHeader.text = Loc.T($"Требуется: {GetAreaNameRu(reqArea)} Ур. {reqLv} (сейчас {curLv})", $"Required: {GetAreaNameRu(reqArea)} Lv. {reqLv} (now {curLv})");
                         return;
                     }
                 }
@@ -5948,12 +5933,12 @@ namespace FastMenu
                     string tName = tr?.Settings?.Nickname?.Localized() ?? tid;
                     if (unlockOnly && (tr == null || (tr.Info != null && !tr.Info.Unlocked)))
                     {
-                        _craftsHeader.text = $"Требуется открыть торговца: {tName}";
+                        _craftsHeader.text = Loc.T($"Требуется открыть торговца: {tName}", $"Trader unlock required: {tName}");
                         return;
                     }
                     if (!unlockOnly && (tr == null || tr.LoyaltyLevel < reqLl))
                     {
-                        _craftsHeader.text = $"Требуется {tName} Лояльность Ур. {reqLl}";
+                        _craftsHeader.text = Loc.T($"Требуется {tName} Лояльность Ур. {reqLl}", $"Required: {tName} Loyalty Lv. {reqLl}");
                         return;
                     }
                 }
@@ -5966,7 +5951,7 @@ namespace FastMenu
                     var sk = skills?.FirstOrDefault(s => s != null && string.Equals(s.Id.ToString(), skName, StringComparison.OrdinalIgnoreCase));
                     if ((sk?.Level ?? 0) < reqLv)
                     {
-                        _craftsHeader.text = $"Требуется навык {GetSkillNameRu(skName)} Ур. {reqLv}";
+                        _craftsHeader.text = Loc.T($"Требуется навык {GetSkillNameRu(skName)} Ур. {reqLv}", $"Required skill: {GetSkillNameRu(skName)} Lv. {reqLv}");
                         return;
                     }
                 }
@@ -5978,7 +5963,7 @@ namespace FastMenu
                 {
                     if (qData == null || !qData.Any(q => q != null && q.Id == qid && q.Status == EQuestStatus.Success))
                     {
-                        _craftsHeader.text = $"Требуется завершить квест: {qid}";
+                        _craftsHeader.text = Loc.T($"Требуется завершить квест: {qid}", $"Required quest: {qid}");
                         return;
                     }
                 }
@@ -6010,7 +5995,7 @@ namespace FastMenu
                         await ExecuteAreaUpgradeAsync(area, nextLv, dur, purchasedByTpl);
                         Refresh();
                     },
-                    actionLabel: Loc.T("ПОСТРОИТЬ", "CONSTRUCT"));
+                    actionLabel: Loc.Eft("Construct"));
                 return;
             }
 
@@ -6685,7 +6670,7 @@ namespace FastMenu
             rt.anchorMin = Vector2.zero;
             rt.anchorMax = Vector2.zero;
             rt.position = eventData.position + new Vector2(16f, -12f);
-            var tmp = FastMenuWidgets.CreateText(_tip.transform, Font, Text, 11.5f,
+            var tmp = FastMenuWidgets.CreateText(_tip.transform, Font, Text, 12f,
                 Vector2.zero, Vector2.one,
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             tmp.enableWordWrapping = true;

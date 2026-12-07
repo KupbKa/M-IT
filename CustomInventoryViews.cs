@@ -446,7 +446,7 @@ namespace FastMenu
                 trt.offsetMax = Vector2.zero;
                 var tmp = txtGo.GetComponent<TextMeshProUGUI>();
                 tmp.text = $"x{DraggedGroup.Count}";
-                tmp.fontSize = 11f;
+                tmp.fontSize = 12f;
                 tmp.fontStyle = FontStyles.Bold;
                 tmp.alignment = TextAlignmentOptions.Center;
                 tmp.color = Color.white;
@@ -650,7 +650,10 @@ namespace FastMenu
         {
             if (img == null || item == null) return;
             bool unexamined = loadedColor == null && InvController != null && !InvController.Examined(item);
-            Color targetColor = loadedColor ?? (unexamined ? new Color(0.05f, 0.05f, 0.05f, 0.92f) : Color.white);
+            bool inoperable = loadedColor == null && !unexamined && FastMenuWidgets.IsWeaponInoperable(item, out _);
+            Color targetColor = loadedColor ?? (unexamined
+                ? new Color(0.05f, 0.05f, 0.05f, 0.92f)
+                : (inoperable ? new Color(0.85f, 0.20f, 0.20f, 1f) : Color.white));
             string key = GetIconCacheKey(item);
             bool pendingForced = _forcedIconPendingIds.Contains(item.Id);
             if (!pendingForced && !string.IsNullOrEmpty(key) && IconCache.TryGetValue(key, out var cached) && cached != null)
@@ -850,6 +853,13 @@ namespace FastMenu
             return item.Parent?.Container is Slot pSlot && IsWeaponModBlockedInRaid(invCtrl, pSlot, item);
         }
 
+        public static bool IsSplitDragFor(Item? dragged)
+        {
+            if (dragged == null || dragged.StackObjectsCount <= 1) return false;
+            bool isActiveDrag = ReferenceEquals(DraggedItem, dragged) && Vector2.Distance(DragPressPosition, Input.mousePosition) >= 18f;
+            return isActiveDrag && (IsSplitDrag || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl));
+        }
+
         public static bool TryMove(InventoryController invController, Item dragged, ItemAddress targetAddr, bool simulate = false, bool skipRefresh = false)
         {
             if (dragged == null)
@@ -883,10 +893,9 @@ namespace FastMenu
             if (targetAddr?.Container is Slot dstWeaponSlot && IsWeaponModBlockedInRaid(invController, dstWeaponSlot, dragged))
                 return false;
 
-            if (IsSplitDrag && dragged.StackObjectsCount > 1)
+            if (IsSplitDragFor(dragged))
             {
-                bool isRealDrag = Vector2.Distance(DragPressPosition, Input.mousePosition) >= 18f;
-                if (!isRealDrag || targetAddr.Equals(dragged.CurrentAddress))
+                if (targetAddr.Equals(dragged.CurrentAddress))
                     return false;
                 var testRes = ItemManipulator.SplitMax(dragged, 1, targetAddr, invController, invController, true);
                 if (simulate) return testRes.Succeeded;
@@ -1158,8 +1167,9 @@ namespace FastMenu
             }
 
             // 1. Try Merge / Split-Transfer (stackable money, ammo, etc.)
-            if (IsSplitDrag && dragged.StackObjectsCount > 1 && dragged.TemplateId == targetItem.TemplateId &&
-                Vector2.Distance(DragPressPosition, Input.mousePosition) >= 18f)
+            bool isActiveDrag = ReferenceEquals(DraggedItem, dragged) && Vector2.Distance(DragPressPosition, Input.mousePosition) >= 18f;
+            bool splitActive = isActiveDrag && (IsSplitDrag || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl));
+            if (splitActive && dragged.StackObjectsCount > 1 && dragged.TemplateId == targetItem.TemplateId)
             {
                 int maxTransfer = Math.Min(dragged.StackObjectsCount, Math.Max(0, targetItem.StackMaxSize - targetItem.StackObjectsCount));
                 if (maxTransfer > 0)
@@ -1210,7 +1220,7 @@ namespace FastMenu
             // 4. Fallback: try placing inside CompoundItem grids (Backpack, Case, Rig)
             if (targetItem is CompoundItem container && container.Grids != null && container.Grids.Length > 0)
             {
-                if (!IsSplitDrag && dragged.StackMaxSize > 1 && dragged.StackObjectsCount > 1)
+                if (!splitActive && dragged.StackMaxSize > 1 && dragged.StackObjectsCount > 1)
                 {
                     // Move whole stack via QuickFindAppropriatePlace (respects filters, pin-lock, count limits)
                     var qRes = ItemManipulator.QuickFindAppropriatePlace(dragged, invController, new[] { container }, ItemManipulator.EMoveItemOrder.PickUp, true);
@@ -1349,13 +1359,33 @@ namespace FastMenu
                         var tx = invController.TryRunNetworkTransaction(swapRes, null);
                         TrackPendingTransaction(tx);
                         FlushBackendAfterMoveAsync(tx);
+                        RefreshAfterFastAccessChange(invController);
                         OnItemMoved?.Invoke(dragged);
+                        OnItemMoved?.Invoke(targetItem);
                         OnRefreshRequested?.Invoke();
                         return true;
                     }
                 }
             }
             return false;
+        }
+
+        private static void RefreshAfterFastAccessChange(InventoryController invController)
+        {
+            var bound = invController?.Inventory?.FastAccess?.BoundItems;
+            if (bound != null && invController != null)
+            {
+                foreach (var kv in bound.ToList())
+                {
+                    if (kv.Value != null && !invController.IsAtBindablePlace(kv.Value))
+                    {
+                        try { invController.UnbindItem(kv.Key, null); } catch { }
+                        CustomQuickSlotsBar.ForgetBind(kv.Key);
+                    }
+                }
+            }
+            foreach (var bar in UnityEngine.Object.FindObjectsOfType<CustomQuickSlotsBar>(false))
+                bar?.Refresh();
         }
 
         public static bool TryDropGroupOnContainer(InventoryController invController, List<Item> group, CompoundItem container)
@@ -1706,7 +1736,7 @@ namespace FastMenu
             return true;
         }
 
-        private static bool TryFindNearestFreeLocation(EFT.InventoryLogic.Grid grid, Item item, int prefX, int prefY, ItemRotation prefRot, InventoryController invController, out ItemAddress resultAddr)
+        public static bool TryFindNearestFreeLocation(EFT.InventoryLogic.Grid grid, Item item, int prefX, int prefY, ItemRotation prefRot, InventoryController invController, out ItemAddress resultAddr)
         {
             resultAddr = null!;
             int gw = grid.GridWidth;
@@ -1826,6 +1856,37 @@ namespace FastMenu
             return false;
         }
 
+        public static void ApplySelectionVisual(Transform host, bool selected)
+        {
+            if (host == null) return;
+            var ov = host.Find("MultiSelectOverlay")?.gameObject;
+            if (selected)
+            {
+                if (ov == null)
+                {
+                    ov = new GameObject("MultiSelectOverlay", typeof(RectTransform), typeof(Image), typeof(Outline));
+                    ov.transform.SetParent(host, false);
+                    var srt = ov.GetComponent<RectTransform>();
+                    srt.anchorMin = Vector2.zero;
+                    srt.anchorMax = Vector2.one;
+                    srt.offsetMin = Vector2.zero;
+                    srt.offsetMax = Vector2.zero;
+                    var img = ov.GetComponent<Image>();
+                    img.color = new Color(0.18f, 0.65f, 0.92f, 0.11f);
+                    img.raycastTarget = false;
+                    var outl = ov.GetComponent<Outline>();
+                    outl.effectColor = new Color(0.28f, 0.85f, 1f, 0.65f);
+                    outl.effectDistance = new Vector2(1.5f, -1.5f);
+                }
+                ov.SetActive(true);
+                ov.transform.SetAsLastSibling();
+            }
+            else if (ov != null)
+            {
+                ov.SetActive(false);
+            }
+        }
+
         public static bool CanAcceptDrop(Item? dragged, Item? target)
         {
             if (dragged == null || target == null || dragged == target) return false;
@@ -1879,6 +1940,77 @@ namespace FastMenu
                     return true;
             }
             return false;
+        }
+
+        public static bool HasNestedItems(Item? item)
+        {
+            if (item == null) return false;
+            if (item is Magazine mag && mag.Count > 0) return true;
+            if (item is CompoundItem ci)
+            {
+                if (ci.Grids != null && ci.Grids.Any(g => g != null && g.Items.Any()))
+                    return true;
+                if (ci.Slots != null)
+                {
+                    foreach (var s in ci.Slots)
+                    {
+                        if (s?.ContainedItem != null && !s.Required)
+                            return true;
+                        if (s?.ContainedItem != null && HasNestedItems(s.ContainedItem))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static List<Item> ExpandNestedItemsBottomUp(IEnumerable<Item> roots)
+        {
+            var result = new List<Item>();
+            var visited = new HashSet<string>();
+            if (roots == null) return result;
+
+            void Walk(Item? item, bool isRoot)
+            {
+                if (item == null || string.IsNullOrEmpty(item.Id)) return;
+                if (!visited.Add(item.Id)) return;
+
+                if (item is Magazine mag && mag.Cartridges?.Items != null)
+                {
+                    foreach (var cart in mag.Cartridges.Items.ToList())
+                        Walk(cart, isRoot: false);
+                }
+                if (item is CompoundItem ci)
+                {
+                    if (ci.Grids != null)
+                    {
+                        foreach (var g in ci.Grids)
+                        {
+                            if (g == null) continue;
+                            foreach (var child in g.Items.ToList())
+                                Walk(child, isRoot: false);
+                        }
+                    }
+                    if (ci.Slots != null)
+                    {
+                        foreach (var s in ci.Slots)
+                        {
+                            if (s?.ContainedItem == null) continue;
+                            // Skip vital/required structural parts (e.g. receiver/core), still walk inside them for non-vital attachments
+                            Walk(s.ContainedItem, isRoot: false);
+                        }
+                    }
+                }
+
+                // Add leaf/detachable item, or the root itself at the end
+                if (isRoot || !(item.Parent?.Container is EFT.InventoryLogic.Slot sl && sl.Required))
+                    result.Add(item);
+            }
+
+            foreach (var r in roots)
+                Walk(r, isRoot: true);
+
+            return result;
         }
 
         private static readonly Dictionary<string, float> _lastQuickMoveTime = new();
@@ -2144,7 +2276,7 @@ namespace FastMenu
             }
         }
 
-        private static async System.Threading.Tasks.Task QuickMoveGroupAsync(InventoryController invController, List<Item> group)
+        internal static async System.Threading.Tasks.Task QuickMoveGroupAsync(InventoryController invController, List<Item> group)
         {
             var movedParents = new HashSet<Item>();
             SuppressCharRefresh = true;
@@ -2277,9 +2409,20 @@ namespace FastMenu
                                     }
                                 }
                             }
-                            else if (stash.Grid.TryFindLocationForItem(it, out var stashAddr))
+                            else
                             {
-                                moved = await TryMoveItemAwaitedAsync(invController, it, stashAddr);
+                                var qStashRes = ItemManipulator.QuickFindAppropriatePlace(it, invController, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                                if (qStashRes.Succeeded)
+                                {
+                                    await invController.TryRunNetworkTransaction(qStashRes, null);
+                                    await System.Threading.Tasks.Task.Yield();
+                                    OnItemMoved?.Invoke(it);
+                                    moved = true;
+                                }
+                                else if (stash.Grid.TryFindLocationForItem(it, out var stashAddr))
+                                {
+                                    moved = await TryMoveItemAwaitedAsync(invController, it, stashAddr);
+                                }
                             }
                         }
                     }
@@ -2291,6 +2434,7 @@ namespace FastMenu
             finally
             {
                 SuppressCharRefresh = false;
+                RefreshAfterFastAccessChange(invController);
                 ClearSelection();
                 OnRefreshRequested?.Invoke();
             }
@@ -2617,7 +2761,6 @@ namespace FastMenu
         private Item? _lastCompatDrag;
         private GameObject? _compatOverlayGo;
         private bool _wasSelected;
-        private GameObject? _selectOverlayGo;
         private static string? _lastLeftClickItemId;
         private static float _lastLeftClickTime;
 
@@ -2675,31 +2818,7 @@ namespace FastMenu
             if (sel != _wasSelected)
             {
                 _wasSelected = sel;
-                if (sel)
-                {
-                    if (_selectOverlayGo == null)
-                    {
-                        _selectOverlayGo = new GameObject("MultiSelectOverlay", typeof(RectTransform), typeof(Image), typeof(Outline));
-                        _selectOverlayGo.transform.SetParent(transform, false);
-                        var srt = _selectOverlayGo.GetComponent<RectTransform>();
-                        srt.anchorMin = Vector2.zero;
-                        srt.anchorMax = Vector2.one;
-                        srt.offsetMin = Vector2.zero;
-                        srt.offsetMax = Vector2.zero;
-                        var img = _selectOverlayGo.GetComponent<Image>();
-                        img.color = new Color(0.18f, 0.65f, 0.92f, 0.11f);
-                        img.raycastTarget = false;
-                        var outl = _selectOverlayGo.GetComponent<Outline>();
-                        outl.effectColor = new Color(0.28f, 0.85f, 1f, 0.65f);
-                        outl.effectDistance = new Vector2(1.5f, -1.5f);
-                    }
-                    _selectOverlayGo.SetActive(true);
-                    _selectOverlayGo.transform.SetAsLastSibling();
-                }
-                else if (_selectOverlayGo != null)
-                {
-                    _selectOverlayGo.SetActive(false);
-                }
+                CustomDragState.ApplySelectionVisual(transform, sel);
             }
         }
         private CanvasGroup? _cg;
@@ -2884,9 +3003,26 @@ namespace FastMenu
                         CustomDragState.OnRefreshRequested?.Invoke();
                     }
                 }
-                else if (Item is AmmoBox ammoBox)
+                else if (Item is AmmoBox || FastMenuWidgets.CanUnpackLootContainer(Item))
                 {
-                    _ = FastMenuWidgets.UnpackAmmoBoxAsync(InvController, ammoBox);
+                    if (FastMenuPlugin.EnableMultiSelectAndSwap.Value &&
+                        CustomDragState.IsSelected(Item) &&
+                        CustomDragState.SelectedItems.Count > 1)
+                    {
+                        var groupUnpack = CustomDragState.GetValidSelectedItems(InvController)
+                            .Where(it => it is AmmoBox || FastMenuWidgets.CanUnpackLootContainer(it))
+                            .ToList();
+                        if (groupUnpack.Count > 1)
+                        {
+                            CustomDragState.ClearSelection();
+                            _ = FastMenuWidgets.UnpackMultipleItemsAsync(InvController, groupUnpack);
+                            return;
+                        }
+                    }
+                    if (Item is AmmoBox ammoBox)
+                        _ = FastMenuWidgets.UnpackAmmoBoxAsync(InvController, ammoBox);
+                    else
+                        _ = FastMenuWidgets.UnpackRandomLootItemAsync(InvController, Item);
                 }
                 return;
             }
@@ -2963,22 +3099,24 @@ namespace FastMenu
                     CustomDragState.SelectedItems.Count > 1)
                 {
                     var group = CustomDragState.GetValidSelectedItems(InvController);
-                    CustomDragState.ClearSelection();
-                    CustomDragState.SuppressCharRefresh = true;
-                    try
+                    if (!IsCharacterView && CustomDragState.OnQuickSellToTrader != null)
                     {
-                        foreach (var it in group)
+                        CustomDragState.ClearSelection();
+                        CustomDragState.SuppressCharRefresh = true;
+                        try
                         {
-                            if (!IsCharacterView && CustomDragState.OnQuickSellToTrader != null)
+                            foreach (var it in group)
                                 CustomDragState.OnQuickSellToTrader(it);
-                            else
-                                CustomDragState.QuickMove(InvController, it);
+                        }
+                        finally
+                        {
+                            CustomDragState.SuppressCharRefresh = false;
+                            CustomDragState.OnRefreshRequested?.Invoke();
                         }
                     }
-                    finally
+                    else
                     {
-                        CustomDragState.SuppressCharRefresh = false;
-                        CustomDragState.OnRefreshRequested?.Invoke();
+                        _ = CustomDragState.QuickMoveGroupAsync(InvController, group);
                     }
                     return;
                 }
@@ -3019,6 +3157,8 @@ namespace FastMenu
         private void HandlePlainLeftClick(int clickCount)
         {
             if (Item == null || InvController == null) return;
+            if (CustomDragState.SelectedItems.Count > 0)
+                CustomDragState.ClearSelection();
             bool isDoubleClick = clickCount == 2 ||
                 (_lastLeftClickItemId == Item.Id && Time.unscaledTime - _lastLeftClickTime <= 0.40f);
             _lastLeftClickItemId = isDoubleClick ? null : Item.Id;
@@ -3238,14 +3378,8 @@ namespace FastMenu
             var targetSet = new HashSet<Item>(_initialSelected);
 
             var corners = new Vector3[4];
-            foreach (var d in CustomDraggableItem.ActiveTiles)
+            void CheckTileRect(RectTransform drt, Item it)
             {
-                if (d == null || d.Item == null || !d.gameObject.activeInHierarchy) continue;
-                if (d.InvController == null) continue;
-                if (CustomDragState.IsLockedOwnDogtag(InvController ?? d.InvController, d.Item)) continue;
-                if (d.transform is not RectTransform drt) continue;
-                if (d.GetComponentInParent<CustomQuestsView>() != null) continue;
-
                 drt.GetWorldCorners(corners);
                 float iMinX = float.MaxValue, iMaxX = float.MinValue, iMinY = float.MaxValue, iMaxY = float.MinValue;
                 for (int c = 0; c < 4; c++)
@@ -3259,11 +3393,28 @@ namespace FastMenu
                 var itemRect = new Rect(iMinX, iMinY, iMaxX - iMinX, iMaxY - iMinY);
                 if (selRect.Overlaps(itemRect, true))
                 {
-                    if (_isAdditiveBox && _initialSelected.Contains(d.Item))
-                        targetSet.Remove(d.Item);
+                    if (_isAdditiveBox && _initialSelected.Contains(it))
+                        targetSet.Remove(it);
                     else
-                        targetSet.Add(d.Item);
+                        targetSet.Add(it);
                 }
+            }
+
+            foreach (var d in CustomDraggableItem.ActiveTiles)
+            {
+                if (d == null || d.Item == null || !d.gameObject.activeInHierarchy) continue;
+                if (d.InvController == null) continue;
+                if (CustomDragState.IsLockedOwnDogtag(InvController ?? d.InvController, d.Item)) continue;
+                if (d.transform is not RectTransform drt) continue;
+                if (d.GetComponentInParent<CustomQuestsView>() != null) continue;
+                CheckTileRect(drt, d.Item);
+            }
+
+            foreach (var c in ClaimAttachmentDraggable.ActiveClaimTiles)
+            {
+                if (c == null || c.Item == null || !c.gameObject.activeInHierarchy) continue;
+                if (c.transform is not RectTransform crt) continue;
+                CheckTileRect(crt, c.Item);
             }
 
             if (!targetSet.SetEquals(CustomDragState.SelectedItems))
@@ -3556,7 +3707,7 @@ namespace FastMenu
             foreach (var cat in allCats)
             {
                 var captured = cat;
-                var cbtn = FastMenuWidgets.CreateButton(catRow.transform, _font, CustomTradersView.GetCategoryDisplayName(cat), 9.5f,
+                var cbtn = FastMenuWidgets.CreateButton(catRow.transform, _font, CustomTradersView.GetCategoryDisplayName(cat), 12f,
                     new Color(0.10f, 0.11f, 0.12f, 1f), FastMenuWidgets.TextBeige, () =>
                     {
                         _categoryFilter = captured;
@@ -4014,7 +4165,7 @@ namespace FastMenu
             bool showingSellPrice = sellAmt > 0;
             if (examined && item is Weapon wepTile)
             {
-                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepTile, 9.5f, showingSellPrice);
+                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepTile, 12f, showingSellPrice);
             }
             else
             {
@@ -4032,10 +4183,11 @@ namespace FastMenu
                     var ctmp = cntGo.GetComponent<TextMeshProUGUI>();
                     if (_font != null) ctmp.font = _font;
                     ctmp.text = badge.Value.Text;
-                    ctmp.fontSize = 10.5f;
+                    ctmp.fontSize = 12f;
                     ctmp.alignment = TextAlignmentOptions.BottomRight;
                     ctmp.color = badge.Value.Color;
                     ctmp.raycastTarget = false;
+                    FastMenuWidgets.ApplyItemTextShadow(ctmp, _font);
                 }
             }
 
@@ -4051,10 +4203,11 @@ namespace FastMenu
                     var sptmp = spGo.GetComponent<TextMeshProUGUI>();
                     if (_font != null) sptmp.font = _font;
                     sptmp.text = $"{sellAmt:N0} {sellCur}";
-                    sptmp.fontSize = 9.5f;
+                    sptmp.fontSize = 12f;
                     sptmp.alignment = TextAlignmentOptions.BottomLeft;
                     sptmp.color = FastMenuWidgets.TextGold;
                     sptmp.raycastTarget = false;
+                    FastMenuWidgets.ApplyItemTextShadow(sptmp, _font);
             }
 
             if (ragfairBlocked)
@@ -4294,7 +4447,7 @@ namespace FastMenu
             }
         }
 
-        private async System.Threading.Tasks.Task ClaimMultipleItemsAsync(List<Item> items, Action? onDone)
+        private async System.Threading.Tasks.Task ClaimMultipleItemsAsync(List<Item> items, int tx, int ty, ItemRotation rot, Action? onDone)
         {
             int moved = 0;
             CustomDragState.SuppressCharRefresh = true;
@@ -4302,7 +4455,7 @@ namespace FastMenu
             {
                 foreach (var it in items)
                 {
-                    if (await CustomMessagesView.ClaimAttachmentItemAsync(_invController, it))
+                    if (await CustomMessagesView.ClaimAttachmentItemAsync(_invController, it, tx, ty, rot))
                         moved++;
                 }
             }
@@ -4357,8 +4510,15 @@ namespace FastMenu
             {
                 var claimItems = CustomDragState.DraggedClaimItems;
                 var onDone = CustomDragState.OnClaimItemCompleted;
+                var rot = CustomDragState.DragRotation;
+                int cx = -1, cy = -1;
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_gridContent, eventData.position, eventData.pressEventCamera, out var cLocal) &&
+                    cLocal.x >= 0 && cLocal.x <= Cols * CellSize && cLocal.y <= 0 && _stash?.Grid != null)
+                {
+                    (cx, cy) = CustomDragState.ComputeTopLeftCell(cLocal, CellSize, Cols, Math.Max(_currentMaxRows, _stash.Grid.GridHeight), claimItems[0], rot);
+                }
                 CustomDragState.EndDrag();
-                _ = ClaimMultipleItemsAsync(claimItems, onDone);
+                _ = ClaimMultipleItemsAsync(claimItems, cx, cy, rot, onDone);
                 return;
             }
             if (CustomDragState.DraggedClaimItem != null)
@@ -4434,7 +4594,7 @@ namespace FastMenu
             }
             var addr = _stash.Grid.CreateItemAddress(new LocationInGrid(targetX, targetY, CustomDragState.DragRotation));
 
-            bool canInstantMove = string.IsNullOrEmpty(_searchQuery) && !CustomDragState.IsSplitDrag && _tileById.TryGetValue(dragged.Id, out var existingRt) && existingRt != null;
+            bool canInstantMove = string.IsNullOrEmpty(_searchQuery) && !CustomDragState.IsSplitDragFor(dragged) && _tileById.TryGetValue(dragged.Id, out var existingRt) && existingRt != null;
             if (canInstantMove) CustomDragState.SuppressCharRefresh = true;
             bool moved = CustomDragState.TryMove(_invController, dragged, addr, simulate: false, skipRefresh: canInstantMove);
             CustomDragState.SuppressCharRefresh = false;

@@ -57,9 +57,7 @@ namespace FastMenu
             canvas.sortingOrder = 25000;
 
             var scaler = go.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
+            FastMenuWidgets.ApplyAdaptiveCanvasScale(scaler);
 
             go.AddComponent<GraphicRaycaster>();
 
@@ -110,12 +108,12 @@ namespace FastMenu
                 new Vector2(0.46f, 0.08f), new Vector2(0.97f, 0.92f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            FastMenuWidgets.CreateText(panel.transform, _font, "СОЗДАНИЕ ПРОФИЛЯ ЧВК", 18f,
+            FastMenuWidgets.CreateText(panel.transform, _font, Loc.T("СОЗДАНИЕ ПРОФИЛЯ ЧВК", "PMC PROFILE CREATION"), 18f,
                 new Vector2(0.04f, 0.90f), new Vector2(0.96f, 0.98f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
             // Side selection: BEAR | USEC
-            FastMenuWidgets.CreateText(panel.transform, _font, "СТОРОНА:", 13f,
+            FastMenuWidgets.CreateText(panel.transform, _font, $"{Loc.Eft("SIDE")}:", 13f,
                 new Vector2(0.05f, 0.82f), new Vector2(0.22f, 0.88f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
@@ -138,27 +136,16 @@ namespace FastMenu
             urt.offsetMax = Vector2.zero;
 
             // Nickname input
-            FastMenuWidgets.CreateText(panel.transform, _font, "ИМЯ ЧВК:", 13f,
+            FastMenuWidgets.CreateText(panel.transform, _font, $"{Loc.Eft("NICKNAME")}:", 13f,
                 new Vector2(0.05f, 0.73f), new Vector2(0.22f, 0.79f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
-            var nickBox = FastMenuWidgets.CreatePanel("NickBox", panel.transform,
-                new Vector2(0.23f, 0.73f), new Vector2(0.95f, 0.79f),
-                new Color(0.07f, 0.075f, 0.085f, 1f), FastMenuWidgets.BorderOlive);
-            _nickInput = nickBox.AddComponent<TMP_InputField>();
-            var area = FastMenuWidgets.CreateRect("TextArea", nickBox.transform, Vector2.zero, Vector2.one, Color.clear);
-            area.AddComponent<RectMask2D>();
-            var art = area.GetComponent<RectTransform>();
-            art.offsetMin = new Vector2(8f, 2f);
-            art.offsetMax = new Vector2(-8f, -2f);
-            _nickInput.textViewport = art;
-            _nickInput.placeholder = FastMenuWidgets.CreateText(area.transform, _font, "Введите имя персонажа...", 13.5f,
-                Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
-            _nickInput.textComponent = FastMenuWidgets.CreateText(area.transform, _font, "", 13.5f,
-                Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+            _nickInput = FastMenuWidgets.CreateInputField(panel.transform, _font,
+                Loc.T("Введите имя персонажа...", "Enter character nickname..."), 13.5f,
+                new Vector2(0.23f, 0.73f), new Vector2(0.95f, 0.79f));
 
             // Heads (Left) & Voices (Right)
-            FastMenuWidgets.CreateText(panel.transform, _font, "ВНЕШНОСТЬ (ГОЛОВА)", 12.5f,
+            FastMenuWidgets.CreateText(panel.transform, _font, Loc.T("ВНЕШНОСТЬ (ГОЛОВА)", "APPEARANCE (HEAD)"), 12.5f,
                 new Vector2(0.05f, 0.65f), new Vector2(0.48f, 0.71f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
             var headsPanel = FastMenuWidgets.CreatePanel("HeadsPanel", panel.transform,
@@ -177,7 +164,7 @@ namespace FastMenu
             hvlg.childForceExpandHeight = false;
             hContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            FastMenuWidgets.CreateText(panel.transform, _font, "ГОЛОС", 12.5f,
+            FastMenuWidgets.CreateText(panel.transform, _font, Loc.Eft("Voice").ToUpperInvariant(), 12.5f,
                 new Vector2(0.52f, 0.65f), new Vector2(0.95f, 0.71f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
             var voicesPanel = FastMenuWidgets.CreatePanel("VoicesPanel", panel.transform,
@@ -196,11 +183,11 @@ namespace FastMenu
             vvlg.childForceExpandHeight = false;
             vContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            _statusText = FastMenuWidgets.CreateText(panel.transform, _font, "Загрузка доступных опций...", 12f,
+            _statusText = FastMenuWidgets.CreateText(panel.transform, _font, Loc.T("Загрузка доступных опций...", "Loading available options..."), 12f,
                 new Vector2(0.05f, 0.09f), new Vector2(0.95f, 0.15f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
 
-            var createBtn = FastMenuWidgets.CreateButton(panel.transform, _font, "СОЗДАТЬ ПРОФИЛЬ", 14.5f,
+            var createBtn = FastMenuWidgets.CreateButton(panel.transform, _font, Loc.T("СОЗДАТЬ ПРОФИЛЬ", "CREATE PROFILE"), 14.5f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, SubmitProfileAsync);
             var cbrt = createBtn.GetComponent<RectTransform>();
             cbrt.anchorMin = new Vector2(0.28f, 0.02f);
@@ -240,13 +227,13 @@ namespace FastMenu
                         else if (item.Category == ECustomizationItemCategory.Clothing) _allClothing.Add(item);
                     }
                 }
-                _statusText.text = "Выберите сторону, имя, внешность и голос";
+                _statusText.text = Loc.T("Выберите сторону, имя, внешность и голос", "Select side, nickname, head and voice");
                 RefreshLists();
                 UpdateCharacterPreviewAsync();
             }
             catch (Exception ex)
             {
-                _statusText.text = $"Ошибка загрузки кастомизации: {ex.Message}";
+                _statusText.text = Loc.T($"Ошибка загрузки кастомизации: {ex.Message}", $"Failed to load customization: {ex.Message}");
             }
         }
 
@@ -321,91 +308,14 @@ namespace FastMenu
                     });
                 var brt = btn.GetComponent<RectTransform>();
                 brt.anchorMin = new Vector2(0f, 0f);
-                brt.anchorMax = new Vector2(0.84f, 1f);
+                brt.anchorMax = new Vector2(1f, 1f);
                 brt.offsetMin = Vector2.zero;
                 brt.offsetMax = Vector2.zero;
-
-                var playBtn = FastMenuWidgets.CreateButton(row.transform, _font, "▶", 12f,
-                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => PlayVoicePreviewAsync(capturedVoice));
-                var prt = playBtn.GetComponent<RectTransform>();
-                prt.anchorMin = new Vector2(0.86f, 0f);
-                prt.anchorMax = new Vector2(1f, 1f);
-                prt.offsetMin = Vector2.zero;
-                prt.offsetMax = Vector2.zero;
             }
         }
 
-        private static readonly Dictionary<string, string> ExactCustomizationRuByIdOrName = new(StringComparer.OrdinalIgnoreCase)
-        {
-            // Heads
-            ["5cc084dd14c02e000b0550a3"] = "Васильев",
-            ["DefaultBearHead"] = "Васильев",
-            ["5fdb50bb2b730a787b3f78cf"] = "Куликов",
-            ["bear_head_1"] = "Куликов",
-            ["5fdb7571e4ed5b5ea251e529"] = "Волков",
-            ["bear_head_3"] = "Волков",
-            ["60a6aaad42fd2735e4589978"] = "Гаврилов",
-            ["bear_head_4"] = "Гаврилов",
-            ["619f94f5b90286142b59d45f"] = "Колесников",
-            ["bear_head_5"] = "Колесников",
-            ["62a9e7d15ea3b87d6f642a28"] = "Данилов",
-            ["bear_head_6"] = "Данилов",
-            ["6574aa9a1b144de18c0fba45"] = "Николаев",
-            ["bear_head_eug"] = "Николаев",
-            ["675ac3957908e416a20861e6"] = "Сариев",
-            ["bear_head_amadu"] = "Сариев",
-            ["5cde96047d6c8b20b577f016"] = "Тэйлор",
-            ["DefaultUsecHead"] = "Тэйлор",
-            ["5fdb5950f5264a66150d1c6e"] = "Форман",
-            ["usec_head_3"] = "Форман",
-            ["5fdb4139e4ed5b5ea251e4ed"] = "Хадсон",
-            ["usec_head_4"] = "Хадсон",
-            ["60a6aa8fd559ae040d0d951f"] = "Муллен",
-            ["usec_head_5"] = "Муллен",
-            ["619f9e338858a474c8685cc9"] = "Грант",
-            ["usec_head_6"] = "Грант",
-            ["62aca6a1310e67685a2fc2e7"] = "Хейвуд",
-            ["usec_head_7"] = "Хейвуд",
-            ["6574aabee0423b9ebe0c79cf"] = "Блэкберн",
-            ["usec_head_eric"] = "Блэкберн",
-            ["6764194e4dec6d46f106f9f6"] = "Такэда",
-            ["usec_head_Hugh"] = "Такэда",
-            // Voices
-            ["5fc1221a95572123ae7384a2"] = "Александр",
-            ["Bear_1"] = "Александр",
-            ["5fc50bddb4965a7a2f48c5af"] = "Михаил",
-            ["Bear_2"] = "Михаил",
-            ["5fc614da00efd824885865c2"] = "Сергей",
-            ["Bear_3"] = "Сергей",
-            ["6846990ed5d969efe3078408"] = "Виталий",
-            ["Bear_4"] = "Виталий",
-            ["6284d67f8e4092597733b7a4"] = "Александр (англ)",
-            ["Bear_1_Eng"] = "Александр (англ)",
-            ["6284d6948e4092597733b7a5"] = "Сергей (англ)",
-            ["Bear_2_Eng"] = "Сергей (англ)",
-            ["5fc1223595572123ae7384a3"] = "Майкл",
-            ["Usec_1"] = "Майкл",
-            ["5fc614f40b735e7b024c76e9"] = "Крис",
-            ["Usec_2"] = "Крис",
-            ["5fc615110b735e7b024c76ea"] = "Джош",
-            ["Usec_3"] = "Джош",
-            ["6284d6a28e4092597733b7a6"] = "Брент",
-            ["Usec_4"] = "Брент",
-            ["6284d6ab8e4092597733b7a7"] = "Патрик",
-            ["Usec_5"] = "Патрик",
-            ["668677330ae95580780867c6"] = "Чарли",
-            ["Usec_6"] = "Чарли",
-            ["684696e8199c6a77dc0f9bc8"] = "Роб",
-            ["Usec_7"] = "Роб"
-        };
-
         private static string FormatCustomizationLabel(BaseCustomizationItem item)
         {
-            if (ExactCustomizationRuByIdOrName.TryGetValue(item.Id, out var exactById))
-                return exactById;
-            if (!string.IsNullOrEmpty(item.Name) && ExactCustomizationRuByIdOrName.TryGetValue(item.Name.Trim(), out var exactByName))
-                return exactByName;
-
             string[] keys =
             {
                 item.NameLocalizationKey ?? "",
@@ -417,6 +327,12 @@ namespace FastMenu
             foreach (var k in keys)
             {
                 if (string.IsNullOrEmpty(k)) continue;
+                if (Loc.TryEftRaw(k, out var eftLoc) &&
+                    !string.Equals(eftLoc, k, StringComparison.OrdinalIgnoreCase) &&
+                    !eftLoc.EndsWith(" Name", StringComparison.OrdinalIgnoreCase))
+                {
+                    return eftLoc;
+                }
                 string loc = k.Localized();
                 if (!string.IsNullOrEmpty(loc) &&
                     !string.Equals(loc, k, StringComparison.OrdinalIgnoreCase) &&
@@ -435,23 +351,23 @@ namespace FastMenu
             string nick = _nickInput?.text?.Trim() ?? "";
             if (nick.Length < 3)
             {
-                _statusText.text = "Имя должно содержать минимум 3 символа";
+                _statusText.text = Loc.T("Имя должно содержать минимум 3 символа", "Nickname must be at least 3 characters");
                 return;
             }
             if (string.IsNullOrEmpty(_selectedHeadId) || string.IsNullOrEmpty(_selectedVoiceId))
             {
-                _statusText.text = "Выберите внешность и голос";
+                _statusText.text = Loc.T("Выберите внешность и голос", "Select head and voice");
                 return;
             }
 
             _isSubmitting = true;
-            _statusText.text = "Создание профиля...";
+            _statusText.text = Loc.T("Создание профиля...", "Creating profile...");
             try
             {
                 var res = await _session.CreateProfile(_selectedSide, nick, _selectedHeadId, _selectedVoiceId);
                 if (res.Failed)
                 {
-                    _statusText.text = $"Ошибка: {res.Error}";
+                    _statusText.text = Loc.T($"Ошибка: {res.Error}", $"Error: {res.Error}");
                     _isSubmitting = false;
                     return;
                 }
@@ -467,7 +383,7 @@ namespace FastMenu
             }
             catch (Exception ex)
             {
-                _statusText.text = $"Ошибка: {ex.Message}";
+                _statusText.text = Loc.T($"Ошибка: {ex.Message}", $"Error: {ex.Message}");
                 _isSubmitting = false;
             }
         }

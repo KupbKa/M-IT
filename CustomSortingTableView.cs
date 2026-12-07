@@ -93,7 +93,7 @@ namespace FastMenu
                 new Vector2(0.015f, 0.05f), new Vector2(0.56f, 0.95f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var sortBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.Eft("Sort", "СОРТИРОВАТЬ", "SORT").ToUpperInvariant(), 11.5f,
+            var sortBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.Eft("Sort", "СОРТИРОВАТЬ", "SORT").ToUpperInvariant(), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, SortTableAsync);
             var sbrt = sortBtn.GetComponent<RectTransform>();
             sbrt.anchorMin = new Vector2(0.57f, 0.14f);
@@ -101,8 +101,8 @@ namespace FastMenu
             sbrt.offsetMin = Vector2.zero;
             sbrt.offsetMax = Vector2.zero;
 
-            var dumpBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПЕРЕНЕСТИ ВСЁ В СХРОН", "TRANSFER ALL TO STASH"), 11.5f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, DumpAllToStashAsync);
+            var dumpBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПЕРЕНЕСТИ ВСЁ В СХРОН", "TRANSFER ALL TO STASH"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, DumpAllToStashAsync);
             var dbrt = dumpBtn.GetComponent<RectTransform>();
             dbrt.anchorMin = new Vector2(0.75f, 0.14f);
             dbrt.anchorMax = new Vector2(0.99f, 0.86f);
@@ -425,7 +425,7 @@ namespace FastMenu
             }
             FastMenuWidgets.AttachJunkSaleMarker(tile.transform, item.Id, _font);
 
-            var stNameTmp = FastMenuWidgets.CreateText(tile.transform, _font, examined ? item.LocalizedShortName() : Loc.T("Не изучено", "Not examined"), 9.5f,
+            var stNameTmp = FastMenuWidgets.CreateText(tile.transform, _font, examined ? item.LocalizedShortName() : Loc.T("Не изучено", "Not examined"), 12f,
                 new Vector2(0.05f, 0.72f), new Vector2(0.95f, 0.97f),
                 TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
             stNameTmp.enableWordWrapping = false;
@@ -433,7 +433,7 @@ namespace FastMenu
 
             if (examined && item is Weapon wepSort)
             {
-                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepSort, 9.5f, false);
+                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepSort, 12f, false);
             }
             else
             {
@@ -444,7 +444,7 @@ namespace FastMenu
                     string cnt = item is Magazine mg ? $"{mg.Count}/{mg.MaxCount}"
                                : hasDurability ? $"{durCur:0}/{durMax:0}"
                                : item.StackObjectsCount.ToString();
-                    FastMenuWidgets.CreateText(tile.transform, _font, cnt, 10f,
+                    FastMenuWidgets.CreateText(tile.transform, _font, cnt, 12f,
                         new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.30f),
                         TextAlignmentOptions.BottomRight, hasDurability ? FastMenuWidgets.TextGold : new Color(0.72f, 0.85f, 0.55f, 1f));
                 }

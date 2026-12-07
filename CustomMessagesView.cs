@@ -16,7 +16,10 @@ namespace FastMenu
         private SocialNetwork? _social;
         private InventoryController? _invController;
         private TMP_FontAsset? _font;
-        private RectTransform _listContent = null!;
+        private RectTransform _tradersContent = null!;
+        private FastMenuWidgets.TraderColumnHandle? _traderColumn;
+        private bool _showAllTraders = true;
+        private EFT.Trading.Trader? _selectedTrader;
         private RectTransform _chatContent = null!;
         private RectTransform _attachContent = null!;
         private GameObject _attachGridHost = null!;
@@ -64,58 +67,37 @@ namespace FastMenu
             _invController = invController;
             _font = font;
 
-            // 1. Left: Traders / Dialogues (0.01 .. 0.14 X)
-            var listPanel = FastMenuWidgets.CreatePanel("DialoguesList", transform,
-                new Vector2(0.01f, 0.01f), new Vector2(0.14f, 0.99f),
-                FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
-            var (dlgScrollGo, content) = FastMenuWidgets.CreateVerticalScroll(listPanel.transform, "DialoguesScroll");
-            if (dlgScrollGo.verticalScrollbar != null)
-            {
-                dlgScrollGo.verticalScrollbar.gameObject.SetActive(false);
-                dlgScrollGo.verticalScrollbar = null;
-            }
-            var dsrt = dlgScrollGo.GetComponent<RectTransform>();
-            dsrt.anchorMin = new Vector2(0f, 0.08f);
-            dsrt.anchorMax = new Vector2(1f, 1f);
-            dsrt.offsetMin = new Vector2(4f, 4f);
-            dsrt.offsetMax = new Vector2(-4f, -4f);
-            _listContent = content;
+            // 1. Left: Shared Traders column (with ALL TRADERS at top)
+            _tradersContent = FastMenuWidgets.CreateTraderColumnPanel(transform, "MsgTradersColumn");
 
-            var markAllReadBtn = FastMenuWidgets.CreateButton(listPanel.transform, _font, Loc.T("ПРОЧИТАТЬ ВСЕ", "MARK ALL READ"), 11.5f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, OnMarkAllReadClicked);
-            var marTxt = markAllReadBtn.GetComponentInChildren<TextMeshProUGUI>();
-            if (marTxt != null) { marTxt.enableAutoSizing = true; marTxt.fontSizeMin = 8.5f; marTxt.fontSizeMax = 11.5f; }
-            var ratrt = markAllReadBtn.GetComponent<RectTransform>();
-            ratrt.anchorMin = new Vector2(0.04f, 0.01f);
-            ratrt.anchorMax = new Vector2(0.96f, 0.07f);
-            ratrt.offsetMin = Vector2.zero;
-            ratrt.offsetMax = Vector2.zero;
-            var vlg = content.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(4, 4, 4, 4);
-            vlg.spacing = 4f;
-            vlg.childControlWidth = true;
-            vlg.childControlHeight = true;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            // 2. Middle: Chat Messages (0.15 .. 0.54 X)
+            // 2. Middle: Chat Messages (0.135 .. 0.54 X)
             var chatPanel = FastMenuWidgets.CreatePanel("ChatPanel", transform,
-                new Vector2(0.15f, 0.01f), new Vector2(0.54f, 0.99f),
+                new Vector2(0.135f, 0.01f), new Vector2(0.54f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            _chatHeader = FastMenuWidgets.CreateText(chatPanel.transform, _font, Loc.T("Выберите диалог слева", "Select a dialogue on the left"), 13.5f,
-                new Vector2(0.02f, 0.92f), new Vector2(0.80f, 0.99f),
+            _chatHeader = FastMenuWidgets.CreateText(chatPanel.transform, _font, Loc.T("Все сообщения", "All messages"), 12.5f,
+                new Vector2(0.02f, 0.955f), new Vector2(0.60f, 0.995f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            _backBtn = FastMenuWidgets.CreateButton(chatPanel.transform, _font, Loc.Eft("BACK", "НАЗАД", "BACK"), 11f,
+            var markAllReadBtn = FastMenuWidgets.CreateButton(chatPanel.transform, _font, Loc.T("ПРОЧИТАТЬ ВСЕ", "MARK ALL READ"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, OnMarkAllReadClicked);
+            var marTxt = markAllReadBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (marTxt != null) { marTxt.enableAutoSizing = true; marTxt.fontSizeMin = 12f; marTxt.fontSizeMax = 10f; }
+            var ratrt = markAllReadBtn.GetComponent<RectTransform>();
+            ratrt.anchorMin = new Vector2(0.61f, 0.957f);
+            ratrt.anchorMax = new Vector2(0.80f, 0.993f);
+            ratrt.offsetMin = Vector2.zero;
+            ratrt.offsetMax = Vector2.zero;
+
+            _backBtn = FastMenuWidgets.CreateButton(chatPanel.transform, _font, Loc.Eft("BACK", "НАЗАД", "BACK"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
-                    if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+                    if (_showAllTraders) SelectAllTradersView();
+                    else if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
                 });
             var bbrt = _backBtn.GetComponent<RectTransform>();
-            bbrt.anchorMin = new Vector2(0.81f, 0.925f);
-            bbrt.anchorMax = new Vector2(0.98f, 0.985f);
+            bbrt.anchorMin = new Vector2(0.81f, 0.957f);
+            bbrt.anchorMax = new Vector2(0.98f, 0.993f);
             bbrt.offsetMin = Vector2.zero;
             bbrt.offsetMax = Vector2.zero;
             _backBtn.gameObject.SetActive(false);
@@ -123,7 +105,7 @@ namespace FastMenu
             var (scrollGo, chatContent) = FastMenuWidgets.CreateVerticalScroll(chatPanel.transform, "ChatScroll");
             var srt = scrollGo.GetComponent<RectTransform>();
             srt.anchorMin = new Vector2(0.01f, 0.01f);
-            srt.anchorMax = new Vector2(0.99f, 0.91f);
+            srt.anchorMax = new Vector2(0.99f, 0.95f);
             srt.offsetMin = Vector2.zero;
             srt.offsetMax = Vector2.zero;
             _chatContent = chatContent;
@@ -141,32 +123,64 @@ namespace FastMenu
                 new Vector2(0.55f, 0.01f), new Vector2(0.99f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            _attachHeader = FastMenuWidgets.CreateText(attachPanel.transform, _font, Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ", "MESSAGE ATTACHMENTS"), 13f,
-                new Vector2(0.02f, 0.92f), new Vector2(0.98f, 0.99f),
-                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
-
-            var attachGridHost = FastMenuWidgets.CreateRect("AttachGridHost", attachPanel.transform,
-                new Vector2(0.01f, 0.105f), new Vector2(0.99f, 0.915f), Color.clear);
-            _attachGridHost = attachGridHost;
-            FastMenuWidgets.CreateStashStyleGrid(attachGridHost.transform, "MsgAttachmentsGrid", CustomDragState.CurrentStashCellSize, out _attachContent);
-            _attachGridHost.SetActive(false);
-
-            _claimBtn = FastMenuWidgets.CreateButton(attachPanel.transform, _font, Loc.Eft("RECEIVE ALL", "ЗАБРАТЬ ВСЁ", "RECEIVE ALL"), 13f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, OnClaimClicked);
+            _claimBtn = FastMenuWidgets.CreateButton(attachPanel.transform, _font, Loc.Eft("RECEIVE ALL"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, OnClaimClicked);
+            var claimTxt = _claimBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (claimTxt != null) { claimTxt.enableAutoSizing = true; claimTxt.fontSizeMin = 12f; claimTxt.fontSizeMax = 10.5f; }
             var cbrt = _claimBtn.GetComponent<RectTransform>();
-            cbrt.anchorMin = new Vector2(0.03f, 0.015f);
-            cbrt.anchorMax = new Vector2(0.97f, 0.09f);
+            cbrt.anchorMin = new Vector2(0.02f, 0.957f);
+            cbrt.anchorMax = new Vector2(0.24f, 0.993f);
             cbrt.offsetMin = Vector2.zero;
             cbrt.offsetMax = Vector2.zero;
             _claimBtn.gameObject.SetActive(false);
 
+            _attachHeader = FastMenuWidgets.CreateText(attachPanel.transform, _font, Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ", "MESSAGE ATTACHMENTS"), 12.5f,
+                new Vector2(0.255f, 0.955f), new Vector2(0.98f, 0.995f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            var attachGridHost = FastMenuWidgets.CreateRect("AttachGridHost", attachPanel.transform,
+                new Vector2(0.01f, 0.01f), new Vector2(0.99f, 0.95f), Color.clear);
+            _attachGridHost = attachGridHost;
+            FastMenuWidgets.CreateStashStyleGrid(attachGridHost.transform, "MsgAttachmentsGrid", CustomDragState.CurrentStashCellSize, out _attachContent);
+            var attachBox = _attachContent.gameObject.AddComponent<CustomBoxSelectArea>();
+            attachBox.GridRect = _attachContent;
+            attachBox.InvController = _invController;
+            var oldSr = attachGridHost.GetComponentInChildren<ScrollRect>(true);
+            if (oldSr != null)
+            {
+                var vp = oldSr.viewport;
+                var cnt = oldSr.content;
+                var vsb = oldSr.verticalScrollbar;
+                var srGo = oldSr.gameObject;
+                DestroyImmediate(oldSr);
+                var bsr = srGo.AddComponent<BoxSelectScrollRect>();
+                bsr.viewport = vp;
+                bsr.content = cnt;
+                bsr.horizontal = false;
+                bsr.vertical = true;
+                bsr.verticalScrollbar = vsb;
+                bsr.scrollSensitivity = 36f;
+                bsr.BoxSelector = attachBox;
+            }
+            _attachGridHost.SetActive(false);
+
             Refresh();
+        }
+
+        private void OnEnable()
+        {
+            if (_tradersContent != null && _social != null)
+            {
+                _initialViewRendered = false;
+                Refresh();
+            }
         }
 
         public void Rebind(SocialNetwork? social, InventoryController? invController)
         {
             if (social != null) _social = social;
             if (invController != null) _invController = invController;
+            _initialViewRendered = false;
             Refresh();
         }
 
@@ -259,9 +273,51 @@ namespace FastMenu
         private bool _requestedDialogueListUpdate;
         private bool _isUpdatingDialogueList;
 
+        private bool _initialViewRendered;
+
+        private void OnDestroy()
+        {
+            _traderColumn?.Dispose();
+        }
+
+        private ChatShared.UpdatableChatDialogue? FindDialogueForTrader(EFT.Trading.Trader tr)
+        {
+            if (_social?.Dialogues == null || tr == null) return null;
+            return _social.Dialogues.FirstOrDefault(d =>
+                d != null &&
+                (string.Equals(d._id, tr.Id, StringComparison.OrdinalIgnoreCase) ||
+                 (d.ActiveUsers != null && d.ActiveUsers.Any(u => u != null && string.Equals(u.Id, tr.Id, StringComparison.OrdinalIgnoreCase)))));
+        }
+
+        private static bool HasUnreadDialogueMessages(ChatShared.UpdatableChatDialogue? d)
+        {
+            if (d == null) return false;
+            var read = EnsureReadMessagesLoaded();
+            if (d.ChatMessages != null && d.ChatMessages.Count > 0)
+                return d.ChatMessages.Any(m => m != null && !string.IsNullOrEmpty(m._id) && !read.Contains(m._id));
+            return d.New > 0;
+        }
+
+        private static long GetDialogueLatestTicks(ChatShared.UpdatableChatDialogue? d)
+        {
+            if (d == null) return 0;
+            long best = 0;
+            if (d.ChatMessages != null)
+            {
+                foreach (var m in d.ChatMessages)
+                {
+                    if (m != null && m.LocalDateTime != default && m.LocalDateTime.Ticks > best)
+                        best = m.LocalDateTime.Ticks;
+                }
+            }
+            if (best == 0 && d.Message != null && d.Message.LocalDateTime != default)
+                best = d.Message.LocalDateTime.Ticks;
+            return best;
+        }
+
         public void Refresh()
         {
-            if (_listContent == null || _social?.Dialogues == null) return;
+            if (_tradersContent == null || _social?.Dialogues == null) return;
             if (!_requestedDialogueListUpdate && !_isUpdatingDialogueList)
             {
                 _requestedDialogueListUpdate = true;
@@ -279,8 +335,6 @@ namespace FastMenu
                     _isUpdatingDialogueList = false;
                 }
             }
-            for (int i = _listContent.childCount - 1; i >= 0; i--)
-                Destroy(_listContent.GetChild(i).gameObject);
 
             var traders = new List<EFT.Trading.Trader>();
             var seenTraders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -296,64 +350,167 @@ namespace FastMenu
             CollectTraders(CustomDragState.TradingSession?.DisplayableTraders);
             CollectTraders(CustomDragState.EftSession?.Traders);
 
-            foreach (var dlg in _social.Dialogues.Where(d => d != null).OrderByDescending(d => d.Pinned))
+            traders = traders
+                .Where(t => FindDialogueForTrader(t) != null)
+                .OrderByDescending(t => GetDialogueLatestTicks(FindDialogueForTrader(t)))
+                .ToList();
+
+            _traderColumn?.Dispose();
+            _traderColumn = FastMenuWidgets.PopulateTraderCardColumn(
+                _tradersContent,
+                _font,
+                traders,
+                Loc.T("ВСЕ ТОРГОВЦЫ", "ALL TRADERS"),
+                SelectAllTradersView,
+                SelectTraderView,
+                tr => Loc.TraderName(tr),
+                compactCardInfo: true,
+                hasStarBadge: tr => HasUnreadDialogueMessages(FindDialogueForTrader(tr)));
+
+            _traderColumn.SetSelected(_showAllTraders || _selectedTrader == null ? "__ALL__" : _selectedTrader.Id);
+
+            if (!_initialViewRendered)
             {
-                if (dlg == null) continue;
-                var captured = dlg;
-                string title = "";
-                try { title = _social.GetDialogueHeaderByType(dlg); } catch { }
-                if (string.IsNullOrEmpty(title)) title = dlg.Name ?? dlg._id;
-                string badge = dlg.HasMessagesWithRewards ? " ★" : "";
-
-                var card = FastMenuWidgets.CreatePanel($"Dlg_{dlg._id}", _listContent, Vector2.zero, Vector2.one,
-                    _selectedDialogue == dlg ? FastMenuWidgets.BtnActive : new Color(0.08f, 0.09f, 0.10f, 1f),
-                    dlg.HasMessagesWithRewards ? FastMenuWidgets.TextGold : FastMenuWidgets.BorderOlive);
-                var cle = card.AddComponent<LayoutElement>();
-                cle.preferredHeight = 110f;
-                cle.minHeight = 110f;
-
-                if (dlg.Pinned)
-                {
-                    var pinTxt = FastMenuWidgets.CreateText(card.transform, _font, Loc.T("ЗАКР.", "PIN"), 8f,
-                        new Vector2(0.05f, 0.80f), new Vector2(0.45f, 0.96f),
-                        TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGold);
-                    pinTxt.raycastTarget = false;
-                }
-
-                var matchedTrader = traders.FirstOrDefault(t =>
-                    string.Equals(t.Id, dlg._id, StringComparison.OrdinalIgnoreCase) ||
-                    (dlg.ActiveUsers != null && dlg.ActiveUsers.Any(u => u != null && string.Equals(u.Id, t.Id, StringComparison.OrdinalIgnoreCase))) ||
-                    string.Equals(t.LocalizedName, title, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(t.Settings?.Nickname?.Localized(), title, StringComparison.OrdinalIgnoreCase));
-                if (matchedTrader != null)
-                {
-                    title = Loc.TraderName(matchedTrader, title);
-                    var ig = FastMenuWidgets.CreateRect("Avatar", card.transform, new Vector2(0.05f, 0.24f), new Vector2(0.95f, 0.96f), Color.clear);
-                    var img = ig.GetComponent<Image>();
-                    img.preserveAspect = true;
-                    img.raycastTarget = false;
-                    _ = matchedTrader.GetAndAssignAvatar(img, System.Threading.CancellationToken.None);
-                }
-
-                FastMenuWidgets.CreateText(card.transform, _font, title + badge, 10.5f,
-                    new Vector2(0.03f, 0.02f), new Vector2(0.97f, matchedTrader != null ? 0.24f : 0.96f),
-                    TextAlignmentOptions.Center, dlg.HasMessagesWithRewards ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige);
-
-                string capturedTitle = title;
-                card.AddComponent<Button>().onClick.AddListener(() => SelectDialogue(captured, capturedTitle));
-                var rClick = card.AddComponent<DialogueRightClickHandler>();
-                rClick.OnRightClick = pos => ShowDialogueContextMenu(captured, capturedTitle, pos);
+                _initialViewRendered = true;
+                if (_showAllTraders || _selectedTrader == null)
+                    SelectAllTradersView();
+                else
+                    SelectTraderView(_selectedTrader);
             }
         }
 
-        private sealed class DialogueRightClickHandler : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
+        private void SelectTraderView(EFT.Trading.Trader tr)
         {
-            public Action<Vector2>? OnRightClick;
-            public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+            _showAllTraders = false;
+            _selectedTrader = tr;
+            _traderColumn?.SetSelected(tr.Id);
+            var dlg = FindDialogueForTrader(tr);
+            string title = Loc.TraderName(tr);
+            if (dlg != null)
             {
-                if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right)
-                    OnRightClick?.Invoke(eventData.position);
+                SelectDialogue(dlg, title);
+                return;
             }
+            _selectedDialogue = null;
+            _selectedTitle = title;
+            _chatHeader.text = title;
+            _backBtn.gameObject.SetActive(false);
+            for (int i = _chatContent.childCount - 1; i >= 0; i--)
+                Destroy(_chatContent.GetChild(i).gameObject);
+            var emptyTxt = FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Сообщений нет", "No messages"), 12f,
+                Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+            emptyTxt.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
+            _currentAttachmentItems.Clear();
+            RenderAttachmentItemsList(false);
+        }
+
+        private async void SelectAllTradersView()
+        {
+            _showAllTraders = true;
+            _selectedTrader = null;
+            _selectedDialogue = null;
+            _selectedTitle = Loc.T("Все торговцы", "All traders");
+            _traderColumn?.SetSelected("__ALL__");
+            _chatHeader.text = _selectedTitle;
+            _backBtn.gameObject.SetActive(false);
+
+            for (int i = _chatContent.childCount - 1; i >= 0; i--)
+                Destroy(_chatContent.GetChild(i).gameObject);
+
+            if (_social?.Dialogues == null) return;
+
+            var allMsgs = new List<(ChatShared.UpdatableChatDialogue Dlg, string Sender, ChatShared.DialogueChatMessage Msg)>();
+            foreach (var dlg in _social.Dialogues.Where(d => d != null))
+            {
+                string dTitle = "";
+                try { dTitle = _social.GetDialogueHeaderByType(dlg); } catch { }
+                if (string.IsNullOrEmpty(dTitle)) dTitle = dlg.Name ?? dlg._id;
+                if (dlg.ChatMessages != null)
+                {
+                    foreach (var m in dlg.ChatMessages.Where(x => x != null))
+                        allMsgs.Add((dlg, dTitle, m));
+                }
+            }
+
+            allMsgs = allMsgs
+                .OrderByDescending(x => x.Msg.LocalDateTime != default ? x.Msg.LocalDateTime.Ticks : 0L)
+                .Take(80)
+                .ToList();
+
+            if (allMsgs.Count == 0)
+            {
+                var emptyTxt = FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Сообщений нет", "No messages"), 12f,
+                    Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                emptyTxt.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
+            }
+            else
+            {
+                var readSet = EnsureReadMessagesLoaded();
+                foreach (var entry in allMsgs)
+                {
+                    var capturedDlg = entry.Dlg;
+                    var capturedMsg = entry.Msg;
+                    string sender = entry.Sender;
+                    string rawTxt = FormatDialogueMessageText(capturedMsg);
+                    string oneLine = rawTxt.Replace("\n", " ").Replace("\r", "");
+                    if (oneLine.Length > 72) oneLine = oneLine[..72] + "...";
+                    bool isRead = !string.IsNullOrEmpty(capturedMsg._id) && readSet.Contains(capturedMsg._id);
+                    string star = !isRead ? "★ " : "";
+                    string date = capturedMsg.LocalDateTime != default ? capturedMsg.LocalDateTime.ToString("dd.MM HH:mm") + " " : "";
+                    Color borderColor = !isRead ? FastMenuWidgets.TextGold : new Color(0.35f, 0.36f, 0.38f, 0.85f);
+
+                    var row = FastMenuWidgets.CreatePanel($"AllMsg_{capturedMsg._id}", _chatContent, Vector2.zero, Vector2.one,
+                        FastMenuWidgets.BtnNormal, borderColor);
+                    var rle = row.AddComponent<LayoutElement>();
+                    rle.preferredHeight = 34f;
+                    rle.minHeight = 34f;
+
+                    var openBtn = FastMenuWidgets.CreateButton(row.transform, _font,
+                        $"<color=#E0C060>{star}{date}[{sender}]</color> {oneLine}", 11f,
+                        Color.clear, FastMenuWidgets.TextBeige, () => OpenMessageDetail(capturedDlg, capturedMsg, sender));
+                    var obrt = openBtn.GetComponent<RectTransform>();
+                    obrt.anchorMin = new Vector2(0.01f, 0f);
+                    obrt.anchorMax = new Vector2(0.99f, 1f);
+                    obrt.offsetMin = Vector2.zero;
+                    obrt.offsetMax = Vector2.zero;
+                    var btnTxt = openBtn.GetComponentInChildren<TextMeshProUGUI>();
+                    if (btnTxt != null) { btnTxt.alignment = TextAlignmentOptions.MidlineLeft; btnTxt.enableWordWrapping = false; }
+                }
+            }
+
+            // Load all unclaimed attachments across all dialogues
+            if (_attachHeader != null)
+                _attachHeader.text = Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ЗАГРУЗКА...)", "MESSAGE ATTACHMENTS (LOADING...)");
+            var allItems = new List<Item>();
+            var allMsgMap = new Dictionary<Item, ChatShared.DialogueChatMessage>();
+            var rewardDlgs = _social.Dialogues.Where(d => d != null && (d.HasMessagesWithRewards || d.AttachmentsNew > 0)).ToList();
+            foreach (var dlg in rewardDlgs)
+            {
+                if (!_showAllTraders) return;
+                var tcs = new System.Threading.Tasks.TaskCompletionSource<ChatShared.DialogueChatMessage[]?>();
+                try { _social.AllAttachmentsFromDialog(dlg._id, m => tcs.TrySetResult(m)); }
+                catch { tcs.TrySetResult(null); }
+                var done = await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(3500));
+                var msgs = done == tcs.Task ? tcs.Task.Result : null;
+                if (msgs == null) continue;
+                foreach (var m in msgs)
+                {
+                    var list = m?.Items?.Stash?.Grid?.Items;
+                    if (list == null) continue;
+                    foreach (var it in list)
+                    {
+                        if (it == null) continue;
+                        allItems.Add(it);
+                        allMsgMap[it] = m!;
+                    }
+                }
+            }
+            if (!_showAllTraders || this == null || _attachContent == null) return;
+            _currentAttachmentItems.Clear();
+            _currentAttachmentItems.AddRange(allItems);
+            _itemSourceMsgs.Clear();
+            foreach (var kv in allMsgMap) _itemSourceMsgs[kv.Key] = kv.Value;
+            RenderAttachmentItemsList(preserveScroll: false);
         }
 
         private void ShowDialogueContextMenu(ChatShared.UpdatableChatDialogue dlg, string title, Vector2 screenPos)
@@ -383,7 +540,7 @@ namespace FastMenu
 
             void AddOption(string label, Color textColor, Action action)
             {
-                var btn = FastMenuWidgets.CreateButton(menu.transform, _font, label, 11.5f,
+                var btn = FastMenuWidgets.CreateButton(menu.transform, _font, label, 12f,
                     FastMenuWidgets.BtnNormal, textColor, () =>
                     {
                         FastMenuWidgets.CloseContextMenu();
@@ -465,7 +622,7 @@ namespace FastMenu
                 new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f), TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
             qTxt.enableWordWrapping = true;
 
-            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("ДА", "YES"), 12.5f,
+            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Yes"), 12.5f,
                 FastMenuWidgets.BtnActive, Color.white, () =>
                 {
                     Destroy(dlg);
@@ -477,7 +634,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("НЕТ", "NO"), 12.5f,
+            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("No"), 12.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(dlg));
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.54f, 0.12f);
@@ -516,7 +673,7 @@ namespace FastMenu
                 {
                     var loadBox = FastMenuWidgets.CreateRect("MsgLoadingBox", _chatContent, Vector2.zero, Vector2.one, Color.clear);
                     loadBox.AddComponent<LayoutElement>().preferredHeight = 56f;
-                    FastMenuWidgets.CreateText(loadBox.transform, _font, Loc.T("Загрузка сообщений с сервера...", "Loading messages from server..."), 11.5f,
+                    FastMenuWidgets.CreateText(loadBox.transform, _font, Loc.T("Загрузка сообщений с сервера...", "Loading messages from server..."), 12f,
                         new Vector2(0.05f, 0.45f), new Vector2(0.95f, 0.95f), TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
                     var barBg = FastMenuWidgets.CreatePanel("MsgLoadBarBg", loadBox.transform,
                         new Vector2(0.18f, 0.16f), new Vector2(0.82f, 0.36f),
@@ -527,21 +684,19 @@ namespace FastMenu
                 }
                 else if (msgs.Count == 0)
                 {
-                    var emptyTxt = FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Сообщений нет", "No messages"), 11.5f,
+                    var emptyTxt = FastMenuWidgets.CreateText(_chatContent, _font, Loc.T("Сообщений нет", "No messages"), 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
                     emptyTxt.gameObject.AddComponent<LayoutElement>().preferredHeight = 36f;
                 }
                 foreach (var msg in msgs)
                 {
                     var capturedMsg = msg;
-                    string? tplLoc = !string.IsNullOrEmpty(msg.templateId) && !Loc.MatchesGameCulture && Loc.TryEftRaw(msg.templateId, out var tTxt) ? tTxt : null;
-                    string rawTxt = tplLoc ?? (!string.IsNullOrEmpty(msg.Text) ? msg.Text : (!string.IsNullOrEmpty(msg.templateId) ? Loc.Key(msg.templateId) : Loc.T("Сообщение", "Message")));
+                    string rawTxt = FormatDialogueMessageText(msg);
                     string oneLine = rawTxt.Replace("\n", " ").Replace("\r", "");
                     if (oneLine.Length > 85) oneLine = oneLine[..85] + "...";
-                    string star = msg.HasRewards ? "★ " : "";
-                    string date = msg.LocalDateTime != default ? msg.LocalDateTime.ToString("dd.MM HH:mm") + "  " : "";
-
                     bool isRead = !string.IsNullOrEmpty(msg._id) && EnsureReadMessagesLoaded().Contains(msg._id);
+                    string star = !isRead ? "★ " : "";
+                    string date = msg.LocalDateTime != default ? msg.LocalDateTime.ToString("dd.MM HH:mm") + "  " : "";
                     Color borderColor = !isRead ? FastMenuWidgets.TextGold : new Color(0.35f, 0.36f, 0.38f, 0.85f);
 
                     var row = FastMenuWidgets.CreatePanel($"Msg_{msg._id}", _chatContent, Vector2.zero, Vector2.one,
@@ -594,8 +749,7 @@ namespace FastMenu
         }
 
         private readonly List<Item> _currentAttachmentItems = new();
-        private readonly HashSet<Item> _selectedAttachItems = new();
-        private readonly Dictionary<Item, Image> _attachTileBgs = new();
+        private readonly Dictionary<Item, ChatShared.DialogueChatMessage> _itemSourceMsgs = new();
 
         private void RefreshAttachmentsGrid(ChatShared.UpdatableChatDialogue dlg)
         {
@@ -603,8 +757,6 @@ namespace FastMenu
             for (int i = _attachContent.childCount - 1; i >= 0; i--)
                 Destroy(_attachContent.GetChild(i).gameObject);
 
-            _selectedAttachItems.Clear();
-            _attachTileBgs.Clear();
             if (_attachHeader != null) _attachHeader.text = Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ЗАГРУЗКА...)", "MESSAGE ATTACHMENTS (LOADING...)");
             _social.AllAttachmentsFromDialog(dlg._id, msgs =>
             {
@@ -615,8 +767,6 @@ namespace FastMenu
         private void RefreshAttachmentsGridForMessage(ChatShared.UpdatableChatDialogue dlg, ChatShared.DialogueChatMessage targetMsg)
         {
             if (_attachContent == null || _social == null) return;
-            _selectedAttachItems.Clear();
-            _attachTileBgs.Clear();
             var directItems = targetMsg.Items?.Stash?.Grid?.Items?.Where(x => x != null).ToList();
             if (directItems != null && directItems.Count > 0)
             {
@@ -636,12 +786,19 @@ namespace FastMenu
         private void RenderAttachmentMessages(ChatShared.DialogueChatMessage[]? msgs)
         {
             _currentAttachmentItems.Clear();
+            _itemSourceMsgs.Clear();
             if (msgs != null)
             {
                 foreach (var m in msgs)
                 {
                     var list = m?.Items?.Stash?.Grid?.Items;
-                    if (list != null) _currentAttachmentItems.AddRange(list.Where(x => x != null));
+                    if (list == null) continue;
+                    foreach (var it in list)
+                    {
+                        if (it == null) continue;
+                        _currentAttachmentItems.Add(it);
+                        _itemSourceMsgs[it] = m!;
+                    }
                 }
             }
             RenderAttachmentItemsList(preserveScroll: false);
@@ -656,14 +813,12 @@ namespace FastMenu
 
             for (int i = _attachContent.childCount - 1; i >= 0; i--)
                 Destroy(_attachContent.GetChild(i).gameObject);
-            _attachTileBgs.Clear();
 
             var items = _currentAttachmentItems;
-            _selectedAttachItems.RemoveWhere(it => it == null || !items.Contains(it));
 
             if (_attachHeader != null)
                 _attachHeader.text = items.Count > 0
-                    ? Loc.T($"ИНВЕНТАРЬ СООБЩЕНИЙ ({items.Count}) — Shift+ЛКМ: мультивыбор", $"MESSAGE ATTACHMENTS ({items.Count}) — Shift+LMB: multi-select")
+                    ? Loc.T($"ИНВЕНТАРЬ СООБЩЕНИЙ ({items.Count})", $"MESSAGE ATTACHMENTS ({items.Count})")
                     : Loc.T("ИНВЕНТАРЬ СООБЩЕНИЙ (ПУСТО)", "MESSAGE ATTACHMENTS (EMPTY)");
             if (_claimBtn != null)
                 _claimBtn.gameObject.SetActive(items.Count > 0 && _invController != null);
@@ -690,49 +845,25 @@ namespace FastMenu
             {
                 var captured = p.Entry;
                 string btm = captured.StackObjectsCount > 1 ? captured.StackObjectsCount.ToString() : "";
-                bool isSel = _selectedAttachItems.Contains(captured);
-                Color borderCol = isSel ? FastMenuWidgets.TextGreen : FastMenuWidgets.BorderOlive;
-                GameObject? tileRef = null;
-                tileRef = FastMenuWidgets.SpawnStashStyleTile(_attachContent, captured, p.X, p.Y, p.W, p.H, cell, _font,
-                    btm, borderCol, () =>
+                var tile = FastMenuWidgets.SpawnStashStyleTile(_attachContent, captured, p.X, p.Y, p.W, p.H, cell, _font,
+                    btm, FastMenuWidgets.BorderOlive, () =>
                     {
                         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
                         if (shift)
                         {
-                            if (!_selectedAttachItems.Add(captured))
-                                _selectedAttachItems.Remove(captured);
-                            if (tileRef != null)
-                            {
-                                var img = tileRef.GetComponent<Image>();
-                                if (img != null)
-                                    img.color = _selectedAttachItems.Contains(captured)
-                                        ? new Color(0.16f, 0.28f, 0.16f, 0.95f)
-                                        : new Color(0.08f, 0.09f, 0.10f, 0.95f);
-                            }
+                            CustomDragState.ToggleSelection(captured);
                             return;
                         }
                         _ = ClaimSingleItemAsync(captured);
                     });
-                if (tileRef != null)
-                {
-                    var bgImg = tileRef.GetComponent<Image>();
-                    if (bgImg != null)
-                    {
-                        _attachTileBgs[captured] = bgImg;
-                        if (isSel) bgImg.color = new Color(0.16f, 0.28f, 0.16f, 0.95f);
-                    }
-                }
-                var hover = tileRef.AddComponent<RagfairOfferHover>();
+                var hover = tile.AddComponent<RagfairOfferHover>();
                 hover.Item = captured;
                 hover.CanvasRoot = transform.root;
                 hover.Font = _font;
-                tileRef.AddComponent<CanvasGroup>();
-                var cDrag = tileRef.AddComponent<ClaimAttachmentDraggable>();
+                tile.AddComponent<CanvasGroup>();
+                var cDrag = tile.AddComponent<ClaimAttachmentDraggable>();
                 cDrag.Item = captured;
                 cDrag.CanvasRoot = transform.root;
-                cDrag.GetMultiSelected = () => _selectedAttachItems.Count > 1 && _selectedAttachItems.Contains(captured)
-                    ? _selectedAttachItems.Where(x => x != null && _currentAttachmentItems.Contains(x)).ToList()
-                    : null;
                 cDrag.OnClaimed = () =>
                 {
                     RemoveClaimedItemsFromView(cDrag.LastDraggedItems ?? new List<Item> { captured });
@@ -751,7 +882,8 @@ namespace FastMenu
             foreach (var it in claimed)
             {
                 _currentAttachmentItems.Remove(it);
-                _selectedAttachItems.Remove(it);
+                CustomDragState.SelectedItems.Remove(it);
+                CustomDragState.SelectedOrder.Remove(it);
             }
             RenderAttachmentItemsList(preserveScroll: true);
         }
@@ -766,10 +898,13 @@ namespace FastMenu
                 new Vector2(0.38f, 0.40f), new Vector2(0.62f, 0.58f),
                 new Color(0.06f, 0.065f, 0.07f, 0.99f), FastMenuWidgets.TextGold);
 
-            FastMenuWidgets.CreateText(dlg.transform, _font, Loc.T("Прочитать все сообщения?", "Mark all messages as read?"), 14f,
+            string confirmMsg = (!_showAllTraders && _selectedDialogue != null)
+                ? Loc.T($"Прочитать все сообщения ({_selectedTitle})?", $"Mark all messages from {_selectedTitle} as read?")
+                : Loc.T("Прочитать все сообщения?", "Mark all messages as read?");
+            FastMenuWidgets.CreateText(dlg.transform, _font, confirmMsg, 14f,
                 new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f), TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
-            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("ДА", "YES"), 12.5f,
+            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Yes"), 12.5f,
                 FastMenuWidgets.BtnActive, Color.white, () =>
                 {
                     Destroy(dlg);
@@ -781,7 +916,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("НЕТ", "NO"), 12.5f,
+            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("No"), 12.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(dlg));
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.54f, 0.12f);
@@ -795,7 +930,10 @@ namespace FastMenu
             if (_social?.Dialogues == null) return;
             var set = EnsureReadMessagesLoaded();
             int added = 0;
-            foreach (var dlg in _social.Dialogues)
+            IEnumerable<ChatShared.UpdatableChatDialogue> targetDlgs = (!_showAllTraders && _selectedDialogue != null)
+                ? new[] { _selectedDialogue }
+                : _social.Dialogues;
+            foreach (var dlg in targetDlgs)
             {
                 if (dlg == null) continue;
                 if (dlg.ChatMessages != null)
@@ -823,42 +961,31 @@ namespace FastMenu
             if (_chatHeader != null)
                 _chatHeader.text = Loc.T($"Отмечено прочитанными: {added}", $"Marked as read: {added}");
             Refresh();
-            if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+            if (!_showAllTraders && _selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
         }
 
         private async void OnClaimAllDialoguesClicked()
         {
-            if (_social?.Dialogues == null || _invController?.Inventory?.Stash == null) return;
-            var stash = _invController.Inventory.Stash;
+            if (_invController?.Inventory?.Stash == null || _currentAttachmentItems.Count == 0) return;
             int moved = 0;
-            foreach (var dlg in _social.Dialogues.Where(d => d != null).ToList())
+            CustomDragState.SuppressCharRefresh = true;
+            try
             {
-                var tcs = new System.Threading.Tasks.TaskCompletionSource<ChatShared.DialogueChatMessage[]?>();
-                _social.AllAttachmentsFromDialog(dlg._id, msgs => tcs.TrySetResult(msgs));
-                var msgs = await tcs.Task;
-                if (msgs == null) continue;
-                foreach (var m in msgs)
+                foreach (var item in _currentAttachmentItems.ToList())
                 {
-                    var items = m?.Items?.Stash?.Grid?.Items?.ToList();
-                    if (items == null) continue;
-                    foreach (var item in items)
-                    {
-                        if (item == null) continue;
-                        var res = ItemManipulator.QuickFindAppropriatePlace(
-                            item, _invController, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
-                        if (res.Succeeded)
-                        {
-                            _ = _invController.TryRunNetworkTransaction(res, null);
-                            moved++;
-                        }
-                    }
+                    if (await ClaimAttachmentItemAsync(_invController, item))
+                        moved++;
                 }
             }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
+            }
             if (_chatHeader != null)
-                _chatHeader.text = moved > 0 ? Loc.T($"Собрано от всех торговцев: {moved}", $"Collected from all traders: {moved}") : Loc.T("Нет предметов для сбора", "No items to collect");
+                _chatHeader.text = moved > 0 ? Loc.T($"Забрано в схрон предметов: {moved}", $"Claimed items to stash: {moved}") : Loc.T("Нет предметов для сбора", "No items to collect");
             CustomDragState.OnRefreshRequested?.Invoke();
             Refresh();
-            if (_selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+            if (_showAllTraders) SelectAllTradersView();
         }
 
         private static async System.Threading.Tasks.Task<ChatShared.DialogueChatMessage[]?> FindTraderDialogueMessagesAsync(
@@ -889,10 +1016,38 @@ namespace FastMenu
                     return true;
                 if (!string.IsNullOrEmpty(successTxt) && string.Equals(tplId, successTxt, StringComparison.OrdinalIgnoreCase))
                     return true;
-                if (!string.IsNullOrEmpty(quest.Id) && string.Equals(tplId, quest.Id, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(quest.Id) && tplId.IndexOf(quest.Id, StringComparison.OrdinalIgnoreCase) >= 0)
                     return true;
-                if (!string.IsNullOrEmpty(quest.Template?.Id) && string.Equals(tplId, quest.Template.Id, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(quest.Template?.Id) && tplId.IndexOf(quest.Template.Id, StringComparison.OrdinalIgnoreCase) >= 0)
                     return true;
+                if (m.Type != ChatShared.EMessageType.QuestStart)
+                    return false;
+            }
+
+            if (m.Type == ChatShared.EMessageType.QuestStart)
+            {
+                if (quest.Template?.Rewards != null &&
+                    quest.Template.Rewards.TryGetValue(EFT.Quests.EQuestStatus.Started, out var startRewards) &&
+                    startRewards != null && startRewards.Count > 0)
+                {
+                    var msgItems = m.Items?.Stash?.Grid?.Items;
+                    if (msgItems != null)
+                    {
+                        var starterTpls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var sr in startRewards)
+                        {
+                            if (sr == null) continue;
+                            if (!string.IsNullOrEmpty(sr.target)) starterTpls.Add(sr.target);
+                            if (sr.items != null)
+                            {
+                                foreach (var fi in sr.items)
+                                    if (fi != null && !string.IsNullOrEmpty(fi._tpl)) starterTpls.Add(fi._tpl);
+                            }
+                        }
+                        if (msgItems.Any(it => it != null && starterTpls.Contains(it.StringTemplateId)))
+                            return true;
+                    }
+                }
                 return false;
             }
 
@@ -1022,6 +1177,11 @@ namespace FastMenu
             {
                 addr = stashGrid.CreateItemAddress(new LocationInGrid(targetX, targetY, rot));
             }
+            else if (targetX >= 0 && targetY >= 0 &&
+                     CustomDragState.TryFindNearestFreeLocation(stashGrid, item, targetX, targetY, rot, invCtrl, out var nearAddr))
+            {
+                addr = nearAddr;
+            }
             else if (stashGrid.TryFindLocationForItem(item, out var autoAddr))
             {
                 addr = autoAddr;
@@ -1031,6 +1191,7 @@ namespace FastMenu
             var res = ItemManipulator.Move(item, addr, invCtrl, true);
             if (!res.Succeeded) return false;
             await invCtrl.TryRunNetworkTransaction(res, null);
+            InvalidateRewardCountCache();
             return true;
         }
 
@@ -1043,17 +1204,47 @@ namespace FastMenu
             }
         }
 
+        private static string FormatDialogueMessageText(ChatShared.DialogueChatMessage? msg)
+        {
+            if (msg == null) return "";
+            string? raw = null;
+            if (!Loc.MatchesGameCulture)
+            {
+                if (!string.IsNullOrEmpty(msg.templateId) && Loc.TryEftRaw(msg.templateId, out var tTxt))
+                    raw = tTxt;
+                else if (msg.systemData != null && !string.IsNullOrEmpty(msg.systemData.soldItem) &&
+                         Loc.TryEftRaw("5bdabfb886f7743e152e867e 0", out var soldTpl))
+                    raw = soldTpl;
+            }
+            if (raw != null && msg.systemData != null)
+            {
+                var sd = msg.systemData;
+                string soldName = !string.IsNullOrEmpty(sd.soldItem) ? Loc.TplName(sd.soldItem) : "";
+                string locName = !string.IsNullOrEmpty(sd.location) ? Loc.Key(sd.location) : "";
+                raw = raw.Replace("{soldItem}", soldName)
+                         .Replace("{itemCount}", sd.itemCount.ToString())
+                         .Replace("{buyerNickname}", sd.buyerNickname ?? "")
+                         .Replace("{date}", sd.date ?? "")
+                         .Replace("{time}", sd.time ?? "")
+                         .Replace("{location}", locName);
+            }
+            if (!string.IsNullOrEmpty(raw)) return raw!;
+            if (!string.IsNullOrEmpty(msg.Text)) return msg.Text;
+            if (!string.IsNullOrEmpty(msg.templateId)) return Loc.Key(msg.templateId);
+            return Loc.T("Сообщение", "Message");
+        }
+
         private void OpenMessageDetail(ChatShared.UpdatableChatDialogue dlg, ChatShared.DialogueChatMessage msg, string title)
         {
             MarkMessageRead(msg._id);
+            Refresh();
             _chatHeader.text = $"{title}  ({msg.LocalDateTime:dd.MM.yyyy HH:mm})";
             _backBtn.gameObject.SetActive(true);
 
             for (int i = _chatContent.childCount - 1; i >= 0; i--)
                 Destroy(_chatContent.GetChild(i).gameObject);
 
-            string? tplLoc = !string.IsNullOrEmpty(msg.templateId) && !Loc.MatchesGameCulture && Loc.TryEftRaw(msg.templateId, out var tTxt) ? tTxt : null;
-            string fullTxt = tplLoc ?? (!string.IsNullOrEmpty(msg.Text) ? msg.Text : (!string.IsNullOrEmpty(msg.templateId) ? Loc.Key(msg.templateId) : ""));
+            string fullTxt = FormatDialogueMessageText(msg);
             var txt = FastMenuWidgets.CreateText(_chatContent, _font, fullTxt, 13f, Vector2.zero, Vector2.one,
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             txt.enableWordWrapping = true;
@@ -1065,7 +1256,15 @@ namespace FastMenu
 
         private void OnClaimClicked()
         {
-            if (_social == null || _selectedDialogue == null || _invController == null) return;
+            if (_social == null || _invController == null) return;
+            if (_showAllTraders)
+            {
+                _claimBtn.interactable = false;
+                OnClaimAllDialoguesClicked();
+                _claimBtn.interactable = true;
+                return;
+            }
+            if (_selectedDialogue == null) return;
             _claimBtn.interactable = false;
             _social.AllAttachmentsFromDialog(_selectedDialogue._id, msgs => ClaimAttachments(msgs));
         }
@@ -1108,37 +1307,79 @@ namespace FastMenu
 
     internal class ClaimAttachmentDraggable : MonoBehaviour, UnityEngine.EventSystems.IBeginDragHandler, UnityEngine.EventSystems.IDragHandler, UnityEngine.EventSystems.IEndDragHandler
     {
+        public static readonly HashSet<ClaimAttachmentDraggable> ActiveClaimTiles = new();
+
         public Item Item = null!;
         public Transform CanvasRoot = null!;
         public Action? OnClaimed;
-        public Func<List<Item>?>? GetMultiSelected;
         public List<Item>? LastDraggedItems;
         private CanvasGroup? _cg;
+        private bool _wasSelected;
+        private CustomBoxSelectArea? _boxSelectForward;
+
+        private void OnEnable() => ActiveClaimTiles.Add(this);
+        private void OnDisable() => ActiveClaimTiles.Remove(this);
+
+        private void Update()
+        {
+            bool sel = Item != null && CustomDragState.IsSelected(Item);
+            if (sel != _wasSelected)
+            {
+                _wasSelected = sel;
+                CustomDragState.ApplySelectionVisual(transform, sel);
+            }
+        }
 
         public void OnBeginDrag(UnityEngine.EventSystems.PointerEventData eventData)
         {
             if (eventData.button != UnityEngine.EventSystems.PointerEventData.InputButton.Left || Item == null) return;
+            if (FastMenuPlugin.EnableMultiSelectAndSwap.Value &&
+                (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)))
+            {
+                var boxArea = GetComponentInParent<CustomBoxSelectArea>();
+                if (boxArea != null)
+                {
+                    FastMenuWidgets.HideTooltip();
+                    _boxSelectForward = boxArea;
+                    boxArea.StartExternalBox(eventData);
+                    return;
+                }
+            }
             _cg = GetComponent<CanvasGroup>() ?? gameObject.AddComponent<CanvasGroup>();
             _cg.blocksRaycasts = false;
             _cg.alpha = 0.55f;
             var iconImg = transform.Find("Icon")?.GetComponent<Image>();
-            var multi = GetMultiSelected?.Invoke();
-            if (multi != null && multi.Count > 1)
+            if (CustomDragState.SelectedItems.Count > 1 && CustomDragState.IsSelected(Item))
             {
-                LastDraggedItems = multi;
-                CustomDragState.BeginDragClaimItems(multi, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+                var multi = CustomDragState.SelectedOrder.Where(x => x != null && CustomDragState.SelectedItems.Contains(x)).ToList();
+                if (multi.Count > 1)
+                {
+                    LastDraggedItems = multi;
+                    CustomDragState.BeginDragClaimItems(multi, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+                    return;
+                }
             }
-            else
+            LastDraggedItems = null;
+            CustomDragState.BeginDragClaimItem(Item, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+        }
+
+        public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (_boxSelectForward != null)
             {
-                LastDraggedItems = null;
-                CustomDragState.BeginDragClaimItem(Item, iconImg != null ? iconImg.sprite : null, CanvasRoot, OnClaimed);
+                _boxSelectForward.OnDrag(eventData);
+                return;
             }
         }
 
-        public void OnDrag(UnityEngine.EventSystems.PointerEventData eventData) { }
-
         public void OnEndDrag(UnityEngine.EventSystems.PointerEventData eventData)
         {
+            if (_boxSelectForward != null)
+            {
+                _boxSelectForward.OnEndDrag(eventData);
+                _boxSelectForward = null;
+                return;
+            }
             if (_cg != null) { _cg.blocksRaycasts = true; _cg.alpha = 1f; }
             CustomDragState.EndDrag();
         }

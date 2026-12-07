@@ -210,11 +210,11 @@ namespace FastMenu
             hrt.offsetMax = Vector2.zero;
             header.AddComponent<CustomWindowDragHeader>().TargetWindow = GetComponent<RectTransform>();
 
-            FastMenuWidgets.CreateText(header.transform, _font, _title, 11.5f,
+            FastMenuWidgets.CreateText(header.transform, _font, _title, 12f,
                 new Vector2(0.02f, 0f), new Vector2(0.60f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            _full100Btn = FastMenuWidgets.CreateButton(header.transform, _font, "100%", 10f,
+            _full100Btn = FastMenuWidgets.CreateButton(header.transform, _font, "100%", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     _requireFull100 = !_requireFull100;
@@ -233,7 +233,7 @@ namespace FastMenu
             f100Hover.Font = _font;
             f100Hover.Text = Loc.T("100%: выбирать предметы со 100% прочностью, ресурсом и лечением (кроме патронов)", "100%: pick items with 100% durability, resource, and healing (except ammo)");
 
-            _workingWepBtn = FastMenuWidgets.CreateButton(header.transform, _font, Loc.T("РАБОЧЕЕ", "OPERABLE"), 10f,
+            _workingWepBtn = FastMenuWidgets.CreateButton(header.transform, _font, Loc.T("РАБОЧЕЕ", "OPERABLE"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     _requireWorkingWeapon = !_requireWorkingWeapon;
@@ -270,11 +270,11 @@ namespace FastMenu
             content.anchoredPosition = Vector2.zero;
             _gridHost = content;
 
-            _statusText = FastMenuWidgets.CreateText(transform, _font, Loc.T("Поиск предметов в схроне и на рынке...", "Searching items in stash and market..."), 10f,
+            _statusText = FastMenuWidgets.CreateText(transform, _font, Loc.T("Поиск предметов в схроне и на рынке...", "Searching items in stash and market..."), 12f,
                 new Vector2(0.02f, 0.085f), new Vector2(0.98f, 0.125f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
 
-            _actionBtn = FastMenuWidgets.CreateButton(transform, _font, _actionLabel, 11f,
+            _actionBtn = FastMenuWidgets.CreateButton(transform, _font, _actionLabel, 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => _ = ExecuteExchangeAsync(false));
             _actionBtnTxt = _actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             var bbrt = _actionBtn.GetComponent<RectTransform>();
@@ -286,7 +286,7 @@ namespace FastMenu
 
             if (_onCompleted != null)
             {
-                _skipBtn = FastMenuWidgets.CreateButton(transform, _font, Loc.T("ПРОПУСТИТЬ", "SKIP"), 11f,
+                _skipBtn = FastMenuWidgets.CreateButton(transform, _font, Loc.Eft("Tutorial_ConfirmationDialog_Decline"), 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => _ = ExecuteExchangeAsync(true));
                 var sbrt = _skipBtn.GetComponent<RectTransform>();
                 sbrt.anchorMin = new Vector2(0.66f, 0.015f);
@@ -558,7 +558,7 @@ namespace FastMenu
                     {
                         string cond = FormatConditionText(stIt);
                         string fir = stIt.SpawnedInSession ? " [✓]" : "";
-                        string lbl = !string.IsNullOrEmpty(cond) ? $"{Loc.T("Схрон", "Stash")} ({cond}){fir}" : $"{Loc.T("Схрон", "Stash")}{fir}";
+                        string lbl = !string.IsNullOrEmpty(cond) ? $"{Loc.Eft("Tutorial_TabGearStash_Title")} ({cond}){fir}" : $"{Loc.Eft("Tutorial_TabGearStash_Title")}{fir}";
                         variants.Add(new OfferVariant
                         {
                             Item = stIt,
@@ -577,7 +577,7 @@ namespace FastMenu
                         IsStash = true,
                         StashCount = totalStashCount,
                         Price = 0,
-                        SellerLabel = $"{Loc.T("Схрон", "Stash")} ({totalStashCount})"
+                        SellerLabel = $"{Loc.Eft("Tutorial_TabGearStash_Title")} ({totalStashCount})"
                     });
                 }
 
@@ -703,7 +703,7 @@ namespace FastMenu
                                 SortRubPrice = (long)Math.Ceiling(rfRealPrice * rfMult),
                                 PriceSuffix = rfSuffix,
                                 RagfairOffer = off,
-                                SellerLabel = off.User?.Nickname ?? Loc.T("Барахолка", "Flea Market")
+                                SellerLabel = off.User?.Nickname ?? Loc.Eft("RAG FAIR")
                             };
                             marketOffers.Add(cand);
                             if (IsBetterMarketOffer(cand, cheapestMarket))
@@ -888,7 +888,7 @@ namespace FastMenu
                 {
                     string itemTitle = Loc.ItemShortName(displayItem);
                     if (entry.NeedCount > 1) itemTitle += $" x{entry.NeedCount}";
-                    var nameLbl = FastMenuWidgets.CreateText(card.transform, _font, itemTitle, 8.5f,
+                    var nameLbl = FastMenuWidgets.CreateText(card.transform, _font, itemTitle, 12f,
                         new Vector2(0f, 0.76f), new Vector2(1f, 0.98f),
                         TextAlignmentOptions.TopLeft, sel != null ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim);
                     nameLbl.rectTransform.offsetMin = new Vector2(3f, 0f);
@@ -919,7 +919,7 @@ namespace FastMenu
                 }
                 else if (sel == null)
                 {
-                    subTxt = Loc.T("Выбрать", "Select");
+                    subTxt = Loc.Eft("SelectPresetButton/SelectPreset");
                     subCol = new Color(0.68f, 0.68f, 0.70f, 1f);
                 }
                 else if (sel.IsStash)
@@ -933,7 +933,7 @@ namespace FastMenu
                     subCol = FastMenuWidgets.TextGold;
                 }
 
-                var subLbl = FastMenuWidgets.CreateText(card.transform, _font, subTxt, 8f,
+                var subLbl = FastMenuWidgets.CreateText(card.transform, _font, subTxt, 12f,
                     new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
                     TextAlignmentOptions.BottomRight, subCol);
                 subLbl.enableWordWrapping = false;
@@ -948,7 +948,7 @@ namespace FastMenu
                     OpenPickerForEntry(capturedEntry, crt);
                 });
 
-                var removeBtn = FastMenuWidgets.CreateButton(card.transform, _font, "✕", 8.5f,
+                var removeBtn = FastMenuWidgets.CreateButton(card.transform, _font, "✕", 12f,
                     new Color(0.38f, 0.12f, 0.12f, 0.92f), FastMenuWidgets.TextBeige, () =>
                     {
                         if (_isBusy) return;
@@ -1128,7 +1128,7 @@ namespace FastMenu
                     ? new Color(0.92f, 0.36f, 0.34f, 1f)
                     : (v.IsStash ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextGold);
 
-                var lbl = FastMenuWidgets.CreateText(tile.transform, _font, badge, 10f,
+                var lbl = FastMenuWidgets.CreateText(tile.transform, _font, badge, 12f,
                     new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.24f),
                     TextAlignmentOptions.BottomRight, badgeCol);
                 lbl.enableWordWrapping = false;
@@ -1189,7 +1189,7 @@ namespace FastMenu
             string navText = totalPages > 1
                 ? $"{page + 1} / {totalPages}  ({variants.Count})"
                 : Loc.T($"Варианты: {variants.Count}", $"Options: {variants.Count}");
-            FastMenuWidgets.CreateText(navPanel.transform, _font, navText, 10f,
+            FastMenuWidgets.CreateText(navPanel.transform, _font, navText, 12f,
                 new Vector2(0.30f, 0.05f), new Vector2(0.70f, 0.95f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
@@ -1317,7 +1317,7 @@ namespace FastMenu
                             SortRubPrice = (long)Math.Ceiling(rfPrice * rfMult),
                             PriceSuffix = rfSuffix,
                             RagfairOffer = off,
-                            SellerLabel = off.User?.Nickname ?? Loc.T("Барахолка", "Flea Market")
+                            SellerLabel = off.User?.Nickname ?? Loc.Eft("RAG FAIR")
                         };
                         if (best == null || (cand.SortRubPrice > 0 ? cand.SortRubPrice : cand.Price) < (best.SortRubPrice > 0 ? best.SortRubPrice : best.Price)) best = cand;
                     }
@@ -1630,7 +1630,7 @@ namespace FastMenu
                                 if (!r2Ok)
                                 {
                                     _failedOfferIds.Add(curVar.RagfairOffer.Id);
-                                    lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                    lastReason = $"{Loc.Eft("RAG FAIR")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
                                     curVar = null;
                                     continue;
                                 }
@@ -1649,7 +1649,7 @@ namespace FastMenu
                                 else
                                 {
                                     _failedOfferIds.Add(curVar.RagfairOffer.Id);
-                                    lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {r2.Error ?? Loc.T("лот уже куплен", "offer already sold")}";
+                                    lastReason = $"{Loc.Eft("RAG FAIR")}: {r2.Error ?? Loc.T("лот уже куплен", "offer already sold")}";
                                     curVar = null;
                                 }
                             }
@@ -1713,13 +1713,13 @@ namespace FastMenu
                             if (!rOk)
                             {
                                 _failedOfferIds.Add(cand.Id);
-                                lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
+                                lastReason = $"{Loc.Eft("RAG FAIR")}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
                                 continue;
                             }
                             if (r.Failed)
                             {
                                 _failedOfferIds.Add(cand.Id);
-                                lastReason = $"{Loc.T("Барахолка", "Flea Market")}: {r.Error ?? Loc.T("лот уже куплен", "offer already sold")}";
+                                lastReason = $"{Loc.Eft("RAG FAIR")}: {r.Error ?? Loc.T("лот уже куплен", "offer already sold")}";
                                 continue;
                             }
                             if (CustomDragState.EftSession != null)

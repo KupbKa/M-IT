@@ -22,6 +22,22 @@ namespace FastMenu
         private static ModLanguageMode? _cachedMode;
         public static event Action? OnLanguageChanged;
 
+        public static ModLanguageMode PendingMode
+        {
+            get
+            {
+                int raw = PlayerPrefs.GetInt(PrefKey, 0);
+                return Enum.IsDefined(typeof(ModLanguageMode), raw)
+                    ? (ModLanguageMode)raw
+                    : ModLanguageMode.Auto;
+            }
+            set
+            {
+                PlayerPrefs.SetInt(PrefKey, (int)value);
+                PlayerPrefs.Save();
+            }
+        }
+
         public static ModLanguageMode Mode
         {
             get
@@ -223,6 +239,8 @@ namespace FastMenu
         /// Checks EFT's original LocalizationManager (or SPT's target locale dictionary on disk) first;
         /// otherwise uses the explicit fallback for the active language.
         /// </summary>
+        public static string Eft(string key) => TryEftRaw(key, out var val) ? val : Key(key);
+
         public static string Eft(string key, string fallbackRu, string fallbackEn)
         {
             if (TryEftRaw(key, out var val))
@@ -538,131 +556,5 @@ namespace FastMenu
         }
 
         public static string T(string ru, string en) => IsRu ? ru : en;
-
-        public static string T(string ru)
-        {
-            if (IsRu || string.IsNullOrEmpty(ru)) return ru;
-            return RuToEn.TryGetValue(ru, out var en) ? en : ru;
-        }
-
-        private static readonly Dictionary<string, string> RuToEn = new(StringComparer.Ordinal)
-        {
-            // Navigation & Common
-            ["ПЕРСОНАЖ"] = "CHARACTER",
-            ["ТОРГОВЛЯ"] = "TRADING",
-            ["БАРАХОЛКА"] = "FLEA MARKET",
-            ["УБЕЖИЩЕ"] = "HIDEOUT",
-            ["КВЕСТЫ"] = "TASKS",
-            ["СООБЩЕНИЯ"] = "MESSAGES",
-            ["НАСТРОЙКИ"] = "SETTINGS",
-            ["В РЕЙД"] = "PLAY",
-            ["ВЫХОД"] = "EXIT",
-            ["ЗАКРЫТЬ"] = "CLOSE",
-            ["ОТМЕНА"] = "CANCEL",
-            ["СОХРАНИТЬ"] = "SAVE",
-            ["ДА"] = "YES",
-            ["НЕТ"] = "NO",
-            ["ОК"] = "OK",
-            ["ПОИСК..."] = "SEARCH...",
-            ["ОЧИСТИТЬ"] = "CLEAR",
-            ["ОБНОВИТЬ"] = "REFRESH",
-            ["КУПИТЬ"] = "BUY",
-            ["ПРОДАТЬ"] = "SELL",
-            ["ОБМЕНЯТЬ"] = "BARTER",
-            ["КРАФТИТЬ"] = "CRAFT",
-            ["СКРАФТИТЬ"] = "CRAFT",
-            ["ПУСТО"] = "EMPTY",
-            ["Не изучено"] = "Not examined",
-            ["Внутри предметы"] = "Contains items",
-
-            // Settings
-            ["ЯЗЫК / LANGUAGE"] = "LANGUAGE",
-            ["Язык интерфейса"] = "Interface language",
-            ["Авто (как в игре)"] = "Auto (Game)",
-            ["Русский"] = "Russian",
-            ["English"] = "English",
-            ["3D-ГРАФИКА (МИР И 3D-МОДЕЛИ, БЕЗ ИНТЕРФЕЙСА)"] = "3D GRAPHICS (WORLD & 3D MODELS, NO UI)",
-            ["Яркость (3D / Мир)"] = "Brightness (3D / World)",
-            ["Контрастность (3D / Мир)"] = "Contrast (3D / World)",
-            ["Гамма (3D / Мир)"] = "Gamma (3D / World)",
-            ["Сбросить 3D"] = "Reset 3D",
-            ["ВСЕ НАСТРОЙКИ"] = "ALL SETTINGS",
-            ["УПРАВЛЕНИЕ"] = "CONTROLS",
-            ["МОДЫ"] = "MODS",
-            ["ИНФО"] = "INFO",
-            ["ИГРА"] = "GAME",
-            ["ГРАФИКА"] = "GRAPHICS",
-            ["ЗВУК"] = "SOUND",
-            ["ГРАФИКА И ЗВУК"] = "GRAPHICS & SOUND",
-            ["POSTFX — ЦВЕТОКОРРЕКЦИЯ И ФИЛЬТРЫ"] = "POSTFX — COLOR GRADING & FILTERS",
-            ["УСТАНОВЛЕННЫЕ МОДЫ (BEPINEX)"] = "INSTALLED MODS (BEPINEX)",
-            ["Настройки управления пока недоступны."] = "Control settings are not available yet.",
-            ["Настройки PostFX пока недоступны."] = "PostFX settings are not available yet.",
-
-            // Context Menus
-            ["ОСМОТРЕТЬ"] = "EXAMINE",
-            ["СБОРКА"] = "EDIT PRESET",
-            ["ПОПОЛНИТЬ"] = "TOP UP",
-            ["ПРОВЕРИТЬ МАГАЗИН"] = "CHECK MAGAZINE",
-            ["ДОСТАТЬ ПАТРОНЫ"] = "UNLOAD AMMO",
-            ["РАЗРЯДИТЬ"] = "UNLOAD",
-            ["РАСПАКОВАТЬ"] = "UNPACK",
-            ["ИСПОЛЬЗОВАТЬ"] = "USE",
-            ["ПОИСК НА БАРАХОЛКЕ"] = "FILTER BY ITEM",
-            ["НАЙТИ ПО СВЯЗИ"] = "LINKED SEARCH",
-            ["НАЙТИ ПО НЕОБХОДИМОМУ"] = "REQUIRED SEARCH",
-            ["ЗАКРЕПИТЬ"] = "PIN",
-            ["ОТКРЕПИТЬ"] = "UNPIN",
-            ["ЗАБЛОКИРОВАТЬ"] = "LOCK",
-            ["РАЗБЛОКИРОВАТЬ"] = "UNLOCK",
-            ["ВЫБРОСИТЬ"] = "DISCARD",
-            ["УДАЛИТЬ"] = "DELETE",
-            ["НАДЕТЬ"] = "EQUIP",
-            ["СНЯТЬ"] = "UNEQUIP",
-            ["СНЯТЬ МОДУЛИ"] = "DISASSEMBLE",
-
-            // Character & Stash
-            ["СХРОН"] = "STASH",
-            ["СОРТИРОВКА"] = "SORT",
-            ["СТОЛ"] = "SORTING TABLE",
-            ["ОДЕТЬСЯ"] = "QUICK EQUIP",
-            ["СБРОСИТЬ"] = "UNEQUIP ALL",
-            ["СТРАХОВАТЬ"] = "INSURE",
-            ["ЗАСТРАХОВАТЬ ВСЁ"] = "INSURE ALL",
-            ["ЧИНИТЬ"] = "REPAIR",
-            ["ПОЧИНИТЬ ВСЁ"] = "REPAIR ALL",
-            ["ПОМЕТИТЬ МУСОР"] = "MARK JUNK",
-            ["ПРОДАТЬ МУСОР"] = "SELL JUNK",
-            ["УШИ"] = "EARPIECE",
-            ["ГОЛОВА"] = "HEADWEAR",
-            ["ЛИЦО"] = "FACE COVER",
-            ["ПОВЯЗКА"] = "ARMBAND",
-            ["ЖЕТОН"] = "DOGTAG",
-            ["БРОНЯ"] = "BODY ARMOR",
-            ["ГЛАЗА"] = "EYEWEAR",
-            ["НА РЕМНЕ"] = "ON SLING",
-            ["КОБУРА"] = "HOLSTER",
-            ["НА СПИНЕ"] = "ON BACK",
-            ["НОЖНЫ"] = "SCABBARD",
-            ["РАЗГРУЗКА"] = "TACTICAL RIG",
-            ["РЮКЗАК"] = "BACKPACK",
-            ["ПОДСУМОК"] = "POUCH",
-            ["КАРМАНЫ"] = "POCKETS",
-            ["СПЕЦ СЛОТЫ"] = "SPECIAL SLOTS",
-
-            // Hideout
-            ["ПОВТОРИТЬ КРАФТ"] = "REPEAT CRAFT",
-            ["ПОВТОРИТЬ КРАФТ ПО КОМНАТАМ"] = "REPEAT CRAFT BY STATIONS",
-            ["ЗАБРАТЬ ВСЁ"] = "GET ALL",
-            ["СЛОТЫ ФИЛЬТРОВ ДЛЯ ВОДЫ"] = "WATER FILTER SLOTS",
-            ["МАКС."] = "MAX",
-
-            // Quest FIR tooltip
-            ["НУЖЕН ДЛЯ КВЕСТОВ:"] = "NEEDED FOR QUESTS:",
-            ["(сейчас)"] = "(active)",
-            ["(будет)"] = "(upcoming)",
-            ["Передать"] = "Hand over",
-            ["Найти в рейде"] = "Find in raid",
-        };
     }
 }

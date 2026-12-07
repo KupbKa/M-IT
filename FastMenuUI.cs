@@ -171,18 +171,18 @@ namespace FastMenu
 
         public static void RecordRaidResult(JsonType.LocationSettings.Location? location, ExitStatus status, TimeSpan duration, Profile? raidProfile = null)
         {
-            string locName = location != null ? Loc.LocationName(location) : Loc.T("Неизвестно", "Unknown");
+            string locName = location != null ? Loc.LocationName(location) : Loc.Eft("Unknown");
             var (stLabel, stHex) = status switch
             {
-                ExitStatus.Survived => (Loc.Eft("Survived", "ВЫЖИЛ", "SURVIVED").ToUpperInvariant(), "#7CC850"),
-                ExitStatus.Killed => (Loc.Eft("Killed in Action", "ПОГИБ", "KILLED").ToUpperInvariant(), "#E05050"),
-                ExitStatus.Left => (Loc.Eft("Left the Action", "ПОКИНУЛ", "LEFT").ToUpperInvariant(), "#E0B848"),
-                ExitStatus.Runner => (Loc.Eft("Ran Through", "ПРОБЕЖКА", "RAN THROUGH").ToUpperInvariant(), "#E0B848"),
+                ExitStatus.Survived => (Loc.Eft("Survived").ToUpperInvariant(), "#7CC850"),
+                ExitStatus.Killed => (Loc.Eft("Killed in Action").ToUpperInvariant(), "#E05050"),
+                ExitStatus.Left => (Loc.Eft("Left the Action").ToUpperInvariant(), "#E0B848"),
+                ExitStatus.Runner => (Loc.Eft("Ran Through").ToUpperInvariant(), "#E0B848"),
                 ExitStatus.MissingInAction => (Loc.Eft("Missing in Action", "ПРОПАЛ БЕЗ ВЕСТИ", "MISSING IN ACTION").ToUpperInvariant(), "#E05050"),
                 ExitStatus.Transit => (Loc.T("ПЕРЕХОД", "TRANSIT"), "#7CC850"),
                 _ => (status.ToString(), "#E0C060")
             };
-            RaidHistory.Insert(0, $"[{DateTime.Now:HH:mm}]  {locName}  |  <color={stHex}>{stLabel}</color>  |  {Loc.T("Время", "Time")}: {duration:mm\\:ss}");
+            RaidHistory.Insert(0, $"[{DateTime.Now:HH:mm}]  {locName}  |  <color={stHex}>{stLabel}</color>  |  {Loc.Eft("TIMESTAMP")}: {duration:mm\\:ss}");
             if (RaidHistory.Count > 5) RaidHistory.RemoveRange(5, RaidHistory.Count - 5);
 
             var stats = raidProfile?.EftStats;
@@ -207,14 +207,14 @@ namespace FastMenu
                 string wp = !string.IsNullOrEmpty(stats.Aggressor.WeaponName) ? $" ({stats.Aggressor.WeaponName.Localized()})" : "";
                 string hitPart = stats.Aggressor.ColliderType switch
                 {
-                    EBodyPartColliderType.HeadCommon => Loc.Eft("Head", "Голова", "Head"),
+                    EBodyPartColliderType.HeadCommon => Loc.Eft("Head"),
                     EBodyPartColliderType.ParietalHead => Loc.T("Голова (темя)", "Head (top)"),
                     EBodyPartColliderType.Eyes => Loc.T("Голова (глаза)", "Head (eyes)"),
                     EBodyPartColliderType.Ears => Loc.T("Голова (уши)", "Head (ears)"),
                     EBodyPartColliderType.Jaw => Loc.T("Голова (челюсть)", "Head (jaw)"),
-                    EBodyPartColliderType.NeckFront or EBodyPartColliderType.NeckBack => Loc.T("Шея", "Neck"),
+                    EBodyPartColliderType.NeckFront or EBodyPartColliderType.NeckBack => Loc.Eft("neckfront"),
                     EBodyPartColliderType.SpineTop or EBodyPartColliderType.RibcageUp or EBodyPartColliderType.RibcageLow => Loc.Eft("Thorax", "Грудь", "Thorax"),
-                    EBodyPartColliderType.SpineDown or EBodyPartColliderType.Pelvis or EBodyPartColliderType.PelvisBack => Loc.Eft("Stomach", "Живот", "Stomach"),
+                    EBodyPartColliderType.SpineDown or EBodyPartColliderType.Pelvis or EBodyPartColliderType.PelvisBack => Loc.Eft("Stomach"),
                     EBodyPartColliderType.LeftUpperArm or EBodyPartColliderType.LeftForearm => Loc.Eft("Left arm", "Левая рука", "Left arm"),
                     EBodyPartColliderType.RightUpperArm or EBodyPartColliderType.RightForearm => Loc.Eft("Right arm", "Правая рука", "Right arm"),
                     EBodyPartColliderType.LeftThigh or EBodyPartColliderType.LeftCalf => Loc.Eft("Left leg", "Левая нога", "Left leg"),
@@ -241,7 +241,7 @@ namespace FastMenu
                         sumVictimDist += v.Distance;
                         victimDistCnt++;
                     }
-                    vLines.Add($"{v.Time:mm\\:ss} • {v.Name} • {Loc.T("Ур.", "Lv.")} {v.Level} • {v.Role} • {wName} • {v.Distance:0} {Loc.T("м", "m")} • {bPart}");
+                    vLines.Add($"{v.Time:mm\\:ss} • {v.Name} • {Loc.Eft("LVLKILLLIST")} {v.Level} • {v.Role} • {wName} • {v.Distance:0} {Loc.Eft("arena/Leaderboard/m")} • {bPart}");
                 }
             }
 
@@ -790,6 +790,23 @@ namespace FastMenu
         private string _statusText = Loc.T("Инициализация...", "Initializing...");
 
         private GameObject _mainRoot = null!;
+
+        internal static void SetDevViewportBounds(Vector2 anchorMin, Vector2 anchorMax)
+        {
+            if (_instance == null) return;
+            void Apply(GameObject? go)
+            {
+                if (go == null) return;
+                var rt = go.GetComponent<RectTransform>();
+                if (rt == null) return;
+                rt.anchorMin = anchorMin;
+                rt.anchorMax = anchorMax;
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+            }
+            Apply(_instance._mainRoot);
+            Apply(_instance._loadingRoot);
+        }
         private GameObject? _raidBannerGo;
         private TextMeshProUGUI? _raidBannerText;
         private GameObject _exitConfirmPopup = null!;
@@ -909,7 +926,6 @@ namespace FastMenu
         private bool _fikaWaitForFriendsThisRaid;
         private bool _fikaStartTriggeredThisRaid;
         private int _fikaHostWaitMode; // 0 = Auto (wait if other players online), 1 = Always wait, 2 = Solo auto-start
-        private GameObject? _fikaHostControlsGo;
         private Button? _fikaWaitToggleBtn;
         private TextMeshProUGUI? _fikaWaitToggleTxt;
         private Image? _fikaWaitToggleImg;
@@ -1009,8 +1025,6 @@ namespace FastMenu
                 _instance._fikaStartTriggeredThisRaid = false;
                 if (!isTransit)
                     _instance._fikaCurrentRoleIsClient = false;
-                if (_instance._fikaHostControlsGo != null)
-                    _instance._fikaHostControlsGo.SetActive(false);
                 if (_instance._fikaLoadingRootStartBtn != null)
                     _instance._fikaLoadingRootStartBtn.gameObject.SetActive(false);
             }
@@ -1251,7 +1265,7 @@ namespace FastMenu
 
         private string GetLocalizedMapName(string locId)
         {
-            if (string.IsNullOrEmpty(locId)) return Loc.T("Карта", "Map");
+            if (string.IsNullOrEmpty(locId)) return Loc.Eft("MAP");
             try
             {
                 var session = _menuOp != null
@@ -1745,7 +1759,7 @@ namespace FastMenu
             }
             catch { }
             string msg = Loc.T("СИНХРОНИЗАЦИЯ ПРОФИЛЯ\nПЕРЕД ВХОДОМ В РЕЙД...", "SYNCING PROFILE\nBEFORE ENTERING RAID...");
-            foreach (var key in new[] { "ПЕРСОНАЖ", "СХРОН", "ТОРГОВЦЫ", "БАРАХОЛКА", "УБЕЖИЩЕ", "КВЕСТЫ", "СБОРКИ", "СОРТ. СТОЛ" })
+            foreach (var key in new[] { "ПЕРСОНАЖ", "СХРОН", "ТОРГОВЦЫ", "БАРАХОЛКА", "УБЕЖИЩЕ", "КВЕСТЫ", "СБОРКИ", "СООБЩЕНИЯ", "СОРТ. СТОЛ" })
                 SetSectionLock(key, true, msg);
             if (_instance._raidBannerText != null)
                 _instance._raidBannerText.text = Loc.T("СИНХРОНИЗАЦИЯ ПРОФИЛЯ...", "SYNCING PROFILE...");
@@ -1772,7 +1786,7 @@ namespace FastMenu
                     if (ui._loadingPlayersText != null)
                         ui._loadingPlayersText.text = string.Join("\n", playerNames.Select(n => $"• {n}"));
                 }
-                UpdateLoadingProgress(IsTransitLoading ? Loc.T("ПЕРЕХОД НА ЛОКАЦИЮ...", "TRANSITING TO LOCATION...") : Loc.T("ЗАГРУЗКА КАРТЫ...", "LOADING MAP..."), IsTransitLoading ? 0.35f : 0.12f);
+                UpdateLoadingProgress(IsTransitLoading ? Loc.T("ПЕРЕХОД НА ЛОКАЦИЮ...", "TRANSITING TO LOCATION...") : Loc.Eft("Map loading..."), IsTransitLoading ? 0.35f : 0.12f);
                 return;
             }
 
@@ -1846,7 +1860,7 @@ namespace FastMenu
             if (IsTransitLoading || !FastMenuPlugin.WorkWithProfileDuringLoading.Value)
             {
                 float p = progress.HasValue ? Mathf.Max(_instance._targetProgress, Mathf.Clamp01(progress.Value)) : Mathf.Min(0.95f, _instance._targetProgress + 0.12f);
-                UpdateLoadingProgress(string.IsNullOrEmpty(status) ? (IsTransitLoading ? Loc.T("ПЕРЕХОД НА ЛОКАЦИЮ...", "TRANSITING TO LOCATION...") : Loc.T("ЗАГРУЗКА КАРТЫ...", "LOADING MAP...")) : status, p);
+                UpdateLoadingProgress(string.IsNullOrEmpty(status) ? (IsTransitLoading ? Loc.T("ПЕРЕХОД НА ЛОКАЦИЮ...", "TRANSITING TO LOCATION...") : Loc.Eft("Map loading...")) : status, p);
                 return;
             }
             bool changed = !string.IsNullOrEmpty(status) && status != _instance._statusText;
@@ -2452,7 +2466,7 @@ namespace FastMenu
                 if (tmp.text.IndexOf("SPT", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     tmp.text.IndexOf("LOCAL", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    tmp.fontSize = 8.5f;
+                    tmp.fontSize = 12f;
                 }
             }
         }
@@ -2582,7 +2596,7 @@ namespace FastMenu
                         _startRaidBtnImg.color = new Color(0.18f, 0.18f, 0.19f, 0.9f);
                     if (_startRaidBtnTxt != null)
                     {
-                        _startRaidBtnTxt.text = Loc.T("ЗАГРУЗКА...", "LOADING...");
+                        _startRaidBtnTxt.text = Loc.Eft("Loading...");
                         _startRaidBtnTxt.color = TextDim;
                     }
                     if (_startRaidHover != null)
@@ -2619,7 +2633,7 @@ namespace FastMenu
                         string labsTitle = Loc.Eft("laboratory Name", "Лаборатория", "The Lab");
                         _mapBtnText.text = labsHasKey
                             ? labsTitle
-                            : $"{labsTitle}\n<size=9><color=#E05050>{Loc.T("нет ключа доступа", "no access keycard")}</color></size>";
+                            : $"{labsTitle}\n<size=12><color=#E05050>{Loc.T("нет ключа доступа", "no access keycard")}</color></size>";
                     }
                     bool dimBtn = scavBlocked || readyBlocked || sortingBlocked || labsBlocked || weaponBlocked;
                     _startRaidBtn.interactable = !scavBlocked && !sortingBlocked && !labsBlocked && !weaponBlocked;
@@ -2641,9 +2655,24 @@ namespace FastMenu
                         }
                         else
                         {
-                            _startRaidHover.Text = weaponBlocked ? weaponBlockErr
+                            string baseWarn = weaponBlocked ? weaponBlockErr
                                 : labsBlocked ? Loc.T("Нет ключ-карты доступа в TerraGroup Labs", "Missing TerraGroup Labs access keycard")
                                 : sortingBlocked ? Loc.T("В сортировочном столе лежат предметы", "Sorting table contains items") : "";
+
+                            var qRaidCont = CustomDragState.InvController?.Inventory?.QuestRaidItems;
+                            if (qRaidCont != null)
+                            {
+                                var qItems = qRaidCont.GetAllItems().Where(i => i != null && i != qRaidCont).ToList();
+                                if (qItems.Count > 0)
+                                {
+                                    string qNames = string.Join(", ", qItems.Select(Loc.ItemShortName));
+                                    string qWarn = Loc.T(
+                                        $"<color=#FF4848>⚠ В инвентаре квестовых предметов с собой: {qNames}</color>",
+                                        $"<color=#FF4848>⚠ Quest items in in-raid quest inventory: {qNames}</color>");
+                                    baseWarn = string.IsNullOrEmpty(baseWarn) ? qWarn : $"{baseWarn}\n{qWarn}";
+                                }
+                            }
+                            _startRaidHover.Text = baseWarn;
                         }
                     }
                 }
@@ -2663,22 +2692,15 @@ namespace FastMenu
                     double tHideout = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
 
                     double tQuests = 0;
-                    double tSellJunk = 0;
                     if (scanHeavy)
                     {
                         double q0 = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
                         _cachedQuestNavCounts = CustomQuestsView.GetNavCounts(CustomDragState.QuestController, CustomDragState.InvController);
                         if (bSw != null) tQuests = bSw.Elapsed.TotalMilliseconds - q0;
-
-                        double s0 = bSw != null ? bSw.Elapsed.TotalMilliseconds : 0;
                         _blinkSortingTable = CustomSortingTableView.HasItems(CustomDragState.InvController);
-                        _cachedSellJunkCount = FastMenuWidgets.CountMarkedForSaleInInventory(CustomDragState.InvController);
-                        if (bSw != null) tSellJunk = bSw.Elapsed.TotalMilliseconds - s0;
                     }
                     var (qAvail, qHand, qFin) = _cachedQuestNavCounts;
                     _blinkQuests = qAvail > 0 || qHand > 0 || qFin > 0;
-                    int jCnt = _cachedSellJunkCount;
-                    _blinkSellJunk = jCnt > 0;
 
                     if (_hideoutBlinkHover != null)
                         _hideoutBlinkHover.Text = _blinkHideout ? CustomHideoutView.GetReadyProductionTooltip(CustomDragState.EftSession) : "";
@@ -2719,7 +2741,7 @@ namespace FastMenu
                         var rf = CustomDragState.EftSession?.RagFair;
                         if (rf != null && rf.MaxOffersCount > 0)
                         {
-                            _ragfairSlotsTxt.text = $"{rf.MyOffersCount}/{rf.MaxOffersCount}";
+                            _ragfairSlotsTxt.text = rf.MyOffersCount.ToString();
                             _ragfairSlotsTxt.gameObject.SetActive(true);
                         }
                         else
@@ -2737,14 +2759,9 @@ namespace FastMenu
                         _hideoutReadyTxt.text = hCnt > 0 ? hCnt.ToString() : "";
                         _hideoutReadyTxt.gameObject.SetActive(hCnt > 0);
                     }
-                    if (_sellJunkCntTxt != null)
-                    {
-                        _sellJunkCntTxt.text = jCnt > 0 ? jCnt.ToString() : "";
-                        _sellJunkCntTxt.gameObject.SetActive(jCnt > 0);
-                    }
                     _customHideoutView?.CheckAndCompleteFinishedUpgrades();
                     if (bSw != null)
-                        blinkBreakdown = $"Hideout={tHideout:F2}ms Quests={tQuests:F2}ms SellJunk={tSellJunk:F2}ms Msg={tMsg:F2}ms TotalBlink={bSw.Elapsed.TotalMilliseconds:F2}ms";
+                        blinkBreakdown = $"Hideout={tHideout:F2}ms Quests={tQuests:F2}ms Msg={tMsg:F2}ms TotalBlink={bSw.Elapsed.TotalMilliseconds:F2}ms";
                 }
 
                 if (_moneyDirty && _boundStashForMoney != null)
@@ -2883,11 +2900,10 @@ namespace FastMenu
                 if (_raidBannerText != null)
                 {
                     string pSummary = playersProg.Count > 1
-                        ? $"\n<size=9.5>{string.Join(" | ", playersProg.Select(p => $"{p.Nick}:{Mathf.RoundToInt(p.Pct)}%"))}</size>"
+                        ? $"\n<size=12>{string.Join(" | ", playersProg.Select(p => $"{p.Nick}:{Mathf.RoundToInt(p.Pct)}%"))}</size>"
                         : "";
                     _raidBannerText.text = $"<color=#78E068>{Loc.T("КАРТА ГОТОВА", "MAP READY")}</color>{pSummary}";
                 }
-                if (_fikaHostControlsGo != null) _fikaHostControlsGo.SetActive(true);
                 if (_fikaWaitToggleBtn != null) _fikaWaitToggleBtn.gameObject.SetActive(false);
                 if (_fikaLaunchNowBtn != null)
                 {
@@ -2909,7 +2925,6 @@ namespace FastMenu
                 _statusText = Loc.T("ОЖИДАНИЕ ЗАПУСКА ХОСТОМ...", "WAITING FOR HOST TO START...");
                 if (_raidBannerText != null)
                     _raidBannerText.text = $"<color=#78E068>{Loc.T("ЖДЁМ СТАРТА ХОСТА", "WAITING FOR HOST")}</color>";
-                if (_fikaHostControlsGo != null) _fikaHostControlsGo.SetActive(true);
                 if (_fikaWaitToggleBtn != null) _fikaWaitToggleBtn.gameObject.SetActive(false);
                 if (_fikaLaunchNowBtn != null)
                 {
@@ -2932,9 +2947,7 @@ namespace FastMenu
             _canvas.sortingOrder = 50;
 
             var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
+            FastMenuWidgets.ApplyAdaptiveCanvasScale(scaler);
 
             gameObject.AddComponent<GraphicRaycaster>();
             RefreshFont();
@@ -3255,7 +3268,12 @@ namespace FastMenu
                     if (_customSortingTableView != null && _customSortingTableView.gameObject.activeInHierarchy)
                         _customSortingTableView.Refresh();
                     _customTradersView?.RefreshTraderStatusUI();
-                    _customQuestsView?.RefreshTraderReputationBadges();
+                    if (_customQuestsView != null && _customQuestsView.gameObject.activeInHierarchy)
+                        _customQuestsView.Refresh(force: true);
+                    else
+                        _customQuestsView?.RefreshTraderReputationBadges();
+                    if (_customBuildsView != null && _customBuildsView.gameObject.activeInHierarchy)
+                        _customBuildsView.Refresh();
                     _customQuickSlots?.Refresh();
                     UpdateMoneyDisplay(stash);
                 };
@@ -3277,6 +3295,7 @@ namespace FastMenu
                     invController.RemoveItemEvent += _ => OnInvMutated();
                     invController.RefreshItemEvent += _ => OnInvMutated();
                 }
+                RefreshSellJunkBadgeNow();
             }
             catch (Exception ex)
             {
@@ -3292,7 +3311,22 @@ namespace FastMenu
         {
             if (_instance == null) return;
             _instance._navScanDirty = true;
-            _instance._nextBlinkCheckAt = Math.Min(_instance._nextBlinkCheckAt, Time.unscaledTime + 0.35f);
+            _instance._nextBlinkCheckAt = 0f;
+        }
+
+        public static void RefreshSellJunkBadgeNow()
+        {
+            if (_instance == null) return;
+            int jCnt = FastMenuWidgets.CountMarkedForSaleInInventory(CustomDragState.InvController);
+            _instance._cachedSellJunkCount = jCnt;
+            _instance._blinkSellJunk = jCnt > 0;
+            if (_instance._sellJunkCntTxt != null)
+            {
+                _instance._sellJunkCntTxt.text = jCnt > 0 ? jCnt.ToString() : "";
+                _instance._sellJunkCntTxt.gameObject.SetActive(jCnt > 0);
+            }
+            if (_instance._sellJunkBlinkHover != null)
+                _instance._sellJunkBlinkHover.Text = _instance._blinkSellJunk ? Loc.T("<color=#E0C060>Продать мусор:</color>\nВ схроне есть отмеченные на продажу предметы (F)", "<color=#E0C060>Sell Junk:</color>\nStash has items marked for sale (F)") : "";
         }
         private bool _moneyDirty;
         private Stash? _boundStashForMoney;
@@ -3388,7 +3422,7 @@ namespace FastMenu
 
         private TextMeshProUGUI CreateNavBadgeLabel(Transform parent, Vector2 min, Vector2 max, TextAlignmentOptions align, Color color)
         {
-            var t = FastMenuWidgets.CreateText(parent, _tarkovFont, "", 9.5f, min, max, align, color);
+            var t = FastMenuWidgets.CreateText(parent, _tarkovFont, "", 12f, min, max, align, color);
             t.fontStyle = FontStyles.Bold;
             t.raycastTarget = false;
             t.gameObject.SetActive(false);
@@ -3451,7 +3485,7 @@ namespace FastMenu
             _sellJunkBlinkHover.Font = _tarkovFont;
             _sellJunkToRagfair = PlayerPrefs.GetInt("FastMenu_SellJunkRagfair", 0) == 1;
             _sellJunkRagfairChkBtn = CreateNavButton(leftRow.transform, _sellJunkToRagfair ? Loc.T("☑ Барах.", "☑ Flea") : Loc.T("☐ Барах.", "☐ Flea"), 64f,
-                _sellJunkToRagfair ? BtnPlay : BtnNormal,
+                BtnNormal,
                 _sellJunkToRagfair ? FastMenuWidgets.TextGreen : TextDim,
                 ToggleSellJunkToRagfair);
             _sellJunkRagfairHover = _sellJunkRagfairChkBtn.gameObject.AddComponent<HideoutReqHover>();
@@ -3514,7 +3548,7 @@ namespace FastMenu
             _startRaidHover.CanvasRoot = transform;
             _startRaidHover.Font = _tarkovFont;
             _startRaidHover.Text = "";
-            _bgStatusText = CreateText(rightRow.transform, "", 11f, Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+            _bgStatusText = CreateText(rightRow.transform, "", 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
             var bgsle = _bgStatusText.gameObject.AddComponent<LayoutElement>();
             bgsle.preferredWidth = 128f;
             bgsle.minWidth = 116f;
@@ -3535,12 +3569,12 @@ namespace FastMenu
             "КВЕСТЫ" => Loc.Eft("QUESTS", "КВЕСТЫ", "QUESTS"),
             "ТОРГОВЦЫ" => Loc.Eft("TRADING", "ТОРГОВЦЫ", "TRADING"),
             "БАРАХОЛКА" => Loc.Eft("FLEA MARKET", "БАРАХОЛКА", "FLEA MARKET"),
-            "СБОРКИ" => Loc.Eft("PRESETS", "СБОРКИ", "PRESETS"),
-            "УБЕЖИЩЕ" => Loc.Eft("HIDEOUT", "УБЕЖИЩЕ", "HIDEOUT"),
+            "СБОРКИ" => Loc.Eft("PRESETS"),
+            "УБЕЖИЩЕ" => Loc.Eft("HIDEOUT"),
             "СООБЩЕНИЯ" => Loc.Eft("MESSAGES", "СООБЩЕНИЯ", "MESSAGES"),
-            "НАСТРОЙКИ" => Loc.Eft("SETTINGS", "НАСТРОЙКИ", "SETTINGS"),
-            "СОРТ. СТОЛ" => Loc.T("СОРТ. СТОЛ", "SORT TABLE"),
-            "КАРТА" => Loc.T("КАРТА", "MAP"),
+            "НАСТРОЙКИ" => Loc.Eft("SETTINGS"),
+            "СОРТ. СТОЛ" => Loc.Eft("UI/Inventory/SortTableButtonCaption"),
+            "КАРТА" => Loc.Eft("MAP"),
             _ => key
         };
 
@@ -3581,9 +3615,9 @@ namespace FastMenu
                 if (btns.Length >= 2)
                 {
                     var yTxt = btns[0].GetComponentInChildren<TextMeshProUGUI>();
-                    if (yTxt != null) yTxt.text = Loc.Eft("Yes", "ДА", "YES");
+                    if (yTxt != null) yTxt.text = Loc.Eft("Yes");
                     var nTxt = btns[1].GetComponentInChildren<TextMeshProUGUI>();
-                    if (nTxt != null) nTxt.text = Loc.Eft("No", "НЕТ", "NO");
+                    if (nTxt != null) nTxt.text = Loc.Eft("No");
                 }
             }
 
@@ -3617,7 +3651,7 @@ namespace FastMenu
                     txt.color = _sellJunkToRagfair ? FastMenuWidgets.TextGreen : TextDim;
                 }
                 var img = _sellJunkRagfairChkBtn.GetComponent<Image>();
-                if (img != null) img.color = _sellJunkToRagfair ? BtnPlay : BtnNormal;
+                if (img != null) img.color = BtnNormal;
             }
         }
 
@@ -3640,16 +3674,24 @@ namespace FastMenu
                     return;
                 }
                 bool anyUnmarked = false;
-                var marked = new List<string>();
+                var rawMarked = new List<Item>();
                 foreach (var it in stash.GetAllItems())
                 {
                     if (it == null || it == stash || !FastMenuWidgets.IsMarkedForSale(it.Id)) continue;
                     if (CustomTradersView.IsItemSoldOrPending(it.Id)) continue;
-                    if (it is CompoundItem ci && ci.Grids != null && ci.Grids.Any(g => g != null && g.Items.Any())) continue;
+                    rawMarked.Add(it);
+                }
+                var expanded = CustomDragState.ExpandNestedItemsBottomUp(rawMarked);
+                var marked = new List<string>();
+                foreach (var it in expanded)
+                {
                     if (!it.CanSellOnRagfair)
                     {
-                        FastMenuWidgets.UnmarkForSale(it.Id);
-                        anyUnmarked = true;
+                        if (FastMenuWidgets.IsMarkedForSale(it.Id))
+                        {
+                            FastMenuWidgets.UnmarkForSale(it.Id);
+                            anyUnmarked = true;
+                        }
                         continue;
                     }
                     marked.Add(it.Id);
@@ -3921,7 +3963,7 @@ namespace FastMenu
                     if (tarkovApp != null && recMethod != null)
                     {
                         var scavProf = recSession?.AllProfiles?.FirstOrDefault(p => p?.Info != null && p.Info.Side == EPlayerSide.Savage);
-                        string nick = recSession?.Profile?.Info?.Nickname ?? Loc.T("Игрок", "Player");
+                        string nick = recSession?.Profile?.Info?.Nickname ?? Loc.Eft("Player");
                         ShowRaidLoadingScreen(new List<string> { nick });
                         var task = recMethod.Invoke(tarkovApp, new object?[]
                         {
@@ -4169,7 +4211,7 @@ namespace FastMenu
         private void ShowCustomGroupInvitePopup(EFT.GroupInvite invite)
         {
             if (_groupInvitePopup != null) Destroy(_groupInvitePopup);
-            string senderNick = invite.FromProfile?.Info?.Nickname ?? invite.From ?? Loc.T("Игрок", "Player");
+            string senderNick = invite.FromProfile?.Info?.Nickname ?? invite.From ?? Loc.Eft("Player");
             int senderLv = invite.FromProfile?.Info?.Level ?? 0;
             string lvPart = senderLv > 0 ? Loc.T($" (Ур. {senderLv})", $" (Lv. {senderLv})") : "";
 
@@ -4449,7 +4491,7 @@ namespace FastMenu
                 var body = CreateRect("Body", iconGo.transform, new Vector2(0.20f, 0.14f), new Vector2(0.80f, 0.48f), iconColor);
                 body.GetComponent<Image>().raycastTarget = false;
 
-                var leaderMark = CreateText(iconGo.transform, slotIdx == 0 ? "★" : "", 9f, Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft,
+                var leaderMark = CreateText(iconGo.transform, slotIdx == 0 ? "★" : "", 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft,
                     FastMenuWidgets.TextGold);
                 leaderMark.raycastTarget = false;
 
@@ -4583,7 +4625,7 @@ namespace FastMenu
             {
                 string noKeyStr = Loc.T("нет ключа доступа", "no access keycard");
                 string label = (isLabs && !hasLabsKey)
-                    ? $"{baseLabel}\n<size=9><color=#E05050>{noKeyStr}</color></size>"
+                    ? $"{baseLabel}\n<size=12><color=#E05050>{noKeyStr}</color></size>"
                     : baseLabel;
 
                 CreateDropdownRow(_mapDropdown.transform, label, true, () =>
@@ -4600,7 +4642,7 @@ namespace FastMenu
                     {
                         _mapBtnText.enableWordWrapping = true;
                         _mapBtnText.text = (isLabs && !HasLabsKeycardInEquipment(CustomDragState.InvController))
-                            ? $"{baseLabel}\n<size=9><color=#E05050>{noKeyStr}</color></size>"
+                            ? $"{baseLabel}\n<size=12><color=#E05050>{noKeyStr}</color></size>"
                             : baseLabel;
                     }
                     _mapDropdown.SetActive(false);
@@ -4785,7 +4827,7 @@ namespace FastMenu
                         var capturedLob = lob;
                         string mapName = GetLocalizedMapName(lob.Location);
                         string sideStr = lob.Side == ESideType.Savage ? Loc.Eft("Savage", "Дикий", "Scav") : Loc.Eft("PMC", "ЧВК", "PMC");
-                        string timeStr = lob.Time == EDateTime.CURR ? Loc.T("День", "Day") : Loc.T("Ночь", "Night");
+                        string timeStr = lob.Time == EDateTime.CURR ? Loc.Eft("Day") : Loc.T("Ночь", "Night");
                         bool canJoinNew = lob.Status == 2;
                         bool canRejoin = lob.Status == 1 && lob.LocalPlayerInRaid && !lob.LocalPlayerDied;
 
@@ -4831,7 +4873,7 @@ namespace FastMenu
                         4 => Loc.T("на барахолке", "on flea market"),
                         _ => Loc.T("в меню", "in menu")
                     };
-                    CreateDropdownRow(_friendsDropdown.transform, $"• {pl.Nickname} ({Loc.T("Ур.", "Lv.")}{pl.Level}) — {actStr}", false, null);
+                    CreateDropdownRow(_friendsDropdown.transform, $"• {pl.Nickname} ({Loc.Eft("LVLKILLLIST")}{pl.Level}) — {actStr}", false, null);
                     onlineShown++;
                 }
                 if (onlineShown == 0)
@@ -4918,7 +4960,7 @@ namespace FastMenu
                     string nick = rp.Info?.Nickname ?? rp.AccountId;
                     int lv = rp.Info?.Level ?? 1;
                     var captured = rp;
-                    CreateDropdownRow(_friendsDropdown.transform, $"+ {nick} ({Loc.T("Ур.", "Lv.")}{lv})", true, () =>
+                    CreateDropdownRow(_friendsDropdown.transform, $"+ {nick} ({Loc.Eft("LVLKILLLIST")}{lv})", true, () =>
                     {
                         _playersCtrl.SendInvite(captured, true, () => ShowBottomRightToast(Loc.T($"Приглашение отправлено: {nick}", $"Invite sent: {nick}")));
                         _friendsDropdown.SetActive(false);
@@ -4934,7 +4976,7 @@ namespace FastMenu
                     if (f == null || !shownAids.Add(f.Id)) continue;
                     string nick = string.IsNullOrEmpty(f.LocalizedNickname) ? f.Id : f.LocalizedNickname;
                     string fid = f.Id;
-                    CreateDropdownRow(_friendsDropdown.transform, $"+ {nick} ({Loc.T("друг", "friend")})", true, () =>
+                    CreateDropdownRow(_friendsDropdown.transform, $"+ {nick} ({Loc.Eft("friend")})", true, () =>
                     {
                         _playersCtrl?.SendInvite(fid, true, () => ShowBottomRightToast(Loc.T($"Приглашение отправлено: {nick}", $"Invite sent: {nick}")));
                         _friendsDropdown.SetActive(false);
@@ -4980,7 +5022,7 @@ namespace FastMenu
                 new Vector2(0.905f, 0.902f), new Vector2(0.996f, 0.952f),
                 new Color(0.06f, 0.065f, 0.07f, 0.99f), BorderOlive);
 
-            CreateButton(_exitConfirmPopup.transform, Loc.Eft("Yes", "ДА", "YES"), new Vector2(0.04f, 0.12f), new Vector2(0.48f, 0.88f),
+            CreateButton(_exitConfirmPopup.transform, Loc.Eft("Yes"), new Vector2(0.04f, 0.12f), new Vector2(0.48f, 0.88f),
                 new Color(0.34f, 0.12f, 0.11f, 1f), TextBeige, async () =>
                 {
                     FastMenuPlugin.Log.LogInfo("Exiting game via M&IT.");
@@ -4995,7 +5037,7 @@ namespace FastMenu
                     Application.Quit();
                 });
 
-            CreateButton(_exitConfirmPopup.transform, Loc.Eft("No", "НЕТ", "NO"), new Vector2(0.52f, 0.12f), new Vector2(0.96f, 0.88f),
+            CreateButton(_exitConfirmPopup.transform, Loc.Eft("No"), new Vector2(0.52f, 0.12f), new Vector2(0.96f, 0.88f),
                 BtnNormal, TextBeige, () => _exitConfirmPopup.SetActive(false));
 
             _exitConfirmPopup.transform.SetAsLastSibling();
@@ -5029,9 +5071,9 @@ namespace FastMenu
             areaRt.offsetMin = new Vector2(6f, 2f);
             areaRt.offsetMax = new Vector2(-6f, -2f);
 
-            var ph = CreateText(textArea.transform, Loc.T("Поиск...", "Search..."), 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
+            var ph = CreateText(textArea.transform, Loc.T("Поиск...", "Search..."), 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
             ph.raycastTarget = false;
-            var txt = CreateText(textArea.transform, "", 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextBeige);
+            var txt = CreateText(textArea.transform, "", 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextBeige);
             txt.raycastTarget = false;
 
             input.targetGraphic = searchBox.GetComponent<Image>();

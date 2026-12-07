@@ -41,6 +41,8 @@ namespace FastMenu
         private int _armorClassFilter;
         private bool _fullConditionOnly;
         private Image? _fullCondBtnImg;
+        private bool _hideLockedOffers;
+        private Image? _hideLockedBtnImg;
         private readonly Dictionary<int, Image> _armorFilterImgs = new();
         private List<EFT.UI.Ragfair.Offer> _lastMatchedOffers = new();
         private bool _showingMyOffers;
@@ -264,7 +266,7 @@ namespace FastMenu
                 new Vector2(0.005f, 0.05f), new Vector2(0.068f, 0.95f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
             _repText.enableAutoSizing = true;
-            _repText.fontSizeMin = 10f;
+            _repText.fontSizeMin = 12f;
             _repText.fontSizeMax = 14f;
 
             var searchBox = FastMenuWidgets.CreatePanel("SearchBox", topBar.transform,
@@ -327,7 +329,7 @@ namespace FastMenu
             _myOffersBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, "0/3", 14.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowMyOffers);
             _myOffersBtnTxt = _myOffersBtn.GetComponentInChildren<TextMeshProUGUI>();
-            if (_myOffersBtnTxt != null) { _myOffersBtnTxt.enableAutoSizing = true; _myOffersBtnTxt.fontSizeMin = 10f; _myOffersBtnTxt.fontSizeMax = 14.5f; }
+            if (_myOffersBtnTxt != null) { _myOffersBtnTxt.enableAutoSizing = true; _myOffersBtnTxt.fontSizeMin = 12f; _myOffersBtnTxt.fontSizeMax = 14.5f; }
             var mbrt = _myOffersBtn.GetComponent<RectTransform>();
             mbrt.anchorMin = new Vector2(0.335f, 0.12f);
             mbrt.anchorMax = new Vector2(0.395f, 0.88f);
@@ -355,7 +357,7 @@ namespace FastMenu
                     else _ = RefreshReturnedItemsBadgeAsync();
                 });
             _collectAllBtnTxt = _collectAllBtn.GetComponentInChildren<TextMeshProUGUI>();
-            if (_collectAllBtnTxt != null) { _collectAllBtnTxt.enableAutoSizing = true; _collectAllBtnTxt.fontSizeMin = 9.5f; _collectAllBtnTxt.fontSizeMax = 13f; }
+            if (_collectAllBtnTxt != null) { _collectAllBtnTxt.enableAutoSizing = true; _collectAllBtnTxt.fontSizeMin = 12f; _collectAllBtnTxt.fontSizeMax = 13f; }
             var cabrt = _collectAllBtn.GetComponent<RectTransform>();
             cabrt.anchorMin = new Vector2(0.398f, 0.12f);
             cabrt.anchorMax = new Vector2(0.478f, 0.88f);
@@ -379,7 +381,7 @@ namespace FastMenu
             for (int cls = 0; cls <= 6; cls++)
             {
                 int capturedCls = cls;
-                var ab = FastMenuWidgets.CreateButton(armorRow.transform, _font, Loc.T($"Кл.{cls}", $"Cl.{cls}"), 9f,
+                var ab = FastMenuWidgets.CreateButton(armorRow.transform, _font, Loc.T($"Кл.{cls}", $"Cl.{cls}"), 12f,
                     cls == _armorClassFilter ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     FastMenuWidgets.TextBeige, () =>
                     {
@@ -413,21 +415,47 @@ namespace FastMenu
                     }
                 });
             var fcTxt = fullCondBtn.GetComponentInChildren<TextMeshProUGUI>();
-            if (fcTxt != null) { fcTxt.enableAutoSizing = true; fcTxt.fontSizeMin = 10f; fcTxt.fontSizeMax = 13.5f; }
+            if (fcTxt != null) { fcTxt.enableAutoSizing = true; fcTxt.fontSizeMin = 12f; fcTxt.fontSizeMax = 13.5f; }
             _fullCondBtnImg = fullCondBtn.GetComponent<Image>();
+            _fullConditionOnly = false;
+            _hideLockedOffers = PlayerPrefs.GetInt("FastMenu_RagfairHideLockedV2", 1) == 1;
             var fcrt = fullCondBtn.GetComponent<RectTransform>();
-            fcrt.anchorMin = new Vector2(0.628f, 0.14f);
-            fcrt.anchorMax = new Vector2(0.668f, 0.86f);
+            fcrt.anchorMin = new Vector2(0.618f, 0.14f);
+            fcrt.anchorMax = new Vector2(0.654f, 0.86f);
             fcrt.offsetMin = Vector2.zero;
             fcrt.offsetMax = Vector2.zero;
+
+            var hideLockedBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("СКРЫТЬ", "HIDE"), 12f,
+                _hideLockedOffers ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                FastMenuWidgets.TextGold, () =>
+                {
+                    _hideLockedOffers = !_hideLockedOffers;
+                    PlayerPrefs.SetInt("FastMenu_RagfairHideLockedV2", _hideLockedOffers ? 1 : 0);
+                    PlayerPrefs.Save();
+                    if (_hideLockedBtnImg != null)
+                        _hideLockedBtnImg.color = _hideLockedOffers ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                    ApplyArmorFilterAndRender();
+                });
+            var hlTxt = hideLockedBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (hlTxt != null) { hlTxt.enableAutoSizing = true; hlTxt.fontSizeMin = 12f; hlTxt.fontSizeMax = 12f; }
+            _hideLockedBtnImg = hideLockedBtn.GetComponent<Image>();
+            var hlrt = hideLockedBtn.GetComponent<RectTransform>();
+            hlrt.anchorMin = new Vector2(0.657f, 0.14f);
+            hlrt.anchorMax = new Vector2(0.715f, 0.86f);
+            hlrt.offsetMin = Vector2.zero;
+            hlrt.offsetMax = Vector2.zero;
+            var hlHov = hideLockedBtn.gameObject.AddComponent<HideoutReqHover>();
+            hlHov.CanvasRoot = transform.root;
+            hlHov.Font = _font;
+            hlHov.Text = Loc.T("Скрыть / показать недоступные предметы (закрытые уровнем, лояльностью или квестом)", "Hide / show unavailable offers (locked by level, loyalty, or quest)");
 
             UpdateMyOffersButton();
 
             _statusText = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Выберите раздел или введите поиск", "Select a category or enter a search"), 13.5f,
-                new Vector2(0.672f, 0f), new Vector2(0.852f, 1f),
+                new Vector2(0.719f, 0f), new Vector2(0.852f, 1f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextDim);
             _statusText.enableAutoSizing = true;
-            _statusText.fontSizeMin = 10f;
+            _statusText.fontSizeMin = 12f;
             _statusText.fontSizeMax = 13.5f;
 
             _prevBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, "← 100", 14f,
@@ -495,11 +523,25 @@ namespace FastMenu
                 var group = CustomDragState.DraggedGroup.Where(i => i != null).ToList();
                 CustomDragState.EndDrag();
                 CustomDragState.ClearSelection();
-                int added = EnqueueJunkForRagfairAutoSell(group.Select(i => i.Id));
+                var expanded = CustomDragState.ExpandNestedItemsBottomUp(group).Where(i => i.CanSellOnRagfair).ToList();
+                int added = EnqueueJunkForRagfairAutoSell(expanded.Select(i => i.Id));
                 if (added > 0)
                 {
                     _nextAutoSellTick = 0f;
-                    FastMenuUI.ShowBottomRightToast(Loc.T($"В очередь барахолки добавлено: {added} предм.", $"Queued for Flea Market: {added} items"));
+                    FastMenuUI.ShowBottomRightToast(Loc.T($"В очередь барахолки добавлено: {added} предм. (мин. цена -1 ₽)", $"Queued for Flea Market: {added} items (min price -1 ₽)"));
+                    _ = ProcessAutoSellQueueTickAsync(CustomDragState.EftSession, CustomDragState.InvController, msg => FastMenuUI.ShowBottomRightToast(msg));
+                }
+                return;
+            }
+            if (CustomDragState.HasNestedItems(dragged))
+            {
+                CustomDragState.EndDrag();
+                var expanded = CustomDragState.ExpandNestedItemsBottomUp(new[] { dragged }).Where(i => i.CanSellOnRagfair).ToList();
+                int added = EnqueueJunkForRagfairAutoSell(expanded.Select(i => i.Id));
+                if (added > 0)
+                {
+                    _nextAutoSellTick = 0f;
+                    FastMenuUI.ShowBottomRightToast(Loc.T($"В очередь барахолки добавлено: {added} предм. (мин. цена -1 ₽)", $"Queued for Flea Market: {added} items (min price -1 ₽)"));
                     _ = ProcessAutoSellQueueTickAsync(CustomDragState.EftSession, CustomDragState.InvController, msg => FastMenuUI.ShowBottomRightToast(msg));
                 }
                 return;
@@ -672,8 +714,8 @@ namespace FastMenu
                         break;
                     }
 
-                    // If item is attached inside a weapon/mod slot, detach it to stash first
-                    if (item.Parent?.Container is EFT.InventoryLogic.Slot && invCtrl != null)
+                    // If item is attached inside a weapon/mod Slot or Magazine StackSlot, detach it to stash first
+                    if ((item.Parent?.Container is EFT.InventoryLogic.Slot || item.Parent?.Container is EFT.InventoryLogic.StackSlot) && invCtrl != null)
                     {
                         var mvToStash = ItemManipulator.QuickFindAppropriatePlace(item, invCtrl, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
                         if (mvToStash.Succeeded)
@@ -975,7 +1017,7 @@ namespace FastMenu
             iconImg.raycastTarget = false;
             CustomDragState.BindItemIcon(iconImg, item);
 
-            FastMenuWidgets.CreateText(iconBox.transform, _font, item.LocalizedName(), 11.5f,
+            FastMenuWidgets.CreateText(iconBox.transform, _font, item.LocalizedName(), 12f,
                 new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.18f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
@@ -983,7 +1025,7 @@ namespace FastMenu
                 new Vector2(0.10f, 0.42f), new Vector2(0.45f, 0.49f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
-            _sellFeeText = FastMenuWidgets.CreateText(_sellPopup.transform, _font, Loc.T("Комиссия: 0 ₽", "Fee: 0 ₽"), 11.5f,
+            _sellFeeText = FastMenuWidgets.CreateText(_sellPopup.transform, _font, Loc.T("Комиссия: 0 ₽", "Fee: 0 ₽"), 12f,
                 new Vector2(0.46f, 0.42f), new Vector2(0.90f, 0.49f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
 
@@ -998,7 +1040,7 @@ namespace FastMenu
             prt.offsetMin = new Vector2(6f, 2f);
             prt.offsetMax = new Vector2(-6f, -2f);
             _sellPriceInput.textViewport = prt;
-            _sellPriceInput.placeholder = FastMenuWidgets.CreateText(pArea.transform, _font, Loc.T("Введите сумму продажи...", "Enter sale price..."), 11f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
+            _sellPriceInput.placeholder = FastMenuWidgets.CreateText(pArea.transform, _font, Loc.T("Введите сумму продажи...", "Enter sale price..."), 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             _sellPriceInput.textComponent = FastMenuWidgets.CreateText(pArea.transform, _font, "", 12.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
             _sellPriceInput.onValueChanged.AddListener(_ => UpdateSellFeeText());
 
@@ -1016,7 +1058,7 @@ namespace FastMenu
 
             if (multi)
             {
-                FastMenuWidgets.CreateText(_sellPopup.transform, _font, Loc.T($"Количество (в схроне {_sellMatchingItems.Count}):", $"Quantity (in stash {_sellMatchingItems.Count}):"), 11.5f,
+                FastMenuWidgets.CreateText(_sellPopup.transform, _font, Loc.T($"Количество (в схроне {_sellMatchingItems.Count}):", $"Quantity (in stash {_sellMatchingItems.Count}):"), 12f,
                     new Vector2(0.10f, 0.21f), new Vector2(0.55f, 0.29f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
@@ -1031,12 +1073,12 @@ namespace FastMenu
                 qrt.offsetMin = new Vector2(6f, 2f);
                 qrt.offsetMax = new Vector2(-6f, -2f);
                 _sellQtyInput.textViewport = qrt;
-                _sellQtyInput.placeholder = FastMenuWidgets.CreateText(qArea.transform, _font, "1", 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
+                _sellQtyInput.placeholder = FastMenuWidgets.CreateText(qArea.transform, _font, "1", 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
                 _sellQtyInput.textComponent = FastMenuWidgets.CreateText(qArea.transform, _font, "", 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 _sellQtyInput.text = "1";
                 _sellQtyInput.onValueChanged.AddListener(_ => UpdateSellFeeText());
 
-                var allBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.Eft("All", "ВСЕ", "ALL").ToUpperInvariant(), 11f,
+                var allBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.Eft("All").ToUpperInvariant(), 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     {
                         if (_sellQtyInput != null)
@@ -1054,7 +1096,7 @@ namespace FastMenu
                 abrt.offsetMax = Vector2.zero;
             }
 
-            var listBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.T("ВЫСТАВИТЬ", "LIST"), 11.5f,
+            var listBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.T("ВЫСТАВИТЬ", "LIST"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, SubmitSellOffer);
             var lbrt = listBtn.GetComponent<RectTransform>();
             lbrt.anchorMin = new Vector2(0.10f, 0.05f);
@@ -1062,7 +1104,7 @@ namespace FastMenu
             lbrt.offsetMin = Vector2.zero;
             lbrt.offsetMax = Vector2.zero;
 
-            var undercutBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.T("КАК НА БАРАХОЛКЕ (-1 ₽)", "MATCH FLEA (-1 ₽)"), 10.5f,
+            var undercutBtn = FastMenuWidgets.CreateButton(_sellPopup.transform, _font, Loc.T("КАК НА БАРАХОЛКЕ (-1 ₽)", "MATCH FLEA (-1 ₽)"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, SubmitUndercutSellOffer);
             var ubrt = undercutBtn.GetComponent<RectTransform>();
             ubrt.anchorMin = new Vector2(0.47f, 0.05f);
@@ -1089,7 +1131,7 @@ namespace FastMenu
             {
                 string cSym = sym[..1];
                 string cTpl = tpl;
-                FastMenuWidgets.CreateButton(_currencyPopup.transform, _font, sym, 11.5f,
+                FastMenuWidgets.CreateButton(_currencyPopup.transform, _font, sym, 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                     {
                         _sellCurrencyTpl = cTpl;
@@ -1569,7 +1611,7 @@ namespace FastMenu
                 12f, new Vector2(0.05f, 0.32f), new Vector2(0.95f, 0.92f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
-            var yesBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("Yes", "ДА", "YES"), 13f,
+            var yesBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("Yes"), 13f,
                 FastMenuWidgets.BtnDanger, Color.white, () =>
                 {
                     Destroy(_confirmPopup);
@@ -1584,7 +1626,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("No", "НЕТ", "NO"), 13f,
+            var noBtn = FastMenuWidgets.CreateButton(_confirmPopup.transform, _font, Loc.Eft("No"), 13f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(_confirmPopup));
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.53f, 0.08f);
@@ -1629,6 +1671,8 @@ namespace FastMenu
                 : _lastMatchedOffers;
             if (_fullConditionOnly)
                 list = list.Where(IsOfferFullCondition).ToList();
+            if (_hideLockedOffers)
+                list = list.Where(o => o != null && !GetOfferLockReason(o, out _)).ToList();
             if (_offersContent != null) _offersContent.gameObject.SetActive(list.Count > 0);
             RenderOfferGrid(list);
             string clsTag = _armorClassFilter > 0 ? $" | {Loc.T("Кл.", "Cl.")}{_armorClassFilter}" : "";
@@ -1972,7 +2016,7 @@ namespace FastMenu
                     if (isRootExpanded)
                     {
                         if (_filteredCategoryIds == null || _filteredCategoryIds.Contains(AmmoLooseCategoryId))
-                            RenderAmmoSubgroup(Loc.T("Патроны", "Ammo"), AmmoLooseCategoryId, false, indent + 1);
+                            RenderAmmoSubgroup(Loc.Eft("APCFilter/Ammo"), AmmoLooseCategoryId, false, indent + 1);
                         if (_filteredCategoryIds == null || _filteredCategoryIds.Contains(AmmoPacksCategoryId))
                             RenderAmmoSubgroup(Loc.T("Пачки патронов", "Ammo packs"), AmmoPacksCategoryId, true, indent + 1);
                     }
@@ -2030,7 +2074,7 @@ namespace FastMenu
             if (btnTxt != null)
             {
                 btnTxt.enableAutoSizing = true;
-                btnTxt.fontSizeMin = 9.5f;
+                btnTxt.fontSizeMin = 12f;
                 btnTxt.fontSizeMax = maxSz;
                 btnTxt.enableWordWrapping = false;
                 btnTxt.overflowMode = TextOverflowModes.Ellipsis;
@@ -2066,7 +2110,7 @@ namespace FastMenu
             if (isTraderOffer && !string.IsNullOrEmpty(offer.User?.Id))
             {
                 var tr = (_session?.Traders ?? CustomDragState.TradingSession?.Traders)?.FirstOrDefault(t => t != null && t.Id == offer.User.Id);
-                string trName = tr != null ? Loc.TraderName(tr) : Loc.T("Торговец", "Trader");
+                string trName = tr != null ? Loc.TraderName(tr) : Loc.Eft("Merchant");
                 if (tr != null)
                 {
                     if (tr.Info != null && !tr.Info.Unlocked)
@@ -2094,6 +2138,12 @@ namespace FastMenu
                         return true;
                     }
                 }
+            }
+
+            if (offer.LimitsReached)
+            {
+                reason = Loc.T("Достигнут лимит покупки", "Purchase limit reached");
+                return true;
             }
 
             if (offer.Locked || offer.NotAvailable)
@@ -2140,11 +2190,14 @@ namespace FastMenu
                 var captured = p.Entry;
                 bool isLocked = GetOfferLockReason(captured, out string lockReason);
                 bool isBarterOffer = IsBarterOffer(captured);
+                string barterLabel = p.W >= 2
+                    ? $"\u21c4 {Loc.Eft("Barter").ToUpperInvariant()}"
+                    : "\u21c4";
                 string cardLbl = isLocked
-                    ? $"<color=#FF6050>{lockReason}</color>"
-                    : (isBarterOffer ? Loc.T("⇄ ОБМЕН", "⇄ BARTER") : FormatOfferPrice(captured));
+                    ? $"<color=#C8C8CC>{lockReason}</color>"
+                    : (isBarterOffer ? barterLabel : FormatOfferPrice(captured));
                 Color cardBorder = isLocked
-                    ? new Color(0.85f, 0.25f, 0.25f, 0.90f)
+                    ? new Color(0.45f, 0.45f, 0.48f, 0.85f)
                     : (isBarterOffer ? new Color(0.32f, 0.76f, 0.92f, 0.95f) : FastMenuWidgets.BorderOlive);
                 var tile = FastMenuWidgets.SpawnStashStyleTile(
                     _offersContent, captured.Item, p.X, p.Y, p.W, p.H, cell, _font,
@@ -2161,11 +2214,11 @@ namespace FastMenu
                 {
                     var icTr = tile.transform.Find("Icon");
                     if (icTr != null && icTr.TryGetComponent<Image>(out var icImg))
-                        icImg.color = new Color(0.45f, 0.45f, 0.45f, 0.9f);
+                        icImg.color = new Color(0.40f, 0.40f, 0.40f, 0.85f);
                 }
                 int availCnt = GetMaxOfferBuyCount(captured);
                 string stockStr = captured.UnlimitedCount ? "∞" : availCnt.ToString();
-                var stockTmp = FastMenuWidgets.CreateText(tile.transform, _font, stockStr, 9.5f,
+                var stockTmp = FastMenuWidgets.CreateText(tile.transform, _font, stockStr, 12f,
                     new Vector2(0.05f, 0.52f), new Vector2(0.95f, 0.72f),
                     TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
                 stockTmp.raycastTarget = false;
@@ -2175,12 +2228,23 @@ namespace FastMenu
                 hover.CanvasRoot = transform.root;
                 hover.Font = _font;
                 if (isLocked)
+                {
+                    hover.DisableContextMenu = true;
+                    hover.DisableExamine = true;
                     hover.GetExtraLine = () => $"<color=#FF6050>{lockReason}</color>";
+                }
 
-                tile.AddComponent<CanvasGroup>();
-                var rDrag = tile.AddComponent<RagfairOfferDraggable>();
-                rDrag.Offer = captured;
-                rDrag.CanvasRoot = transform.root;
+                var cg = tile.AddComponent<CanvasGroup>();
+                cg.interactable = true;
+                cg.blocksRaycasts = true;
+                if (isLocked)
+                    cg.alpha = 0.26f;
+                else
+                {
+                    var rDrag = tile.AddComponent<RagfairOfferDraggable>();
+                    rDrag.Offer = captured;
+                    rDrag.CanvasRoot = transform.root;
+                }
             }
         }
 
@@ -2342,6 +2406,19 @@ namespace FastMenu
                     }
                 }
 
+                if (offerList.Count == 0 && string.IsNullOrEmpty(caliberFilter) &&
+                    (hb == AmmoRootCategoryId || hb == AmmoCategoryId || hb == AmmoPacksCategoryId))
+                {
+                    // Query by Handbook category first so locked trader ammo offers are returned just like vanilla
+                    var hbAmmoRes = await _session.GetOffers(_currentPage, 100, 5, false, 0, 0, 0, 0, 0, _fullConditionOnly ? 100 : 0, 100, false, false, ownerType, false,
+                        hb, "", "", new Dictionary<string, int>(), 0, false);
+                    if (seq != _searchSeq) return;
+                    if (hbAmmoRes.Succeed && hbAmmoRes.Value?.offers != null && hbAmmoRes.Value.offers.Length > 0)
+                    {
+                        offerList.AddRange(hbAmmoRes.Value.offers);
+                        totalServerOffers = Math.Max(totalServerOffers, hbAmmoRes.Value.offersCount);
+                    }
+                }
                 if (offerList.Count == 0 && string.IsNullOrEmpty(caliberFilter) &&
                     (hb == AmmoRootCategoryId || hb == AmmoCategoryId || hb == AmmoPacksCategoryId))
                 {
@@ -2559,31 +2636,10 @@ namespace FastMenu
                 _hasNextPage = totalServerOffers > (_currentPage + 1) * 100 || offerList.Count >= 100;
 
                 var matched = new List<EFT.UI.Ragfair.Offer>();
-                bool isNeededSearch = !string.IsNullOrEmpty(neededId);
                 foreach (var offer in offerList)
                 {
                     if (offer?.Item == null) continue;
                     if (!offer.UnlimitedCount && offer.CurrentItemCount <= 0) continue;
-                    if (offer.LimitsReached) continue;
-                    if (!isNeededSearch && (offer.Locked || offer.NotAvailable)) continue;
-                    bool isTraderOffer = offer.MemberType == EMemberCategory.Trader ||
-                                         (offer.User != null && offer.User.MemberType == EMemberCategory.Trader);
-                    if (!ragfairUnlocked && !isTraderOffer) continue;
-                    if (isTraderOffer && !string.IsNullOrEmpty(offer.User?.Id))
-                    {
-                        var tr = (_session.Traders ?? CustomDragState.TradingSession?.Traders)?.FirstOrDefault(t => t != null && t.Id == offer.User.Id);
-                        if (tr != null)
-                        {
-                            if ((tr.Info != null && !tr.Info.Unlocked) || offer.LoyaltyLevel > tr.LoyaltyLevel)
-                                continue;
-                        }
-                        else if (_session.Profile?.TradersInfo != null &&
-                                 _session.Profile.TradersInfo.TryGetValue(offer.User.Id, out var tInfo) && tInfo != null)
-                        {
-                            if (!tInfo.Unlocked || offer.LoyaltyLevel > tInfo.LoyaltyLevel)
-                                continue;
-                        }
-                    }
                     if (looseAmmoOnly && offer.Item is not Ammo)
                         continue;
                     if (ammoBoxesOnly && offer.Item is not AmmoBox)
@@ -2812,7 +2868,7 @@ namespace FastMenu
                 sync = false;
             });
 
-            var okBtn = FastMenuWidgets.CreateButton(_qtyPopup.transform, _font, Loc.Eft("BUY", "КУПИТЬ", "BUY"), 13f,
+            var okBtn = FastMenuWidgets.CreateButton(_qtyPopup.transform, _font, Loc.Eft("BUY"), 13f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     int q = Mathf.Clamp(int.TryParse(inp.text, out int parsed) ? parsed : (int)sld.value, 1, maxCount);
@@ -2825,7 +2881,7 @@ namespace FastMenu
             okrt.offsetMin = Vector2.zero;
             okrt.offsetMax = Vector2.zero;
 
-            var maxBtn = FastMenuWidgets.CreateButton(_qtyPopup.transform, _font, Loc.Eft("All", "ВСЁ", "ALL").ToUpperInvariant(), 12.5f,
+            var maxBtn = FastMenuWidgets.CreateButton(_qtyPopup.transform, _font, Loc.Eft("All").ToUpperInvariant(), 12.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     Destroy(_qtyPopup);
@@ -2877,8 +2933,8 @@ namespace FastMenu
                 }
             }
 
-            bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            if (quantity < 0 && !IsBarterOffer(offer) && (offer.Item is Ammo || shiftHeld))
+            bool ctrlHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (quantity < 0 && !IsBarterOffer(offer) && (offer.Item is Ammo || ctrlHeld))
             {
                 int maxAvail = GetMaxOfferBuyCount(offer);
                 if (maxAvail > 1 && offer.Item != null)
@@ -3012,6 +3068,7 @@ namespace FastMenu
         public string? ExtraText;
         public Func<string?>? GetExtraLine;
         public bool DisableContextMenu;
+        public bool DisableExamine;
 
         private bool _isHovered;
         private static bool _isExamining;
@@ -3032,10 +3089,59 @@ namespace FastMenu
             {
                 isBarterOffer = CustomRagfairView.IsBarterOffer(Offer);
                 singleUnitOffer = !Offer.SellInOnePiece || Item.StackObjectsCount > Item.StackMaxSize;
-                string seller = Offer.User?.Nickname ?? Loc.T("Торговец", "Trader");
+                bool isTraderOffer = Offer.MemberType == EMemberCategory.Trader ||
+                                     (Offer.User != null && Offer.User.MemberType == EMemberCategory.Trader);
+                string seller = Offer.User?.Nickname ?? Loc.Eft("Merchant");
+                if (isTraderOffer && !string.IsNullOrEmpty(Offer.User?.Id))
+                {
+                    var tr = CustomDragState.TradingSession?.Traders?.FirstOrDefault(t => t != null && t.Id == Offer.User.Id);
+                    if (tr != null)
+                        seller = Loc.TraderName(tr);
+                    if (Offer.LoyaltyLevel > 0)
+                        seller += $" ({Loc.T($"Ур. {Offer.LoyaltyLevel}", $"LL{Offer.LoyaltyLevel}")})";
+                }
                 string qty = Offer.UnlimitedCount ? "∞" : $"{Offer.CurrentItemCount:N0} {Loc.T("шт.", "pcs")}";
-                string mode = isBarterOffer ? Loc.T("  |  ОБМЕН", "  |  BARTER") : "";
-                extraLine = Loc.T($"Продавец: {seller}  |  Выложено: {qty}{mode}", $"Seller: {seller}  |  Listed: {qty}{mode}");
+                var sbTip = new System.Text.StringBuilder();
+                sbTip.Append(Loc.T($"Продавец: {seller}  |  Выложено: {qty}", $"Seller: {seller}  |  Listed: {qty}"));
+
+                string? lockExtra = GetExtraLine?.Invoke();
+                if (!string.IsNullOrEmpty(lockExtra))
+                    sbTip.Append('\n').Append(lockExtra);
+
+                if (isBarterOffer && Offer.Requirements != null && Offer.Requirements.Length > 0)
+                {
+                    var stashCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    var stash = CustomDragState.InvController?.Inventory?.Stash;
+                    if (stash != null)
+                    {
+                        foreach (var st in stash.GetAllItems())
+                        {
+                            if (st == null || st == stash) continue;
+                            string tpl = st.StringTemplateId;
+                            if (string.IsNullOrEmpty(tpl)) continue;
+                            stashCounts[tpl] = (stashCounts.TryGetValue(tpl, out var cur) ? cur : 0) + Math.Max(1, st.StackObjectsCount);
+                        }
+                    }
+
+                    var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
+                    foreach (var req in Offer.Requirements)
+                    {
+                        if (req == null || string.IsNullOrEmpty(req.TemplateId)) continue;
+                        int need = Math.Max(1, req.IntCount);
+                        int have = stashCounts.TryGetValue(req.TemplateId, out var c) ? c : 0;
+                        string rName = Loc.TryEftRaw($"{req.TemplateId} ShortName", out var sn)
+                            ? sn
+                            : (factory?.CreateItem(MongoID.Generate(), req.TemplateId, null)?.LocalizedShortName() ?? req.TemplateId);
+
+                        if (have >= need)
+                            sbTip.Append($"\n<color=#FFFFFF>• {rName}: {have}/{need}</color>");
+                        else if (have <= 0)
+                            sbTip.Append($"\n<color=#FF5050>• {rName}: 0/{need}</color>");
+                        else
+                            sbTip.Append($"\n<color=#FFFFFF>• {rName}: {have}</color> / <color=#FF5050>{need - have}</color> <color=#9E9888>[{need}]</color>");
+                    }
+                }
+                extraLine = sbTip.ToString();
             }
             else if (!string.IsNullOrEmpty(ExtraText))
             {
@@ -3066,7 +3172,7 @@ namespace FastMenu
                     if (_examineBarGo != null) { Destroy(_examineBarGo); _examineBarGo = null; _examineFillRt = null; }
                 }
             }
-            if (_isHovered && Input.GetMouseButtonDown(2))
+            if (_isHovered && !DisableExamine && Input.GetMouseButtonDown(2))
                 TryExamineHoveredItem();
         }
 
@@ -3174,6 +3280,31 @@ namespace FastMenu
                     if (_isHovered && Item != null)
                         FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item, Input.mousePosition, ExtraText ?? GetExtraLine?.Invoke());
                 }
+                foreach (var h in UnityEngine.Object.FindObjectsOfType<RagfairOfferHover>(false))
+                {
+                    if (h == null || h.Item == null || h.Item.StringTemplateId != examinedTpl) continue;
+                    var icTr = h.transform.Find("Icon");
+                    if (icTr != null && icTr.TryGetComponent<Image>(out var icImg))
+                    {
+                        var cg = h.GetComponent<CanvasGroup>();
+                        bool lockedTile = cg != null && cg.alpha < 0.9f;
+                        icImg.color = lockedTile ? new Color(0.40f, 0.40f, 0.40f, 0.85f) : Color.white;
+                        CustomDragState.BindItemIcon(icImg, h.Item);
+                    }
+                    foreach (Transform ch in h.transform)
+                    {
+                        if (ch == null) continue;
+                        if (ch.name.IndexOf("Unexam", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            ch.name.IndexOf("Question", StringComparison.OrdinalIgnoreCase) >= 0)
+                            Destroy(ch.gameObject);
+                        else if (ch.TryGetComponent<TextMeshProUGUI>(out var tmp) &&
+                                 (tmp.text.IndexOf("Не изуче", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                  tmp.text.IndexOf("Not exam", StringComparison.OrdinalIgnoreCase) >= 0))
+                            tmp.text = Loc.ItemShortName(h.Item);
+                        else if (ch.TryGetComponent<TextMeshProUGUI>(out var qTmp) && qTmp.text.Trim() == "?")
+                            qTmp.gameObject.SetActive(false);
+                    }
+                }
                 CustomHideoutView.ActiveInstance?.RefreshAllAfterExamine();
                 CustomDragState.OnRefreshRequested?.Invoke();
             }
@@ -3186,8 +3317,7 @@ namespace FastMenu
                 Offer != null && Item != null && CustomDragState.InvController != null)
             {
                 FastMenuWidgets.HideTooltip();
-                bool isMyOffer = CustomDragState.EftSession?.RagFair?.MyOffers?.Any(o => o != null && o.Id == Offer.Id) ?? false;
-                FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: isMyOffer);
+                FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: true, readOnlyShopItem: true);
             }
         }
 

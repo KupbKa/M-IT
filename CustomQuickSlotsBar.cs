@@ -188,7 +188,7 @@ namespace FastMenu
                 if (_font != null) ltmp.font = _font;
                 _slotLabels[key] = (ltmp, label);
                 ltmp.text = ResolveSlotLabel(key, label);
-                ltmp.fontSize = 11f;
+                ltmp.fontSize = 12f;
                 ltmp.alignment = TextAlignmentOptions.TopLeft;
                 ltmp.color = new Color(0.68f, 0.65f, 0.56f, 1f);
                 ltmp.raycastTarget = false;
@@ -217,7 +217,7 @@ namespace FastMenu
                 crt.offsetMax = Vector2.zero;
                 var ctmp = cntGo.GetComponent<TextMeshProUGUI>();
                 if (_font != null) ctmp.font = _font;
-                ctmp.fontSize = 10f;
+                ctmp.fontSize = 12f;
                 ctmp.alignment = TextAlignmentOptions.BottomRight;
                 ctmp.color = new Color(0.75f, 0.88f, 0.58f, 1f);
                 ctmp.raycastTarget = false;

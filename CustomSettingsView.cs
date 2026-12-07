@@ -111,7 +111,7 @@ namespace FastMenu
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => { _settingsTab = 0; RebuildList(); });
             FitButtonToText(_allBtn);
 
-            _ctrlBtn = FastMenuWidgets.CreateButton(leftBar.transform, _font, Loc.T("УПРАВЛЕНИЕ", "CONTROLS"), 12f,
+            _ctrlBtn = FastMenuWidgets.CreateButton(leftBar.transform, _font, Loc.Eft("CONTROLS"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => { _settingsTab = 1; RebuildList(); });
             FitButtonToText(_ctrlBtn);
 
@@ -119,7 +119,7 @@ namespace FastMenu
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => { _settingsTab = 2; RebuildList(); });
             FitButtonToText(_postFxBtn);
 
-            _modsBtn = FastMenuWidgets.CreateButton(leftBar.transform, _font, Loc.T("МОДЫ", "MODS"), 12f,
+            _modsBtn = FastMenuWidgets.CreateButton(leftBar.transform, _font, Loc.Eft("APCTab/Mods"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => { _settingsTab = 3; RebuildList(); });
             FitButtonToText(_modsBtn);
 
@@ -127,7 +127,7 @@ namespace FastMenu
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => { _settingsTab = 4; RebuildList(); });
             FitButtonToText(_infoBtn);
 
-            _statusText = FastMenuWidgets.CreateText(panel.transform, _font, "", 11.5f,
+            _statusText = FastMenuWidgets.CreateText(panel.transform, _font, "", 12f,
                 new Vector2(0.675f, 0.925f), new Vector2(0.765f, 0.980f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
 
@@ -158,12 +158,12 @@ namespace FastMenu
 
             if (!CustomDragState.IsActuallyInRaid)
             {
-                _fikaBtn = FastMenuWidgets.CreateButton(centerBar.transform, _font, Loc.T("УСТАНОВИТЬ FIKA", "INSTALL FIKA"), 11f,
+                _fikaBtn = FastMenuWidgets.CreateButton(centerBar.transform, _font, Loc.T("УСТАНОВИТЬ FIKA", "INSTALL FIKA"), 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowFikaInstallerPopup);
                 FitButtonToText(_fikaBtn);
             }
 
-            _defBtn = FastMenuWidgets.CreateButton(centerBar.transform, _font, Loc.T("ПО УМОЛЧАНИЮ", "RESET DEFAULTS"), 11f,
+            _defBtn = FastMenuWidgets.CreateButton(centerBar.transform, _font, Loc.T("ПО УМОЛЧАНИЮ", "RESET DEFAULTS"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ShowResetConfirmPopup);
             FitButtonToText(_defBtn);
 
@@ -393,14 +393,14 @@ namespace FastMenu
             {
                 _ctrlBtn.GetComponent<Image>().color = _settingsTab == 1 ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
                 var t = _ctrlBtn.GetComponentInChildren<TextMeshProUGUI>();
-                if (t != null) { t.text = Loc.T("УПРАВЛЕНИЕ", "CONTROLS"); FitButtonToText(_ctrlBtn); }
+                if (t != null) { t.text = Loc.Eft("CONTROLS"); FitButtonToText(_ctrlBtn); }
             }
             if (_postFxBtn != null) _postFxBtn.GetComponent<Image>().color = _settingsTab == 2 ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
             if (_modsBtn != null)
             {
                 _modsBtn.GetComponent<Image>().color = _settingsTab == 3 ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
                 var t = _modsBtn.GetComponentInChildren<TextMeshProUGUI>();
-                if (t != null) { t.text = Loc.T("МОДЫ", "MODS"); FitButtonToText(_modsBtn); }
+                if (t != null) { t.text = Loc.Eft("APCTab/Mods"); FitButtonToText(_modsBtn); }
             }
             if (_infoBtn != null)
             {
@@ -432,7 +432,7 @@ namespace FastMenu
                     {
                         try
                         {
-                            AddSectionHeader(Loc.Eft("GAME", "ИГРА", "GAME").ToUpperInvariant());
+                            AddSectionHeader(Loc.Eft("GAME").ToUpperInvariant());
                             PopulateReflectedSettings(sm.Game.Settings);
                         }
                         catch (Exception ex) { FastMenuPlugin.Log?.LogWarning($"Settings Game error: {ex.Message}"); }
@@ -441,7 +441,7 @@ namespace FastMenu
                     {
                         try
                         {
-                            AddSectionHeader(Loc.Eft("GRAPHICS", "ГРАФИКА", "GRAPHICS").ToUpperInvariant());
+                            AddSectionHeader(Loc.Eft("GRAPHICS").ToUpperInvariant());
                             AddDisplayResolutionControls();
                             PopulateReflectedSettings(sm.Graphics.Settings);
                         }
@@ -451,7 +451,7 @@ namespace FastMenu
                     {
                         try
                         {
-                            AddSectionHeader(Loc.Eft("SOUND", "ЗВУК", "SOUND").ToUpperInvariant());
+                            AddSectionHeader(Loc.Eft("SOUND").ToUpperInvariant());
                             PopulateReflectedSettings(sm.Sound.Settings);
                             AddAudioAndMicControls();
                         }
@@ -602,7 +602,7 @@ namespace FastMenu
                 new Vector2(0.02f, 0.54f), new Vector2(0.98f, 0.94f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            FastMenuWidgets.CreateText(row.transform, _font, body, 11.5f,
+            FastMenuWidgets.CreateText(row.transform, _font, body, 12f,
                 new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.54f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
         }
@@ -620,7 +620,7 @@ namespace FastMenu
                 new Vector2(0.015f, 0.42f), new Vector2(0.76f, 0.96f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 9.5f,
+            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 12f,
                 new Vector2(0.015f, 0.04f), new Vector2(0.76f, 0.44f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             hTxt.enableWordWrapping = false;
@@ -671,7 +671,7 @@ namespace FastMenu
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
             tTxt.raycastTarget = false;
 
-            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 10f,
+            var hTxt = FastMenuWidgets.CreateText(row.transform, _font, hint, 12f,
                 new Vector2(0.015f, 0.04f), new Vector2(0.70f, 0.46f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             hTxt.raycastTarget = false;
@@ -694,7 +694,7 @@ namespace FastMenu
                     bImg.color = idx == 0 ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnActive;
             }
 
-            btn = FastMenuWidgets.CreateButton(row.transform, _font, options[idx], 10.5f,
+            btn = FastMenuWidgets.CreateButton(row.transform, _font, options[idx], 12f,
                 idx == 0 ? FastMenuWidgets.BtnDanger : FastMenuWidgets.BtnActive,
                 idx == 0 ? Color.white : FastMenuWidgets.TextGold, () =>
                 {
@@ -747,7 +747,7 @@ namespace FastMenu
                     new Vector2(0.015f, 0.35f), new Vector2(0.56f, 0.96f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
-                FastMenuWidgets.CreateText(row.transform, _font, guid, 9.5f,
+                FastMenuWidgets.CreateText(row.transform, _font, guid, 12f,
                     new Vector2(0.015f, 0.04f), new Vector2(0.56f, 0.40f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
 
@@ -772,7 +772,7 @@ namespace FastMenu
 
                 if (isSelf || inst == null)
                 {
-                    var selfBtn = FastMenuWidgets.CreateButton(row.transform, _font, Loc.T("АКТИВЕН", "ACTIVE"), 10.5f,
+                    var selfBtn = FastMenuWidgets.CreateButton(row.transform, _font, Loc.T("АКТИВЕН", "ACTIVE"), 12f,
                         FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, null);
                     selfBtn.interactable = false;
                     var sbrt = selfBtn.GetComponent<RectTransform>();
@@ -786,7 +786,7 @@ namespace FastMenu
                     var capturedInst = inst;
                     var capturedName = name;
                     var toggleBtn = FastMenuWidgets.CreateButton(row.transform, _font,
-                        isEnabled ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF"), 11f,
+                        isEnabled ? Loc.Eft("on") : Loc.Eft("off"), 11f,
                         isEnabled ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnDanger,
                         isEnabled ? FastMenuWidgets.TextGold : Color.white, () =>
                         {
@@ -836,11 +836,11 @@ namespace FastMenu
                         drle.preferredHeight = 32f;
                         drle.minHeight = 32f;
 
-                        FastMenuWidgets.CreateText(dRow.transform, _font, fileName, 11.5f,
+                        FastMenuWidgets.CreateText(dRow.transform, _font, fileName, 12f,
                             new Vector2(0.015f, 0f), new Vector2(0.78f, 1f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
 
-                        var enBtn = FastMenuWidgets.CreateButton(dRow.transform, _font, Loc.T("ВКЛЮЧИТЬ", "ENABLE"), 10.5f,
+                        var enBtn = FastMenuWidgets.CreateButton(dRow.transform, _font, Loc.T("ВКЛЮЧИТЬ", "ENABLE"), 12f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGreen, () =>
                             {
                                 try
@@ -936,12 +936,12 @@ namespace FastMenu
                 {
                     bool cur = val is bool b && b;
                     TextMeshProUGUI? valTxt = null;
-                    valTxt = AddCycleRow(label, cur ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF"), () =>
+                    valTxt = AddCycleRow(label, cur ? Loc.Eft("on") : Loc.Eft("off"), () =>
                     {
                         bool next = !(entry.BoxedValue is bool cb && cb);
                         entry.BoxedValue = next;
                         cfg.Save();
-                        if (valTxt != null) valTxt.text = next ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF");
+                        if (valTxt != null) valTxt.text = next ? Loc.Eft("on") : Loc.Eft("off");
                     }, Loc.T("ПЕРЕКЛ.", "TOGGLE"));
                     string desc = entry.Description?.Description ?? "";
                     if (!string.IsNullOrWhiteSpace(desc))
@@ -951,7 +951,7 @@ namespace FastMenu
                         var hle = hintRow.AddComponent<LayoutElement>();
                         hle.preferredHeight = 24f;
                         hle.minHeight = 24f;
-                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 9.5f,
+                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 12f,
                             new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
                         hTmp.enableWordWrapping = true;
@@ -977,7 +977,7 @@ namespace FastMenu
                         var hle = hintRow.AddComponent<LayoutElement>();
                         hle.preferredHeight = 24f;
                         hle.minHeight = 24f;
-                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 9.5f,
+                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 12f,
                             new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
                         hTmp.enableWordWrapping = true;
@@ -1006,7 +1006,7 @@ namespace FastMenu
                         var hle = hintRow.AddComponent<LayoutElement>();
                         hle.preferredHeight = 24f;
                         hle.minHeight = 24f;
-                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 9.5f,
+                        var hTmp = FastMenuWidgets.CreateText(hintRow.transform, _font, $"    {desc}", 12f,
                             new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
                             TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
                         hTmp.enableWordWrapping = true;
@@ -1042,10 +1042,10 @@ namespace FastMenu
                     var rle = row.AddComponent<LayoutElement>();
                     rle.preferredHeight = 28f;
                     rle.minHeight = 28f;
-                    FastMenuWidgets.CreateText(row.transform, _font, label, 11f,
+                    FastMenuWidgets.CreateText(row.transform, _font, label, 12f,
                         new Vector2(0.02f, 0f), new Vector2(0.62f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
-                    FastMenuWidgets.CreateText(row.transform, _font, val?.ToString() ?? "", 11f,
+                    FastMenuWidgets.CreateText(row.transform, _font, val?.ToString() ?? "", 12f,
                         new Vector2(0.63f, 0f), new Vector2(0.98f, 1f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                 }
@@ -1097,7 +1097,7 @@ namespace FastMenu
                 Vector2.zero, new Vector2(0f, 1f), FastMenuWidgets.TextGreen);
             _micMeterFill = meterFill.GetComponent<RectTransform>();
 
-            var testBtn = FastMenuWidgets.CreateButton(row.transform, _font, _micTesting ? Loc.T("СТОП ТЕСТ", "STOP TEST") : Loc.T("ТЕСТ МИКРОФОНА", "MIC TEST"), 11f,
+            var testBtn = FastMenuWidgets.CreateButton(row.transform, _font, _micTesting ? Loc.T("СТОП ТЕСТ", "STOP TEST") : Loc.T("ТЕСТ МИКРОФОНА", "MIC TEST"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ToggleMicTest);
             _micTestBtnTxt = testBtn.GetComponentInChildren<TextMeshProUGUI>();
             var tbrt = testBtn.GetComponent<RectTransform>();
@@ -1306,11 +1306,11 @@ namespace FastMenu
             {
                 bool b = (bool)curVal;
                 TextMeshProUGUI? valTxt = null;
-                valTxt = AddCycleRow(locName, b ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF"), () =>
+                valTxt = AddCycleRow(locName, b ? Loc.Eft("on") : Loc.Eft("off"), () =>
                 {
                     bool next = !(bool)valProp.GetValue(settingObj)!;
                     valProp.SetValue(settingObj, next);
-                    if (valTxt != null) valTxt.text = next ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF");
+                    if (valTxt != null) valTxt.text = next ? Loc.Eft("on") : Loc.Eft("off");
                 });
             }
             else if (vType.IsEnum)
@@ -1376,8 +1376,8 @@ namespace FastMenu
 
         private static string FormatKeyCodeShort(KeyCode kc) => kc switch
         {
-            KeyCode.Mouse0 => Loc.T("ЛКМ", "LMB"),
-            KeyCode.Mouse1 => Loc.T("ПКМ", "RMB"),
+            KeyCode.Mouse0 => Loc.Eft("Mouse0"),
+            KeyCode.Mouse1 => Loc.Eft("Mouse1"),
             KeyCode.Mouse2 => Loc.T("СКМ", "MMB"),
             KeyCode.Mouse3 => Loc.T("Мышь 4", "Mouse 4"),
             KeyCode.Mouse4 => Loc.T("Мышь 5", "Mouse 5"),
@@ -1489,12 +1489,12 @@ namespace FastMenu
                 rle.preferredHeight = 32f;
                 rle.minHeight = 32f;
 
-                FastMenuWidgets.CreateText(row.transform, _font, hasConflict ? $"{labelText} <color=#E05050>(!)</color>" : labelText, 11.5f,
+                FastMenuWidgets.CreateText(row.transform, _font, hasConflict ? $"{labelText} <color=#E05050>(!)</color>" : labelText, 12f,
                     new Vector2(0.015f, 0f), new Vector2(0.38f, 1f),
                     TextAlignmentOptions.MidlineLeft, isEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim);
 
                 TextMeshProUGUI? txt0 = null;
-                var btn0 = FastMenuWidgets.CreateButton(row.transform, _font, primaryLabel, 10.5f,
+                var btn0 = FastMenuWidgets.CreateButton(row.transform, _font, primaryLabel, 12f,
                     FastMenuWidgets.BtnNormal, primaryConflict ? new Color(0.95f, 0.35f, 0.35f, 1f) : (isEditable ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim),
                     isEditable && onPrimaryClick != null ? () => { if (txt0 != null) onPrimaryClick(txt0); } : null);
                 btn0.interactable = isEditable && onPrimaryClick != null;
@@ -1506,7 +1506,7 @@ namespace FastMenu
                 b0rt.offsetMax = Vector2.zero;
 
                 TextMeshProUGUI? txt1 = null;
-                var btn1 = FastMenuWidgets.CreateButton(row.transform, _font, altLabel, 10.5f,
+                var btn1 = FastMenuWidgets.CreateButton(row.transform, _font, altLabel, 12f,
                     FastMenuWidgets.BtnNormal, altConflict ? new Color(0.95f, 0.35f, 0.35f, 1f) : (altEditable ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim),
                     altEditable && onAltClick != null ? () => { if (txt1 != null) onAltClick(txt1); } : null);
                 btn1.interactable = altEditable && onAltClick != null;
@@ -1517,7 +1517,7 @@ namespace FastMenu
                 b1rt.offsetMin = Vector2.zero;
                 b1rt.offsetMax = Vector2.zero;
 
-                var clrBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 10.5f,
+                var clrBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 12f,
                     FastMenuWidgets.BtnDanger, Color.white, clearEditable ? onClearClick : null);
                 clrBtn.interactable = clearEditable && onClearClick != null;
                 var cbrt = clrBtn.GetComponent<RectTransform>();
@@ -1527,7 +1527,7 @@ namespace FastMenu
                 cbrt.offsetMax = Vector2.zero;
 
                 TextMeshProUGUI? pressTxt = null;
-                var pressBtn = FastMenuWidgets.CreateButton(row.transform, _font, pressLabel, 10f,
+                var pressBtn = FastMenuWidgets.CreateButton(row.transform, _font, pressLabel, 12f,
                     FastMenuWidgets.BtnNormal, pressEditable ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim,
                     pressEditable && onPressClick != null ? () => { if (pressTxt != null) onPressClick(pressTxt); } : null);
                 pressBtn.interactable = pressEditable && onPressClick != null;
@@ -1570,7 +1570,7 @@ namespace FastMenu
                         FastMenuPlugin.Instance?.Config.Save();
                         RebuildList();
                     },
-                    pressLabel: Loc.T("Нажатие", "Press"),
+                    pressLabel: Loc.Eft("EPressType/Press"),
                     pressEditable: false,
                     onPressClick: null);
             }
@@ -1672,8 +1672,8 @@ namespace FastMenu
 
                 static string FormatPressType(EFT.InputSystem.EPressType p) => p switch
                 {
-                    EFT.InputSystem.EPressType.Press => Loc.T("Нажатие", "Press"),
-                    EFT.InputSystem.EPressType.Release => Loc.T("Отпускание", "Release"),
+                    EFT.InputSystem.EPressType.Press => Loc.Eft("EPressType/Press"),
+                    EFT.InputSystem.EPressType.Release => Loc.Eft("EPressType/Release"),
                     EFT.InputSystem.EPressType.Continuous => Loc.T("Удержание", "Continuous"),
                     EFT.InputSystem.EPressType.DoubleClick => Loc.T("2x нажатие", "Double click"),
                     _ => p.ToString()
@@ -1729,7 +1729,7 @@ namespace FastMenu
                     actionLabel,
                     hasConflict: conf0 || conf1,
                     isEditable: isEditable,
-                    primaryLabel: FormatInputSourceStatic(src0, Loc.T("Нет", "None")),
+                    primaryLabel: FormatInputSourceStatic(src0, Loc.Eft("colorgrading/None")),
                     primaryConflict: conf0,
                     onPrimaryClick: txt0 => StartKeyListening(capturedKg.keyName, txt0, src => ApplyCapturedSlot(0, src)),
                     altLabel: FormatInputSourceStatic(src1, "---"),
@@ -1886,7 +1886,7 @@ namespace FastMenu
 
                 var capturedAx = ax;
                 TextMeshProUGUI? invTxt = null;
-                var invBtn = FastMenuWidgets.CreateButton(row.transform, _font, isInv ? Loc.T("Инверсия: ВКЛ", "Invert: ON") : Loc.T("Инверсия: ВЫКЛ", "Invert: OFF"), 10.5f,
+                var invBtn = FastMenuWidgets.CreateButton(row.transform, _font, isInv ? Loc.T("Инверсия: ВКЛ", "Invert: ON") : Loc.T("Инверсия: ВЫКЛ", "Invert: OFF"), 12f,
                     FastMenuWidgets.BtnNormal, isInv ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
                         if (invField == null) return;
@@ -1930,7 +1930,7 @@ namespace FastMenu
                 new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
-            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Yes", "ДА", "YES"), 12f,
+            var yesBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Yes"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     Destroy(dlg);
@@ -1943,7 +1943,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("No", "НЕТ", "NO"), 12f,
+            var noBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("No"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(dlg));
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.54f, 0.12f);
@@ -2006,7 +2006,7 @@ namespace FastMenu
                 TextAlignmentOptions.Center, new Color(0.88f, 0.84f, 0.72f, 1f));
 
             Button? installBtn = null;
-            installBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("УСТАНОВИТЬ / ОБНОВИТЬ", "INSTALL / UPDATE"), 11.5f,
+            installBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.T("УСТАНОВИТЬ / ОБНОВИТЬ", "INSTALL / UPDATE"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     if (_fikaInstalling) return;
@@ -2020,7 +2020,7 @@ namespace FastMenu
             ibrt.offsetMin = Vector2.zero;
             ibrt.offsetMax = Vector2.zero;
 
-            var cancelBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL"), 11.5f,
+            var cancelBtn = FastMenuWidgets.CreateButton(dlg.transform, _font, Loc.Eft("Cancel"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
                     _fikaInstalling = false;
@@ -2230,9 +2230,9 @@ namespace FastMenu
                 ModLanguageMode.Ru => "Русский",
                 _ => "English"
             };
-            AddCycleRow(Loc.T("Язык мода", "Mod Language"), GetModeLabel(Loc.Mode), () =>
+            AddCycleRow(Loc.T("Язык мода", "Mod Language"), GetModeLabel(Loc.PendingMode), () =>
             {
-                Loc.Mode = Loc.Mode switch
+                Loc.PendingMode = Loc.PendingMode switch
                 {
                     ModLanguageMode.Auto => ModLanguageMode.Ru,
                     ModLanguageMode.Ru => ModLanguageMode.En,
@@ -2309,7 +2309,7 @@ namespace FastMenu
 
             var modes = new[]
             {
-                (FullScreenMode.ExclusiveFullScreen, Loc.T("Полноэкранный", "Fullscreen")),
+                (FullScreenMode.ExclusiveFullScreen, Loc.Eft("exclusivefullscreen")),
                 (FullScreenMode.FullScreenWindow, Loc.T("Без рамки", "Borderless")),
                 (FullScreenMode.Windowed, Loc.T("Оконный", "Windowed"))
             };
@@ -2356,15 +2356,15 @@ namespace FastMenu
         {
             AddDisplayResolutionControls();
             TextMeshProUGUI? v2 = null, v3 = null;
-            v2 = AddCycleRow("VSync", QualitySettings.vSyncCount > 0 ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF"), () =>
+            v2 = AddCycleRow("VSync", QualitySettings.vSyncCount > 0 ? Loc.Eft("on") : Loc.Eft("off"), () =>
             {
                 QualitySettings.vSyncCount = QualitySettings.vSyncCount > 0 ? 0 : 1;
-                if (v2 != null) v2.text = QualitySettings.vSyncCount > 0 ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF");
+                if (v2 != null) v2.text = QualitySettings.vSyncCount > 0 ? Loc.Eft("on") : Loc.Eft("off");
             });
-            v3 = AddCycleRow(Loc.T("Работа в фоне (Alt+Tab)", "Run in background (Alt+Tab)"), Application.runInBackground ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF"), () =>
+            v3 = AddCycleRow(Loc.T("Работа в фоне (Alt+Tab)", "Run in background (Alt+Tab)"), Application.runInBackground ? Loc.Eft("on") : Loc.Eft("off"), () =>
             {
                 Application.runInBackground = !Application.runInBackground;
-                if (v3 != null) v3.text = Application.runInBackground ? Loc.T("ВКЛ", "ON") : Loc.T("ВЫКЛ", "OFF");
+                if (v3 != null) v3.text = Application.runInBackground ? Loc.Eft("on") : Loc.Eft("off");
             });
             var fpsCaps = new[] { 30, 60, 120, 144, -1 };
             string FpsLabel(int f) => f <= 0 ? Loc.T("Без лимита", "Unlimited") : f.ToString();
@@ -2463,7 +2463,7 @@ namespace FastMenu
             {
                 bool isCur = !string.IsNullOrEmpty(currentLabel) && string.Equals(opt.Label, currentLabel, StringComparison.OrdinalIgnoreCase);
                 var captured = opt;
-                var obtn = FastMenuWidgets.CreateButton(content, _font, captured.Label, 11.5f,
+                var obtn = FastMenuWidgets.CreateButton(content, _font, captured.Label, 12f,
                     isCur ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     isCur ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
@@ -2480,7 +2480,7 @@ namespace FastMenu
 
         private TextMeshProUGUI AddDropdownRow(string label, string initialVal, Func<IReadOnlyList<(string Label, Action OnSelect)>> getOptions, string? btnLabel = null)
         {
-            btnLabel ??= Loc.T("ИЗМЕНИТЬ", "CHANGE");
+            btnLabel ??= Loc.Eft("ChangeButton");
             var row = FastMenuWidgets.CreatePanel("SetRow", _listContent, Vector2.zero, Vector2.one,
                 FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
             var rle = row.AddComponent<LayoutElement>();
@@ -2496,7 +2496,7 @@ namespace FastMenu
                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
             Button? btn = null;
-            btn = FastMenuWidgets.CreateButton(row.transform, _font, btnLabel, 11f,
+            btn = FastMenuWidgets.CreateButton(row.transform, _font, btnLabel, 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
                     var opts = getOptions?.Invoke();
@@ -2513,7 +2513,7 @@ namespace FastMenu
 
         private TextMeshProUGUI AddCycleRow(string label, string initialVal, Action onClick, string? btnLabel = null)
         {
-            btnLabel ??= Loc.T("ИЗМЕНИТЬ", "CHANGE");
+            btnLabel ??= Loc.Eft("ChangeButton");
             var row = FastMenuWidgets.CreatePanel("SetRow", _listContent, Vector2.zero, Vector2.one,
                 FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
             var rle = row.AddComponent<LayoutElement>();
@@ -2530,7 +2530,7 @@ namespace FastMenu
 
             float lastClickAt = -1f;
             int lastClickFrame = -1;
-            var btn = FastMenuWidgets.CreateButton(row.transform, _font, btnLabel, 11f,
+            var btn = FastMenuWidgets.CreateButton(row.transform, _font, btnLabel, 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
                     if (lastClickFrame == Time.frameCount || Time.unscaledTime - lastClickAt < 0.28f) return;

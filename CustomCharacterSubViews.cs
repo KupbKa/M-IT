@@ -92,7 +92,7 @@ namespace FastMenu
                 new Vector2(0.005f, 0.942f), new Vector2(0.995f, 0.993f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            var backBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("← СНАРЯЖЕНИЕ", "← GEAR"), 10.5f,
+            var backBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("← СНАРЯЖЕНИЕ", "← GEAR"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     gameObject.SetActive(false);
@@ -111,13 +111,13 @@ namespace FastMenu
                 string captured = t;
                 string btnLabel = captured switch
                 {
-                    "ОБЩЕЕ" => Loc.Eft("OVERALL", "ОБЩЕЕ", "OVERALL"),
-                    "ОДЕЖДА" => Loc.Eft("SERVICES", "ОДЕЖДА", "SERVICES"),
-                    "УМЕНИЯ" => Loc.Eft("SKILLS", "УМЕНИЯ", "SKILLS"),
+                    "ОБЩЕЕ" => Loc.Eft("OVERALL"),
+                    "ОДЕЖДА" => Loc.Eft("SERVICES"),
+                    "УМЕНИЯ" => Loc.Eft("SKILLS"),
                     "ПРЕСТИЖ" => Loc.Eft("PRESTIGE", "ПРЕСТИЖ", "PRESTIGE"),
                     _ => captured
                 };
-                var btn = FastMenuWidgets.CreateButton(topBar.transform, _font, btnLabel, 10.5f,
+                var btn = FastMenuWidgets.CreateButton(topBar.transform, _font, btnLabel, 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                     {
                         if (_activeSubTab == captured)
@@ -202,7 +202,7 @@ namespace FastMenu
 
             (int mode, string lbl)[] sideModes =
             {
-                (0, Loc.Eft("OVERALL", "ОБЩЕЕ", "OVERALL")),
+                (0, Loc.Eft("OVERALL")),
                 (1, Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant()),
                 (2, Loc.Eft("Savage", "ДИКИЙ", "SCAV").ToUpperInvariant())
             };
@@ -211,7 +211,7 @@ namespace FastMenu
             {
                 int capturedM = m;
                 bool active = !_overallShowAchievements && _overallSideMode == capturedM;
-                var b = FastMenuWidgets.CreateButton(topSwitchBar.transform, _font, lbl, 11f,
+                var b = FastMenuWidgets.CreateButton(topSwitchBar.transform, _font, lbl, 12f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
@@ -253,20 +253,20 @@ namespace FastMenu
 
             (string Val, string Label, Color Col)[] kpis =
             {
-                (raids.ToString(), Loc.T("(R) Рейдов", "(R) Raids"), FastMenuWidgets.TextBeige),
-                (survived.ToString(), Loc.T("(S) Выживаний", "(S) Survived"), FastMenuWidgets.TextGreen),
-                (deaths.ToString(), Loc.T("Смертей", "KIA"), new Color(0.90f, 0.35f, 0.32f, 1f)),
-                (mia.ToString(), Loc.T("Без вести", "MIA"), new Color(0.85f, 0.45f, 0.35f, 1f)),
-                (left.ToString(), Loc.T("(L) Покинуто", "(L) Left"), new Color(0.90f, 0.60f, 0.25f, 1f)),
-                (kills.ToString(), Loc.T("(K) Убийств", "(K) Kills"), FastMenuWidgets.TextBeige),
-                (onlText, Loc.T("В сети", "Online"), FastMenuWidgets.TextGold),
-                (runThrough.ToString(), Loc.T("(RT) Пробежек", "(RT) Run through"), FastMenuWidgets.TextBeige),
-                ($"{srPct} %", Loc.T("(S/R) Коэф. выжив.", "(S/R) Survival rate"), FastMenuWidgets.TextGreen),
-                (avgLifeStr, Loc.T("Среднее время жизни", "Avg life span"), FastMenuWidgets.TextBeige),
+                (raids.ToString(), Loc.Eft("(R) Raids"), FastMenuWidgets.TextBeige),
+                (survived.ToString(), Loc.Eft("(S) Survived"), FastMenuWidgets.TextGreen),
+                (deaths.ToString(), Loc.Eft("KIA"), new Color(0.90f, 0.35f, 0.32f, 1f)),
+                (mia.ToString(), Loc.Eft("MIA"), new Color(0.85f, 0.45f, 0.35f, 1f)),
+                (left.ToString(), Loc.Eft("(L) AWOL"), new Color(0.90f, 0.60f, 0.25f, 1f)),
+                (kills.ToString(), Loc.Eft("(K) Kills"), FastMenuWidgets.TextBeige),
+                (onlText, Loc.Eft("Online"), FastMenuWidgets.TextGold),
+                (runThrough.ToString(), Loc.Eft("(RT) Runs"), FastMenuWidgets.TextBeige),
+                ($"{srPct} %", Loc.Eft("(S/R) Survival rate"), FastMenuWidgets.TextGreen),
+                (avgLifeStr, Loc.Eft("Average lifetime"), FastMenuWidgets.TextBeige),
                 (longestStreak.ToString(), Loc.T("Макс. выжив. подряд", "Longest win streak"), FastMenuWidgets.TextGold),
-                ($"{lrPct} %", Loc.T("(L/R) Коэф. покид.", "(L/R) Leave rate"), FastMenuWidgets.TextBeige),
+                ($"{lrPct} %", Loc.Eft("(LR) Leave rate"), FastMenuWidgets.TextBeige),
                 (kdStr, "(K/D)", FastMenuWidgets.TextGold),
-                (accAgeText, Loc.T("Возраст аккаунта", "Account lifetime"), FastMenuWidgets.TextBeige)
+                (accAgeText, Loc.Eft("Overall lifetime"), FastMenuWidgets.TextBeige)
             };
 
             for (int idx = 0; idx < kpis.Length; idx++)
@@ -282,7 +282,7 @@ namespace FastMenu
                 FastMenuWidgets.CreateText(cell.transform, _font, kpis[idx].Val, 15f,
                     new Vector2(0.03f, 0.42f), new Vector2(0.97f, 0.96f),
                     TextAlignmentOptions.Center, kpis[idx].Col);
-                FastMenuWidgets.CreateText(cell.transform, _font, kpis[idx].Label, 8.5f,
+                FastMenuWidgets.CreateText(cell.transform, _font, kpis[idx].Label, 12f,
                     new Vector2(0.02f, 0.02f), new Vector2(0.98f, 0.42f),
                     TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
             }
@@ -328,33 +328,33 @@ namespace FastMenu
                     var rs = FastMenuUI.PostRaidStats[rIdx];
                     string leftLbl = $"{rIdx + 1}. [{rs.DateStr}] {rs.MapName} — <color={rs.StatusColorHex}>{rs.StatusText}</color> ({rs.DurationStr})";
                     string rightVal = Loc.T($"Уб.: {rs.Kills} (гол.: {rs.Headshots}) | Урон: {rs.Damage:N0} | Доб.: {rs.Looted} | Опыт: {rs.Exp:N0}  ▸", $"K: {rs.Kills} (HS: {rs.Headshots}) | Dmg: {rs.Damage:N0} | Loot: {rs.Looted} | XP: {rs.Exp:N0}  ▸");
-                    var rowBtn = FastMenuWidgets.CreateButton(sContent, _font, "", 10.5f,
+                    var rowBtn = FastMenuWidgets.CreateButton(sContent, _font, "", 12f,
                         new Color(0.08f, 0.088f, 0.10f, 0.96f), FastMenuWidgets.TextBeige, () => ShowPostRaidDetailPopup(rs));
                     var rle = rowBtn.gameObject.AddComponent<LayoutElement>();
                     rle.preferredHeight = 26f;
                     rle.minHeight = 26f;
-                    FastMenuWidgets.CreateText(rowBtn.transform, _font, leftLbl, 10.5f,
+                    FastMenuWidgets.CreateText(rowBtn.transform, _font, leftLbl, 12f,
                         new Vector2(0.015f, 0f), new Vector2(0.55f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
-                    FastMenuWidgets.CreateText(rowBtn.transform, _font, rightVal, 10.5f,
+                    FastMenuWidgets.CreateText(rowBtn.transform, _font, rightVal, 12f,
                         new Vector2(0.55f, 0f), new Vector2(0.985f, 1f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                 }
             }
 
-            AddStatSectionHeader(sContent, $"⚓ {Loc.T("ОБЩАЯ СТАТИСТИКА", "GENERAL STATS")}");
-            AddStatRow(sContent, Loc.T("Дата регистрации", "Registration date"), regDateStr);
-            AddStatRow(sContent, Loc.T("Дата последней игровой сессии", "Last session date"), lastSessStr);
-            AddStatRow(sContent, Loc.T("Классификатор выживальщика", "Survivor class"), (prof.EftStats?.SurvivorClass.ToString() ?? "Unknown").Localized());
-            AddStatRow(sContent, Loc.T("Опыт за убийства", "Kill experience"), expKill.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Опыт за захват добычи", "Looting experience"), expLoot.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Опыт за лечение", "Healing experience"), expHeal.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Опыт за выживание", "Survival experience"), expExit.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Лучшая серия успешных выживаний", "Longest win streak"), longestStreak.ToString());
-            AddStatRow(sContent, Loc.T("Текущая серия успешных выживаний", "Current win streak"), curStreak.ToString());
-            AddStatRow(sContent, Loc.T("Стоимость всех предметов в схроне", "Total stash value"), $"{stashValue:N0} ₽");
+            AddStatSectionHeader(sContent, $"⚓ {Loc.Eft("Tutorial_TabOverall_Title")}");
+            AddStatRow(sContent, Loc.Eft("registrationDate"), regDateStr);
+            AddStatRow(sContent, Loc.Eft("lastSession"), lastSessStr);
+            AddStatRow(sContent, Loc.Eft("survClass"), (prof.EftStats?.SurvivorClass.ToString() ?? "Unknown").Localized());
+            AddStatRow(sContent, Loc.Eft("expKill"), expKill.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("expLoot"), expLoot.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("expHeal"), expHeal.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("expSurvive"), expExit.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("maxWinStreak"), longestStreak.ToString());
+            AddStatRow(sContent, Loc.Eft("arena/career/commonStats/currentWinStreak"), curStreak.ToString());
+            AddStatRow(sContent, Loc.Eft("CommonValue"), $"{stashValue:N0} ₽");
 
-            AddStatSectionHeader(sContent, $"✱ {Loc.T("ЗДОРОВЬЕ И ФИЗИЧЕСКОЕ СОСТОЯНИЕ", "HEALTH & PHYSICAL CONDITION")}");
+            AddStatSectionHeader(sContent, $"✱ {Loc.Eft("Health and physical condition")}");
             long bloodLoss = GetSessionCounter(counters, "BloodLoss");
             long bodyPartsLost = GetSessionCounter(counters, "BodyPartsDestroyed");
             long healHp = GetSessionCounter(counters, "HealthGain");
@@ -365,43 +365,43 @@ namespace FastMenu
             long drinks = GetSessionCounter(counters, "Drinks");
             long food = GetSessionCounter(counters, "Food");
             long meds = GetSessionCounter(counters, "Medkits");
-            AddStatRow(sContent, Loc.T("Крови потеряно", "Blood loss"), $"{(bloodLoss / 100.0):0.00} {Loc.T("л", "L")}");
-            AddStatRow(sContent, Loc.T("Частей тела потеряно", "Body parts lost"), bodyPartsLost.ToString());
-            AddStatRow(sContent, Loc.T("Здоровья восстановлено", "Health gained"), healHp.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Переломов", "Fractures"), fractures.ToString());
-            AddStatRow(sContent, Loc.T("Контузий", "Contusions"), contusions.ToString());
-            AddStatRow(sContent, Loc.T("Обезвоживаний", "Dehydrations"), dehydrations.ToString());
-            AddStatRow(sContent, Loc.T("Истощений", "Exhaustions"), exhaustions.ToString());
-            AddStatRow(sContent, Loc.T("Выпито напитков", "Drinks consumed"), drinks.ToString());
-            AddStatRow(sContent, Loc.T("Принято пищи", "Food consumed"), food.ToString());
-            AddStatRow(sContent, Loc.T("Медикаментов использовано", "Meds used"), meds.ToString());
+            AddStatRow(sContent, Loc.Eft("bloodLost"), $"{(bloodLoss / 100.0):0.00} {Loc.Eft("UI/ProfileStats/Liters")}");
+            AddStatRow(sContent, Loc.Eft("bodypartsLost"), bodyPartsLost.ToString());
+            AddStatRow(sContent, Loc.Eft("hpHealed"), healHp.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("fractures"), fractures.ToString());
+            AddStatRow(sContent, Loc.Eft("contusions"), contusions.ToString());
+            AddStatRow(sContent, Loc.Eft("dehydrations"), dehydrations.ToString());
+            AddStatRow(sContent, Loc.Eft("exhaustions"), exhaustions.ToString());
+            AddStatRow(sContent, Loc.Eft("drinksUsed"), drinks.ToString());
+            AddStatRow(sContent, Loc.Eft("foodUsed"), food.ToString());
+            AddStatRow(sContent, Loc.Eft("medicineUsed"), meds.ToString());
 
-            AddStatSectionHeader(sContent, $"✋ {Loc.T("ДОБЫЧА", "LOOTING")}");
+            AddStatSectionHeader(sContent, $"✋ {Loc.Eft("LootingCategory")}");
             long pedometer = GetSessionCounter(counters, "Pedometer");
             long roublesFound = GetSessionCounter(counters, "Money", "RUB");
             long itemsLooted = GetSessionCounter(counters, "LootItem");
             long bodiesSearched = GetSessionCounter(counters, "BodiesLooted");
             long safesSearched = GetSessionCounter(counters, "SafeLooted");
-            AddStatRow(sContent, Loc.T("Км пройдено", "Distance traveled (km)"), $"{(pedometer / 1000.0):0.000}");
+            AddStatRow(sContent, Loc.Eft("kmTraveled"), $"{(pedometer / 1000.0):0.000}");
             AddStatRow(sContent, Loc.T("Найдено рублей", "Roubles found"), roublesFound.ToString("N0"));
             AddStatRow(sContent, Loc.T("Предметов найдено", "Items looted"), itemsLooted.ToString("N0"));
-            AddStatRow(sContent, Loc.T("Тел обыскано", "Bodies searched"), bodiesSearched.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("bodiesLooted"), bodiesSearched.ToString("N0"));
             AddStatRow(sContent, Loc.T("Сейфов обыскано", "Safes searched"), safesSearched.ToString("N0"));
 
-            AddStatSectionHeader(sContent, $"⚔ {Loc.T("БОЙ", "COMBAT")}");
+            AddStatSectionHeader(sContent, $"⚔ {Loc.Eft("BattleCategory")}");
             long bodyDmg = GetSessionCounter(counters, "CauseBodyDamage");
             long armorDmg = GetSessionCounter(counters, "CauseArmorDamage");
             long headshots = GetSessionCounter(counters, "HeadShots");
             long ammoUsed = GetSessionCounter(counters, "AmmoUsed");
             long ammoReached = GetSessionCounter(counters, "AmmoReached");
-            AddStatRow(sContent, Loc.T("Урон нанесённый по телу", "Damage dealt to body"), (bodyDmg / 100).ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("damAppliedBody"), (bodyDmg / 100).ToString("N0"));
             AddStatRow(sContent, Loc.T("Урон поглощённый бронёй", "Damage absorbed by armor"), (armorDmg / 100).ToString("N0"));
-            AddStatRow(sContent, Loc.T("Убийств в голову", "Headshots"), headshots.ToString("N0"));
+            AddStatRow(sContent, Loc.Eft("headshots"), headshots.ToString("N0"));
             AddStatRow(sContent, Loc.T("Выстрелов произведено", "Shots fired"), ammoUsed.ToString("N0"));
             AddStatRow(sContent, Loc.T("Попаданий", "Hits"), ammoReached.ToString("N0"));
 
             // Compact Achievements section right inside Overall scroll + button to open full view
-            AddStatSectionHeader(sContent, $"🏆 {Loc.T("ВАШИ ДОСТИЖЕНИЯ", "YOUR ACHIEVEMENTS")}");
+            AddStatSectionHeader(sContent, $"🏆 {Loc.Eft("Achievements/Tab/YourAchievements")}");
             AppendAchievementsItems(sContent, prof);
         }
 
@@ -484,9 +484,13 @@ namespace FastMenu
                     rle.minHeight = 56f;
 
                     var badge = FastMenuWidgets.CreatePanel("HexBadge", row.transform,
-                        new Vector2(0.015f, 0.12f), new Vector2(0.085f, 0.88f),
+                        new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
                         new Color(0.12f, 0.13f, 0.15f, 1f), rarCol);
-                    var ic = FastMenuWidgets.CreateRect("Icon", badge.transform, new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.92f), Color.white);
+                    var brt = badge.GetComponent<RectTransform>();
+                    brt.pivot = new Vector2(0f, 0.5f);
+                    brt.anchoredPosition = new Vector2(8f, 0f);
+                    brt.sizeDelta = new Vector2(46f, 46f);
+                    var ic = FastMenuWidgets.CreateRect("Icon", badge.transform, new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.94f), Color.white);
                     var img = ic.GetComponent<Image>();
                     img.preserveAspect = true;
                     img.raycastTarget = false;
@@ -494,10 +498,11 @@ namespace FastMenu
                         Vector2.zero, Vector2.one, TextAlignmentOptions.Center, isDone ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim);
                     BindAchievementIconAsync(ach, img, fallbackSym);
 
-                    FastMenuWidgets.CreateText(row.transform, _font,
-                        $"<size=12.5><color={(isDone ? "#E8E2D0" : "#B0ACA0")}>{title}</color></size>\n<size=10><color=#88847A>{desc}</color></size>", 11f,
-                        new Vector2(0.10f, 0.28f), new Vector2(0.75f, 0.94f),
+                    var achTxt = FastMenuWidgets.CreateText(row.transform, _font,
+                        $"<size=12.5><color={(isDone ? "#E8E2D0" : "#B0ACA0")}>{title}</color></size>\n<size=12><color=#88847A>{desc}</color></size>", 12f,
+                        new Vector2(0f, 0.28f), new Vector2(0.75f, 0.94f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+                    achTxt.rectTransform.offsetMin = new Vector2(62f, 0f);
 
                     // Condition progress bar if available
                     double curProg = 0, maxProg = 0;
@@ -513,18 +518,19 @@ namespace FastMenu
                     if (maxProg > 1)
                     {
                         var pBg = FastMenuWidgets.CreateRect("CondBarBg", row.transform,
-                            new Vector2(0.10f, 0.08f), new Vector2(0.58f, 0.24f), new Color(0.12f, 0.13f, 0.14f, 1f));
+                            new Vector2(0f, 0.08f), new Vector2(0.58f, 0.24f), new Color(0.12f, 0.13f, 0.14f, 1f));
+                        pBg.GetComponent<RectTransform>().offsetMin = new Vector2(62f, 0f);
                         float fillRatio = Mathf.Clamp01((float)(curProg / maxProg));
                         FastMenuWidgets.CreateRect("CondBarFill", pBg.transform,
                             Vector2.zero, new Vector2(fillRatio, 1f), isDone ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextGold);
-                        FastMenuWidgets.CreateText(pBg.transform, _font, $"{curProg:0}/{maxProg:0}", 8.5f,
+                        FastMenuWidgets.CreateText(pBg.transform, _font, $"{curProg:0}/{maxProg:0}", 12f,
                             Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
                     }
 
                     string dateText = isDone
                         ? (unlockUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(unlockUnix).ToLocalTime().ToString("dd.MM.yyyy HH:mm") : Loc.T("Получено", "Unlocked"))
                         : Loc.T("Ещё не получено", "Not unlocked yet");
-                    FastMenuWidgets.CreateText(row.transform, _font, dateText, 10f,
+                    FastMenuWidgets.CreateText(row.transform, _font, dateText, 12f,
                         new Vector2(0.76f, 0.10f), new Vector2(0.98f, 0.90f),
                         TextAlignmentOptions.MidlineRight, isDone ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim);
                 }
@@ -541,11 +547,11 @@ namespace FastMenu
 
                     string title = Loc.Key($"{kv.Key} name");
                     string desc = Loc.Key($"{kv.Key} description");
-                    FastMenuWidgets.CreateText(row.transform, _font, $"★ {title}\n<size=9.5><color=#88847A>{desc}</color></size>", 11f,
+                    FastMenuWidgets.CreateText(row.transform, _font, $"★ {title}\n<size=12><color=#88847A>{desc}</color></size>", 12f,
                         new Vector2(0.02f, 0.08f), new Vector2(0.74f, 0.92f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                     string dt = kv.Value > 0 ? DateTimeOffset.FromUnixTimeSeconds(kv.Value).ToLocalTime().ToString("dd.MM.yyyy HH:mm") : "Получено";
-                    FastMenuWidgets.CreateText(row.transform, _font, dt, 10f,
+                    FastMenuWidgets.CreateText(row.transform, _font, dt, 12f,
                         new Vector2(0.75f, 0.08f), new Vector2(0.98f, 0.92f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
                 }
@@ -594,7 +600,7 @@ namespace FastMenu
             var le = row.AddComponent<LayoutElement>();
             le.preferredHeight = 26f;
             le.minHeight = 26f;
-            FastMenuWidgets.CreateText(row.transform, font, title, 11.5f,
+            FastMenuWidgets.CreateText(row.transform, font, title, 12f,
                 new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
         }
@@ -609,10 +615,10 @@ namespace FastMenu
             var le = row.AddComponent<LayoutElement>();
             le.preferredHeight = 22f;
             le.minHeight = 22f;
-            FastMenuWidgets.CreateText(row.transform, font, label, 10.5f,
+            FastMenuWidgets.CreateText(row.transform, font, label, 12f,
                 new Vector2(0.02f, 0f), new Vector2(0.68f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
-            FastMenuWidgets.CreateText(row.transform, font, value, 10.5f,
+            FastMenuWidgets.CreateText(row.transform, font, value, 12f,
                 new Vector2(0.69f, 0f), new Vector2(0.98f, 1f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
         }
@@ -654,7 +660,7 @@ namespace FastMenu
                 13f, new Vector2(0.015f, 0f), new Vector2(0.84f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var closeBtn = FastMenuWidgets.CreateButton(header.transform, font, Loc.Eft("Close", "ЗАКРЫТЬ", "CLOSE").ToUpperInvariant(), 11.5f,
+            var closeBtn = FastMenuWidgets.CreateButton(header.transform, font, Loc.Eft("Close", "ЗАКРЫТЬ", "CLOSE").ToUpperInvariant(), 12f,
                 FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () => onClose?.Invoke());
             var crt = closeBtn.GetComponent<RectTransform>();
             crt.anchorMin = new Vector2(0.86f, 0.14f);
@@ -706,36 +712,36 @@ namespace FastMenu
             vlg.childForceExpandHeight = false;
             sc.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            AddStatSectionHeader(sc, font, Loc.Eft("OVERALL", "ОБЩЕЕ", "OVERALL"));
+            AddStatSectionHeader(sc, font, Loc.Eft("OVERALL"));
             AddStatRow(sc, font, Loc.T("Локация / Статус", "Location / Status"), $"{rs.MapName} — <color={rs.StatusColorHex}>{rs.StatusText}</color>");
             AddStatRow(sc, font, Loc.T("Проведено времени на локации", "Time on location"), rs.DurationStr);
             AddStatRow(sc, font, Loc.T("Количество пройденных километров", "Distance traveled"), $"{(rs.Pedometer / 1000.0):0.000} {Loc.T("км", "km")}");
             if (!string.IsNullOrEmpty(rs.KilledByText))
                 AddStatRow(sc, font, Loc.T("Смертельное попадание", "Fatal hit"), $"<color=#E05050>{rs.KilledByText}</color>");
 
-            AddStatSectionHeader(sc, font, Loc.T("БОЙ", "COMBAT"));
+            AddStatSectionHeader(sc, font, Loc.Eft("BattleCategory"));
             AddStatRow(sc, font, Loc.T("Убито всего / Поражено голов", "Total kills / Headshots"), $"{rs.Kills} / {rs.Headshots}");
             AddStatRow(sc, font, Loc.T("ЧВК / Дикие / Боссы", "PMC / Scavs / Bosses"), $"{rs.PmcKills} / {rs.ScavKills} / {rs.BossKills}");
             AddStatRow(sc, font, Loc.T("Серия убийств", "Kill streak"), rs.KillStreak.ToString("N0"));
-            AddStatRow(sc, font, Loc.T("Самое дальнее попадание", "Longest shot"), rs.LongestShot > 0 ? $"{rs.LongestShot:N0} {Loc.T("м", "m")}" : "—");
-            AddStatRow(sc, font, Loc.T("Среднее расстояние убийства", "Avg kill distance"), rs.AvgKillDistance > 0f ? $"{rs.AvgKillDistance:0.0} {Loc.T("м", "m")}" : "—");
+            AddStatRow(sc, font, Loc.T("Самое дальнее попадание", "Longest shot"), rs.LongestShot > 0 ? $"{rs.LongestShot:N0} {Loc.Eft("arena/Leaderboard/m")}" : "—");
+            AddStatRow(sc, font, Loc.T("Среднее расстояние убийства", "Avg kill distance"), rs.AvgKillDistance > 0f ? $"{rs.AvgKillDistance:0.0} {Loc.Eft("arena/Leaderboard/m")}" : "—");
             AddStatRow(sc, font, Loc.T("Урон нанесённый по телу", "Body damage dealt"), rs.Damage.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Урон поглощённый бронёй", "Armor damage absorbed"), rs.DamageArmor.ToString("N0"));
             string accStr = rs.ShotsFired > 0 ? $"{(100.0 * rs.Hits / rs.ShotsFired):0.#}%" : "0%";
             AddStatRow(sc, font, Loc.T("Выстрелов / Попаданий", "Shots / Hits"), $"{rs.ShotsFired:N0} / {rs.Hits:N0}");
-            AddStatRow(sc, font, Loc.T("Общая точность", "Overall accuracy"), accStr);
+            AddStatRow(sc, font, Loc.Eft("overallAccr"), accStr);
 
-            AddStatSectionHeader(sc, font, Loc.T("ЗДОРОВЬЕ И ФИЗИЧЕСКОЕ СОСТОЯНИЕ", "HEALTH & PHYSICAL CONDITION"));
-            AddStatRow(sc, font, Loc.T("Крови потеряно", "Blood loss"), $"{(rs.BloodLoss / 100.0):0.00} {Loc.T("л", "L")}");
-            AddStatRow(sc, font, Loc.T("Частей тела потеряно", "Body parts lost"), rs.BodyPartsLost.ToString());
-            AddStatRow(sc, font, Loc.T("Здоровья восстановлено", "Health gained"), rs.HealthGained.ToString("N0"));
+            AddStatSectionHeader(sc, font, Loc.Eft("Health and physical condition"));
+            AddStatRow(sc, font, Loc.Eft("bloodLost"), $"{(rs.BloodLoss / 100.0):0.00} {Loc.Eft("UI/ProfileStats/Liters")}");
+            AddStatRow(sc, font, Loc.Eft("bodypartsLost"), rs.BodyPartsLost.ToString());
+            AddStatRow(sc, font, Loc.Eft("hpHealed"), rs.HealthGained.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Переломов / Контузий", "Fractures / Contusions"), $"{rs.Fractures} / {rs.Contusions}");
             AddStatRow(sc, font, Loc.T("Обезвоживаний / Истощений", "Dehydrations / Exhaustions"), $"{rs.Dehydrations} / {rs.Exhaustions}");
             AddStatRow(sc, font, Loc.T("Напитков / Пищи / Медикаментов", "Drinks / Food / Meds"), $"{rs.Drinks} / {rs.Food} / {rs.Meds}");
 
             AddStatSectionHeader(sc, font, Loc.T("ДОБЫЧА И ИССЛЕДОВАНИЕ", "LOOTING & EXPLORATION"));
             AddStatRow(sc, font, Loc.T("Предметов найдено", "Items looted"), rs.Looted.ToString("N0"));
-            AddStatRow(sc, font, Loc.T("Тел обыскано", "Bodies searched"), rs.BodiesSearched.ToString("N0"));
+            AddStatRow(sc, font, Loc.Eft("bodiesLooted"), rs.BodiesSearched.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Сейфов обыскано", "Safes searched"), rs.SafesSearched.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Найдено рублей", "Roubles found"), $"{rs.RoublesFound:N0} ₽");
 
@@ -772,7 +778,7 @@ namespace FastMenu
                     var vle = vRow.AddComponent<LayoutElement>();
                     vle.preferredHeight = 28f;
                     vle.minHeight = 28f;
-                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}   {rs.VictimLines[i]}", 10.8f,
+                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}   {rs.VictimLines[i]}", 12f,
                         new Vector2(0.015f, 0f), new Vector2(0.985f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 }
@@ -782,7 +788,7 @@ namespace FastMenu
                 var emptyRow = FastMenuWidgets.CreateRect("NoVictimsRow", vsc, Vector2.zero, Vector2.one, Color.clear);
                 var ele = emptyRow.AddComponent<LayoutElement>();
                 ele.preferredHeight = 36f;
-                FastMenuWidgets.CreateText(emptyRow.transform, font, Loc.T("В этом рейде убийств не зафиксировано", "No kills recorded in this raid"), 11.5f,
+                FastMenuWidgets.CreateText(emptyRow.transform, font, Loc.T("В этом рейде убийств не зафиксировано", "No kills recorded in this raid"), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
             }
         }
@@ -858,8 +864,8 @@ namespace FastMenu
             AddStatRow(sc, font, Loc.T("Всего / В голову", "Total / Headshots"), $"{rs.Kills} / {rs.Headshots}");
             AddStatRow(sc, font, Loc.T("ЧВК / Дикие / Боссы", "PMC / Scavs / Bosses"), $"{rs.PmcKills} / {rs.ScavKills} / {rs.BossKills}");
             AddStatRow(sc, font, Loc.T("Серия убийств", "Kill streak"), rs.KillStreak.ToString("N0"));
-            AddStatRow(sc, font, Loc.T("Самое дальнее попадание", "Longest shot"), rs.LongestShot > 0 ? $"{rs.LongestShot:N0} {Loc.T("м", "m")}" : "—");
-            AddStatRow(sc, font, Loc.T("Среднее расстояние убийства", "Avg kill distance"), rs.AvgKillDistance > 0f ? $"{rs.AvgKillDistance:0.0} {Loc.T("м", "m")}" : "—");
+            AddStatRow(sc, font, Loc.T("Самое дальнее попадание", "Longest shot"), rs.LongestShot > 0 ? $"{rs.LongestShot:N0} {Loc.Eft("arena/Leaderboard/m")}" : "—");
+            AddStatRow(sc, font, Loc.T("Среднее расстояние убийства", "Avg kill distance"), rs.AvgKillDistance > 0f ? $"{rs.AvgKillDistance:0.0} {Loc.Eft("arena/Leaderboard/m")}" : "—");
             if (rs.VictimLines != null && rs.VictimLines.Count > 0)
             {
                 for (int i = 0; i < rs.VictimLines.Count; i++)
@@ -869,32 +875,32 @@ namespace FastMenu
                     var vle = vRow.AddComponent<LayoutElement>();
                     vle.preferredHeight = 20f;
                     vle.minHeight = 20f;
-                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}  {rs.VictimLines[i]}", 9.8f,
+                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}  {rs.VictimLines[i]}", 12f,
                         new Vector2(0.015f, 0f), new Vector2(0.985f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                 }
             }
 
-            AddStatSectionHeader(sc, font, Loc.T("БОЙ", "COMBAT"));
+            AddStatSectionHeader(sc, font, Loc.Eft("BattleCategory"));
             AddStatRow(sc, font, Loc.T("Урон нанесённый по телу", "Body damage dealt"), rs.Damage.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Урон поглощённый бронёй", "Armor damage absorbed"), rs.DamageArmor.ToString("N0"));
             string accStr = rs.ShotsFired > 0 ? $"{(100.0 * rs.Hits / rs.ShotsFired):0.#}%" : "0%";
             AddStatRow(sc, font, Loc.T("Выстрелов произведено", "Shots fired"), rs.ShotsFired.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Попаданий", "Hits"), rs.Hits.ToString("N0"));
-            AddStatRow(sc, font, Loc.T("Общая точность", "Overall accuracy"), accStr);
+            AddStatRow(sc, font, Loc.Eft("overallAccr"), accStr);
 
-            AddStatSectionHeader(sc, font, Loc.T("ЗДОРОВЬЕ И ФИЗИЧЕСКОЕ СОСТОЯНИЕ", "HEALTH & PHYSICAL CONDITION"));
-            AddStatRow(sc, font, Loc.T("Крови потеряно", "Blood loss"), $"{(rs.BloodLoss / 100.0):0.00} {Loc.T("л", "L")}");
-            AddStatRow(sc, font, Loc.T("Частей тела потеряно", "Body parts lost"), rs.BodyPartsLost.ToString());
-            AddStatRow(sc, font, Loc.T("Здоровья восстановлено", "Health gained"), rs.HealthGained.ToString("N0"));
+            AddStatSectionHeader(sc, font, Loc.Eft("Health and physical condition"));
+            AddStatRow(sc, font, Loc.Eft("bloodLost"), $"{(rs.BloodLoss / 100.0):0.00} {Loc.Eft("UI/ProfileStats/Liters")}");
+            AddStatRow(sc, font, Loc.Eft("bodypartsLost"), rs.BodyPartsLost.ToString());
+            AddStatRow(sc, font, Loc.Eft("hpHealed"), rs.HealthGained.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Переломов / Контузий", "Fractures / Contusions"), $"{rs.Fractures} / {rs.Contusions}");
             AddStatRow(sc, font, Loc.T("Обезвоживаний / Истощений", "Dehydrations / Exhaustions"), $"{rs.Dehydrations} / {rs.Exhaustions}");
             AddStatRow(sc, font, Loc.T("Напитков / Пищи / Медикаментов", "Drinks / Food / Meds"), $"{rs.Drinks} / {rs.Food} / {rs.Meds}");
 
             AddStatSectionHeader(sc, font, Loc.T("ДОБЫЧА И ИССЛЕДОВАНИЕ", "LOOTING & EXPLORATION"));
-            AddStatRow(sc, font, Loc.T("Км пройдено", "Distance traveled (km)"), $"{(rs.Pedometer / 1000.0):0.000}");
+            AddStatRow(sc, font, Loc.Eft("kmTraveled"), $"{(rs.Pedometer / 1000.0):0.000}");
             AddStatRow(sc, font, Loc.T("Предметов найдено", "Items looted"), rs.Looted.ToString("N0"));
-            AddStatRow(sc, font, Loc.T("Тел обыскано", "Bodies searched"), rs.BodiesSearched.ToString("N0"));
+            AddStatRow(sc, font, Loc.Eft("bodiesLooted"), rs.BodiesSearched.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Сейфов обыскано", "Safes searched"), rs.SafesSearched.ToString("N0"));
             AddStatRow(sc, font, Loc.T("Найдено рублей", "Roubles found"), $"{rs.RoublesFound:N0} ₽");
 
@@ -1125,7 +1131,7 @@ namespace FastMenu
                 var captured = s;
                 bool active = s.MainBodyPartItem == wornId;
                 string label = (active ? "✓ " : "   ") + GetSuiteDisplayName(s);
-                var b = FastMenuWidgets.CreateButton(dContent, _font, label, 10.5f,
+                var b = FastMenuWidgets.CreateButton(dContent, _font, label, 12f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                     {
@@ -1183,11 +1189,11 @@ namespace FastMenu
             string curFeetName = wornLowerSuite != null ? GetSuiteDisplayName(wornLowerSuite) : $"{curFeet} Name".Localized();
             if (string.IsNullOrEmpty(curFeetName) || curFeetName.Contains("Name")) curFeetName = Loc.T($"Базовый низ {prof.Side}", $"Default lower {prof.Side}");
 
-            FastMenuWidgets.CreateText(selectorBox.transform, _font, Loc.T("ВЕРХ:", "UPPER:"), 10f,
+            FastMenuWidgets.CreateText(selectorBox.transform, _font, Loc.T("ВЕРХ:", "UPPER:"), 12f,
                 new Vector2(0.03f, 0.54f), new Vector2(0.22f, 0.94f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             Button upperBtn = null!;
-            upperBtn = FastMenuWidgets.CreateButton(selectorBox.transform, _font, $"{curBodyName}  ▼", 10.5f,
+            upperBtn = FastMenuWidgets.CreateButton(selectorBox.transform, _font, $"{curBodyName}  ▼", 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     OpenClothingSuiteDropdown(upperBtn.GetComponent<RectTransform>(), prof, EBodyModelPart.Body, upperSuites));
             var ubrt = upperBtn.GetComponent<RectTransform>();
@@ -1196,11 +1202,11 @@ namespace FastMenu
             ubrt.offsetMin = Vector2.zero;
             ubrt.offsetMax = Vector2.zero;
 
-            FastMenuWidgets.CreateText(selectorBox.transform, _font, Loc.T("НИЗ:", "LOWER:"), 10f,
+            FastMenuWidgets.CreateText(selectorBox.transform, _font, Loc.T("НИЗ:", "LOWER:"), 12f,
                 new Vector2(0.03f, 0.06f), new Vector2(0.22f, 0.46f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             Button lowerBtn = null!;
-            lowerBtn = FastMenuWidgets.CreateButton(selectorBox.transform, _font, $"{curFeetName}  ▼", 10.5f,
+            lowerBtn = FastMenuWidgets.CreateButton(selectorBox.transform, _font, $"{curFeetName}  ▼", 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     OpenClothingSuiteDropdown(lowerBtn.GetComponent<RectTransform>(), prof, EBodyModelPart.Feet, lowerSuites));
             var lbrt = lowerBtn.GetComponent<RectTransform>();
@@ -1277,10 +1283,10 @@ namespace FastMenu
                 _clothingPreviewBanner = FastMenuWidgets.CreatePanel("ClothingPreviewBanner", _clothingModelHost,
                     new Vector2(0.04f, 0.91f), new Vector2(0.96f, 0.985f),
                     new Color(0.16f, 0.14f, 0.08f, 0.94f), FastMenuWidgets.BorderOlive);
-                FastMenuWidgets.CreateText(_clothingPreviewBanner.transform, _font, Loc.T("РЕЖИМ ПРИМЕРКИ (ПКМ)", "PREVIEW MODE (RMB)"), 9.5f,
+                FastMenuWidgets.CreateText(_clothingPreviewBanner.transform, _font, Loc.T("РЕЖИМ ПРИМЕРКИ (ПКМ)", "PREVIEW MODE (RMB)"), 12f,
                     new Vector2(0.03f, 0f), new Vector2(0.66f, 1f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
-                var resetBtn = FastMenuWidgets.CreateButton(_clothingPreviewBanner.transform, _font, Loc.T("СБРОСИТЬ ✕", "RESET ✕"), 9f,
+                var resetBtn = FastMenuWidgets.CreateButton(_clothingPreviewBanner.transform, _font, Loc.T("СБРОСИТЬ ✕", "RESET ✕"), 12f,
                     FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () =>
                     {
                         _clothingPreviewBody = null;
@@ -1408,7 +1414,7 @@ namespace FastMenu
                     : Loc.T($"<color=#9E9888>(Ур.ЧВК {reqLv} | {trader.LocalizedName} Ур.{reqLl}{(rubCost > 0 ? $" | {rubCost:N0} ₽" : "")})</color>", $"<color=#9E9888>(PMC Lv.{reqLv} | {trader.LocalizedName} LL{reqLl}{(rubCost > 0 ? $" | {rubCost:N0} ₽" : "")})</color>");
 
                 FastMenuWidgets.CreateText(row.transform, _font,
-                    $"<color=#E0C060>{partBadge}</color>  {sName}   <size=9.5>{subInfo}</size>", 11f,
+                    $"<color=#E0C060>{partBadge}</color>  {sName}   <size=12>{subInfo}</size>", 11f,
                     new Vector2(0.02f, 0f), new Vector2(0.73f, 1f),
                     TextAlignmentOptions.MidlineLeft, (isOwned || reqMet) ? FastMenuWidgets.TextBeige : FastMenuWidgets.TextDim);
 
@@ -1426,7 +1432,7 @@ namespace FastMenu
                 if (isOwned)
                 {
                     var eqBtn = FastMenuWidgets.CreateButton(row.transform, _font,
-                        isEquipped ? Loc.T("НАДЕТО ✓", "EQUIPPED ✓") : Loc.Eft("EQUIP", "НАДЕТЬ", "EQUIP"), 10f,
+                        isEquipped ? Loc.T("НАДЕТО ✓", "EQUIPPED ✓") : Loc.Eft("EQUIP"), 10f,
                         isEquipped ? FastMenuWidgets.BtnNormal : FastMenuWidgets.BtnActive,
                         isEquipped ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextGold, () =>
                         {
@@ -1443,9 +1449,9 @@ namespace FastMenu
                 else
                 {
                     string buyLbl = reqMet
-                        ? (rubCost > 0 ? $"{Loc.Eft("BUY", "КУПИТЬ", "BUY")} ({rubCost:N0} ₽)" : Loc.T("ПОЛУЧИТЬ", "CLAIM"))
+                        ? (rubCost > 0 ? $"{Loc.Eft("BUY")} ({rubCost:N0} ₽)" : Loc.Eft("Prestige/Levels/Claim"))
                         : (!hasItems ? Loc.T("НЕТ СРЕДСТВ", "NO FUNDS") : Loc.T($"УР. {reqLv} / ЛЛ {reqLl}", $"LV. {reqLv} / LL {reqLl}"));
-                    var wearBtn = FastMenuWidgets.CreateButton(row.transform, _font, buyLbl, 10f,
+                    var wearBtn = FastMenuWidgets.CreateButton(row.transform, _font, buyLbl, 12f,
                         reqMet ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                         reqMet ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim, () =>
                         {
@@ -1548,7 +1554,7 @@ namespace FastMenu
                 new Vector2(0.87f, 0.10f), new Vector2(0.97f, 0.90f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
-            FastMenuWidgets.CreateText(xpHeader.transform, _font, $"{Loc.Eft("experience", "опыт", "XP").ToLowerInvariant()}: <color=#E8E2D0>{exp:N0}</color>", 11.5f,
+            FastMenuWidgets.CreateText(xpHeader.transform, _font, $"{Loc.Eft("experience", "опыт", "XP").ToLowerInvariant()}: <color=#E8E2D0>{exp:N0}</color>", 12f,
                 new Vector2(0.14f, 0.10f), new Vector2(0.50f, 0.42f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
 
@@ -1562,7 +1568,7 @@ namespace FastMenu
             var filterBar = FastMenuWidgets.CreateRect("SkillsFilterBar", _contentHost,
                 new Vector2(0f, 0.76f), new Vector2(1f, 0.83f), Color.clear);
 
-            var skBtn = FastMenuWidgets.CreateButton(filterBar.transform, _font, Loc.Eft("SKILLS", "УМЕНИЯ", "SKILLS"), 11.5f,
+            var skBtn = FastMenuWidgets.CreateButton(filterBar.transform, _font, Loc.Eft("SKILLS"), 12f,
                 !_showMastering ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                 !_showMastering ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                 {
@@ -1575,7 +1581,7 @@ namespace FastMenu
             skrt.offsetMin = Vector2.zero;
             skrt.offsetMax = Vector2.zero;
 
-            var msBtn = FastMenuWidgets.CreateButton(filterBar.transform, _font, Loc.Eft("MASTERING", "ВЛАДЕНИЕ", "MASTERING"), 11.5f,
+            var msBtn = FastMenuWidgets.CreateButton(filterBar.transform, _font, Loc.Eft("MASTERING"), 12f,
                 _showMastering ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                 _showMastering ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                 {
@@ -1592,19 +1598,19 @@ namespace FastMenu
             {
                 (int cat, string label)[] cats =
                 {
-                    (-1, Loc.Eft("All types", "Все типы", "All types")),
-                    ((int)ESkillClass.Physical, Loc.Eft("Physical", "Физические", "Physical")),
-                    ((int)ESkillClass.Mental, Loc.Eft("Mental", "Ментальные", "Mental")),
-                    ((int)ESkillClass.Combat, Loc.Eft("Combat", "Боевые", "Combat")),
-                    ((int)ESkillClass.Practical, Loc.Eft("Practical", "Практические", "Practical")),
-                    ((int)ESkillClass.Special, Loc.Eft("Special", "Особые", "Special"))
+                    (-1, Loc.Eft("All types")),
+                    ((int)ESkillClass.Physical, Loc.Eft("Physical")),
+                    ((int)ESkillClass.Mental, Loc.Eft("Mental")),
+                    ((int)ESkillClass.Combat, Loc.Eft("Combat")),
+                    ((int)ESkillClass.Practical, Loc.Eft("Practical")),
+                    ((int)ESkillClass.Special, Loc.Eft("Special"))
                 };
                 float fx = 0.34f;
                 foreach (var (c, lbl) in cats)
                 {
                     int capturedC = c;
                     bool sel = _skillCategoryFilter == capturedC;
-                    var cb = FastMenuWidgets.CreateButton(filterBar.transform, _font, lbl, 10f,
+                    var cb = FastMenuWidgets.CreateButton(filterBar.transform, _font, lbl, 12f,
                         sel ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                         sel ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                         {
@@ -1688,11 +1694,11 @@ namespace FastMenu
                         FastMenuWidgets.CreateText(badge.transform, _font, classTag, 13f,
                             new Vector2(0f, 0.30f), new Vector2(1f, 1f), TextAlignmentOptions.Center, tagCol);
                     }
-                    var lvlTxt = FastMenuWidgets.CreateText(badge.transform, _font, sk.SummaryLevel.ToString(), 10.5f,
+                    var lvlTxt = FastMenuWidgets.CreateText(badge.transform, _font, sk.SummaryLevel.ToString(), 12f,
                         new Vector2(0f, 0f), new Vector2(0.94f, 0.38f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGold);
                     lvlTxt.gameObject.AddComponent<Shadow>().effectColor = new Color(0f, 0f, 0f, 0.95f);
 
-                    string skName = sk.Id.ToString().Localized();
+                    string skName = Loc.Key(sk.Id.ToString());
                     FastMenuWidgets.CreateText(card.transform, _font, skName, 12f,
                         new Vector2(0.13f, 0.54f), new Vector2(0.75f, 0.94f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
@@ -1704,14 +1710,14 @@ namespace FastMenu
                         sk.IsEliteLevel ? FastMenuWidgets.TextGold : new Color(0.48f, 0.72f, 0.24f, 1f));
 
                     FastMenuWidgets.CreateText(card.transform, _font,
-                        sk.IsEliteLevel ? Loc.T("Уровень: ЭЛИТА (51)", "Level: ELITE (51)") : Loc.T($"Уровень: {sk.SummaryLevel}", $"Level: {sk.SummaryLevel}"), 9.5f,
+                        sk.IsEliteLevel ? Loc.T("Уровень: ЭЛИТА (51)", "Level: ELITE (51)") : Loc.T($"Уровень: {sk.SummaryLevel}", $"Level: {sk.SummaryLevel}"), 12f,
                         new Vector2(0.13f, 0.04f), new Vector2(0.55f, 0.32f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
 
                     int reqExp = Math.Max(10, sk.LevelExp);
                     float curPts = sk.LevelProgress * reqExp;
                     FastMenuWidgets.CreateText(card.transform, _font,
-                        sk.IsEliteLevel ? Loc.T("МАКС.", "MAX") : $"{curPts:0.##}/{reqExp}", 9.5f,
+                        sk.IsEliteLevel ? Loc.Eft("ragfair/MAX.") : $"{curPts:0.##}/{reqExp}", 12f,
                         new Vector2(0.65f, 0.04f), new Vector2(0.97f, 0.32f),
                         TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextBeige);
 
@@ -1733,7 +1739,7 @@ namespace FastMenu
                         new Color(0.07f, 0.075f, 0.085f, 0.95f), FastMenuWidgets.BorderOlive);
 
                     string wName = Loc.Key(kv.Key);
-                    FastMenuWidgets.CreateText(card.transform, _font, $"{wName}  ({Loc.T("Ур.", "Lv.")} {ms.Level + 1})", 12f,
+                    FastMenuWidgets.CreateText(card.transform, _font, $"{wName}  ({Loc.Eft("LVLKILLLIST")} {ms.Level + 1})", 12f,
                         new Vector2(0.03f, 0.52f), new Vector2(0.75f, 0.94f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -1762,11 +1768,11 @@ namespace FastMenu
             var sb = new System.Text.StringBuilder();
             string classRu = sk.Class switch
             {
-                ESkillClass.Physical => Loc.Eft("Physical", "Физические", "Physical"),
-                ESkillClass.Mental => Loc.Eft("Mental", "Ментальные", "Mental"),
-                ESkillClass.Combat => Loc.Eft("Combat", "Боевые", "Combat"),
-                ESkillClass.Practical => Loc.Eft("Practical", "Практические", "Practical"),
-                _ => Loc.Eft("Special", "Особые", "Special")
+                ESkillClass.Physical => Loc.Eft("Physical"),
+                ESkillClass.Mental => Loc.Eft("Mental"),
+                ESkillClass.Combat => Loc.Eft("Combat"),
+                ESkillClass.Practical => Loc.Eft("Practical"),
+                _ => Loc.Eft("Special")
             };
             string lvLabel = sk.IsEliteLevel ? Loc.T("ЭЛИТНЫЙ УРОВЕНЬ (51)", "ELITE LEVEL (51)") : Loc.T($"Уровень {sk.SummaryLevel}", $"Level {sk.SummaryLevel}");
             sb.AppendLine($"<size=13><color=#E0C060>{skName}</color></size>  <color=#9E9888>({classRu} • {lvLabel})</color>");
@@ -1829,7 +1835,7 @@ namespace FastMenu
                     if (isElite)
                     {
                         string eCol = sk.IsEliteLevel ? "#E0C060" : "#8C8678";
-                        eliteLines.Add($"<color={eCol}>★ {Loc.T("Элита", "Elite")}: {line}</color>");
+                        eliteLines.Add($"<color={eCol}>★ {Loc.Eft("rank_09")}: {line}</color>");
                     }
                     else
                     {
@@ -1913,7 +1919,7 @@ namespace FastMenu
 
             leftPanel.AddComponent<RectMask2D>();
 
-            FastMenuWidgets.CreateText(leftPanel.transform, _font, Loc.T($"УСЛОВИЯ (ПРЕСТИЖ {_selectedPrestigeLevel})", $"CONDITIONS (PRESTIGE {_selectedPrestigeLevel})"), 11.5f,
+            FastMenuWidgets.CreateText(leftPanel.transform, _font, Loc.T($"УСЛОВИЯ (ПРЕСТИЖ {_selectedPrestigeLevel})", $"CONDITIONS (PRESTIGE {_selectedPrestigeLevel})"), 12f,
                 new Vector2(0.20f, 0.92f), new Vector2(0.97f, 0.99f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -2010,7 +2016,7 @@ namespace FastMenu
                 }
 
                 var titleTmp = FastMenuWidgets.CreateText(card.transform, _font,
-                    $"<size=9><color=#9E9888>{entry.Category}</color></size>\n<size=10.5><color=#E8E2D0>{entry.Title}</color></size>", 10f,
+                    $"<size=12><color=#9E9888>{entry.Category}</color></size>\n<size=12><color=#E8E2D0>{entry.Title}</color></size>", 10f,
                     new Vector2(0.05f, 0.67f), new Vector2(0.95f, 0.97f),
                     TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
                 titleTmp.overflowMode = TextOverflowModes.Ellipsis;
@@ -2040,7 +2046,7 @@ namespace FastMenu
             {
                 var selReward = rewardEntries[_selectedPrestigeRewardIdx];
                 FastMenuWidgets.CreateText(rightPanel.transform, _font,
-                    $"<size=11><color=#9E9888>{selReward.Category}</color></size>\n<size=14.5><color=#E8E2D0>{selReward.Title}</color></size>", 12f,
+                    $"<size=12><color=#9E9888>{selReward.Category}</color></size>\n<size=14.5><color=#E8E2D0>{selReward.Title}</color></size>", 12f,
                     new Vector2(0.04f, 0.79f), new Vector2(0.96f, 0.91f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
 
@@ -2076,7 +2082,7 @@ namespace FastMenu
                 }
 
                 FastMenuWidgets.CreateText(rightPanel.transform, _font,
-                    $"<color=#9E9888>{Loc.T("ДОСТУПНО В РЕЖИМАХ", "AVAILABLE IN")}:</color>  <color=#E0C060>PvP  |  PvE</color>\n\n<color=#9E9888>{Loc.T("ОПИСАНИЕ", "DESCRIPTION")}:</color>\n{selReward.Description}", 10.5f,
+                    $"<color=#9E9888>{Loc.T("ДОСТУПНО В РЕЖИМАХ", "AVAILABLE IN")}:</color>  <color=#E0C060>PvP  |  PvE</color>\n\n<color=#9E9888>{Loc.Eft("Description")}:</color>\n{selReward.Description}", 10.5f,
                     new Vector2(0.04f, 0.03f), new Vector2(0.96f, 0.28f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             }
@@ -2099,7 +2105,7 @@ namespace FastMenu
                         : Loc.T("ВЫПОЛНИТЕ ВСЕ УСЛОВИЯ СЛЕВА ДЛЯ ПОЛУЧЕНИЯ ПРЕСТИЖА", "COMPLETE ALL CONDITIONS ON THE LEFT TO CLAIM PRESTIGE");
             Color statusCol = (alreadyObtained || canClaimNow) ? FastMenuWidgets.TextGreen : new Color(0.92f, 0.36f, 0.32f, 1f);
 
-            FastMenuWidgets.CreateText(botPanel.transform, _font, statusMsg, 11f,
+            FastMenuWidgets.CreateText(botPanel.transform, _font, statusMsg, 12f,
                 new Vector2(0.02f, 0.62f), new Vector2(0.73f, 0.98f),
                 TextAlignmentOptions.MidlineLeft, statusCol);
 
@@ -2145,7 +2151,7 @@ namespace FastMenu
                     }
                 }
                 FastMenuWidgets.CreateText(lvBtn.transform, _font,
-                    isUnlockedLv ? $"{Loc.T("УР.", "LV.")} {lv} ✓" : $"{Loc.T("УР.", "LV.")} {lv}", 11.5f,
+                    isUnlockedLv ? $"{Loc.Eft("LVLKILLLIST")} {lv} ✓" : $"{Loc.Eft("LVLKILLLIST")} {lv}", 11.5f,
                     new Vector2(0.38f, 0f), new Vector2(0.96f, 1f),
                     TextAlignmentOptions.Center, isSel ? FastMenuWidgets.TextGold : (isUnlockedLv ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextBeige));
             }
@@ -2197,7 +2203,7 @@ namespace FastMenu
                 12f, new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.94f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
-            TextMeshProUGUI? errTxt = FastMenuWidgets.CreateText(_prestigeConfirmPopup.transform, _font, "", 11f,
+            TextMeshProUGUI? errTxt = FastMenuWidgets.CreateText(_prestigeConfirmPopup.transform, _font, "", 12f,
                 new Vector2(0.05f, 0.17f), new Vector2(0.95f, 0.25f),
                 TextAlignmentOptions.Center, new Color(0.92f, 0.35f, 0.32f, 1f));
 
@@ -2244,7 +2250,7 @@ namespace FastMenu
                     }
                     catch (Exception ex)
                     {
-                        if (errTxt != null) { errTxt.color = new Color(0.92f, 0.35f, 0.32f, 1f); errTxt.text = $"{Loc.T("Ошибка", "Error")}: {ex.Message}"; }
+                        if (errTxt != null) { errTxt.color = new Color(0.92f, 0.35f, 0.32f, 1f); errTxt.text = $"{Loc.Eft("Error")}: {ex.Message}"; }
                         confirmBtn.interactable = true;
                     }
                 });
@@ -2254,7 +2260,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var cancelBtn = FastMenuWidgets.CreateButton(_prestigeConfirmPopup.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL").ToUpperInvariant(), 12.5f,
+            var cancelBtn = FastMenuWidgets.CreateButton(_prestigeConfirmPopup.transform, _font, Loc.Eft("Cancel").ToUpperInvariant(), 12.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
                     if (_prestigeConfirmPopup != null) { Destroy(_prestigeConfirmPopup); _prestigeConfirmPopup = null; }
@@ -2299,11 +2305,11 @@ namespace FastMenu
             int pLv = prof.Info?.Level ?? 1;
             int reqLv = 55;
             if (pLv < reqLv) allMet = false;
-            AddPrestigeConditionCard(container, Loc.T("Уровень персонажа", "Character level"), $"{pLv}/{reqLv}", pLv >= reqLv);
+            AddPrestigeConditionCard(container, Loc.Eft("Conditional/ConditionLevel/Type"), $"{pLv}/{reqLv}", pLv >= reqLv);
 
             bool collectorDone = prof.QuestsData != null && prof.QuestsData.Any(q => q != null && q.Id == "5c51aac186f77432ea65c552" && q.Status == EQuestStatus.Success);
             if (!collectorDone) allMet = false;
-            AddPrestigeConditionCard(container, Loc.T("Задание: Коллекционер", "Quest: Collector"), collectorDone ? Loc.T("Выполнено", "Completed") : Loc.T("Не выполнено", "Incomplete"), collectorDone);
+            AddPrestigeConditionCard(container, Loc.T("Задание: Коллекционер", "Quest: Collector"), collectorDone ? Loc.Eft("QuestStatusSuccess") : Loc.T("Не выполнено", "Incomplete"), collectorDone);
 
             int strLv = prof.Skills?.Strength?.SummaryLevel ?? 0;
             int endLv = prof.Skills?.Endurance?.SummaryLevel ?? 0;
@@ -2371,15 +2377,15 @@ namespace FastMenu
             switch (cond)
             {
                 case ConditionLevel:
-                    return Loc.T("Уровень персонажа", "Character level");
+                    return Loc.Eft("Conditional/ConditionLevel/Type");
                 case ConditionSkill cs:
                     string sk = Loc.Key(cs.target);
-                    return $"{Loc.T("Умение", "Skill")}: {(string.IsNullOrEmpty(sk) ? cs.target : sk)}";
+                    return $"{Loc.Eft("QuestTypeSkill")}: {(string.IsNullOrEmpty(sk) ? cs.target : sk)}";
                 case ConditionQuest cq:
                     string qn = Loc.TryEftRaw($"{cq.target} name", out var qnVal) ? qnVal : cq.target;
-                    return $"{Loc.T("Задание", "Quest")}: {qn}";
+                    return $"{Loc.Eft("Task")}: {qn}";
                 case ConditionHideoutArea cha:
-                    return $"{Loc.Eft("HIDEOUT", "Убежище", "Hideout")}: {CustomHideoutView.GetAreaNameRu(cha.Area)}";
+                    return $"{Loc.Eft("HIDEOUT")}: {CustomHideoutView.GetAreaNameRu(cha.Area)}";
                 case ConditionHandoverItem chi when chi.target != null && chi.target.Length > 0:
                     string hName = Loc.TplShortName(chi.target[0]);
                     return $"{Loc.Eft("Hand over", "Сдать", "Hand over")}: {hName}";
@@ -2388,10 +2394,10 @@ namespace FastMenu
                     return $"{Loc.T("Найти", "Find")}: {fName}";
                 case ConditionTraderStanding cts:
                     string trN = Loc.TryEftRaw($"{cts.target} Nickname", out var trNVal) ? trNVal : cts.target;
-                    return $"{Loc.T("Репутация", "Standing")}: {trN}";
+                    return $"{Loc.Eft("Standing")}: {trN}";
                 case ConditionTraderLoyalty ctl:
                     string trL = Loc.TryEftRaw($"{ctl.target} Nickname", out var trLVal) ? trLVal : ctl.target;
-                    return $"{Loc.T("Лояльность", "Loyalty")}: {trL}";
+                    return $"{Loc.Eft("QuestTypeLoyalty")}: {trL}";
                 case ConditionAchievementUnlocked cau:
                     string an = Loc.TryEftRaw($"{cau.target} name", out var anVal) ? anVal : cau.target;
                     return $"{Loc.T("Достижение", "Achievement")}: {an}";
@@ -2411,21 +2417,21 @@ namespace FastMenu
             le.preferredHeight = 36f;
             le.minHeight = 36f;
 
-            var lblTmp = FastMenuWidgets.CreateText(row.transform, _font, label, 10f,
+            var lblTmp = FastMenuWidgets.CreateText(row.transform, _font, label, 12f,
                 new Vector2(0.03f, 0f), new Vector2(0.64f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
             lblTmp.enableWordWrapping = false;
             lblTmp.overflowMode = TextOverflowModes.Ellipsis;
 
-            FastMenuWidgets.CreateText(row.transform, _font, progress, 10f,
+            FastMenuWidgets.CreateText(row.transform, _font, progress, 12f,
                 new Vector2(0.65f, 0f), new Vector2(0.97f, 1f),
                 TextAlignmentOptions.MidlineRight, ok ? FastMenuWidgets.TextGreen : FastMenuWidgets.TextGold);
 
             var hover = row.AddComponent<HideoutReqHover>();
             hover.CanvasRoot = transform.root;
             hover.Font = _font;
-            string statusTxt = ok ? $"<color=#7CC850>{Loc.T("Выполнено", "Completed")}</color>" : $"<color=#E05050>{Loc.T("Не выполнено", "Incomplete")}</color>";
-            hover.Text = $"<color=#E0C060>{label}</color>\n{Loc.T("Прогресс", "Progress")}: {progress}\n{Loc.T("Статус", "Status")}: {statusTxt}";
+            string statusTxt = ok ? $"<color=#7CC850>{Loc.Eft("QuestStatusSuccess")}</color>" : $"<color=#E05050>{Loc.T("Не выполнено", "Incomplete")}</color>";
+            hover.Text = $"<color=#E0C060>{label}</color>\n{Loc.Eft("Progress")}: {progress}\n{Loc.Eft("Status")}: {statusTxt}";
         }
 
         private static double EvaluateConditionFallback(Profile prof, EFT.Quests.Condition cond)
@@ -2493,14 +2499,14 @@ namespace FastMenu
 
             if (list.Count == 0)
             {
-                list.Add((Loc.T("Персонализация Убежища", "Hideout Customization"), Loc.T("Роскошный пол", "Luxury Floor"), Loc.T("Сделана ли эта плитка из мрамора или только прикидывается? Уникальное оформление пола Убежища за Престиж.", "Is this tile made of marble or just pretending? Unique Hideout floor customization for Prestige."), null, null));
-                list.Add((Loc.T("Жест", "Gesture"), Loc.T("Камень", "Rock"), Loc.T("Особый жест «Камень» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Rock\" gesture for communication and rock-paper-scissors in raid."), null, null));
-                list.Add((Loc.T("Жест", "Gesture"), Loc.T("Бумага", "Paper"), Loc.T("Особый жест «Бумага» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Paper\" gesture for communication and rock-paper-scissors in raid."), null, null));
-                list.Add((Loc.T("Жест", "Gesture"), Loc.T("Ножницы", "Scissors"), Loc.T("Особый жест «Ножницы» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Scissors\" gesture for communication and rock-paper-scissors in raid."), null, null));
-                list.Add((Loc.T("Характеристики", "Stats"), Loc.T("Харизма +1", "Charisma +1"), Loc.T("Постоянный бонус к базовому уровню умения «Харизма».", "Permanent bonus to base Charisma skill level."), null, null));
-                list.Add((Loc.Eft("Dogtag", "Жетон", "Dogtag"), Loc.T($"Армейский жетон (Престиж {lv})", $"Dogtag (Prestige {lv})"), Loc.T($"Уникальный стиль армейского жетона ЧВК за достижение {lv}-го уровня Престижа.", $"Unique PMC dogtag style for reaching Prestige level {lv}."), null, null));
-                list.Add((Loc.T("Предмет", "Item"), Loc.T($"Повязка на плечо (Престиж {lv})", $"Armband (Prestige {lv})"), Loc.T($"Эксклюзивная повязка на плечо за достижение {lv}-го уровня Престижа.", $"Exclusive armband for reaching Prestige level {lv}."), null, null));
-                list.Add((Loc.T("Поза манекена", "Mannequin Pose"), Loc.T("Ты это видел?", "Did you see that?"), Loc.T("Новая поза для манекенов на стенде снаряжения в Убежище.", "New pose for mannequins on the Hideout Gear Rack."), null, null));
+                list.Add((Loc.Eft("ECustomizationItemCategory/Hideout"), Loc.T("Роскошный пол", "Luxury Floor"), Loc.T("Сделана ли эта плитка из мрамора или только прикидывается? Уникальное оформление пола Убежища за Престиж.", "Is this tile made of marble or just pretending? Unique Hideout floor customization for Prestige."), null, null));
+                list.Add((Loc.Eft("ECustomizationItemCategory/Gesture"), Loc.Eft("RockGesture"), Loc.T("Особый жест «Камень» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Rock\" gesture for communication and rock-paper-scissors in raid."), null, null));
+                list.Add((Loc.Eft("ECustomizationItemCategory/Gesture"), Loc.Eft("PaperGesture"), Loc.T("Особый жест «Бумага» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Paper\" gesture for communication and rock-paper-scissors in raid."), null, null));
+                list.Add((Loc.Eft("ECustomizationItemCategory/Gesture"), Loc.Eft("ScissorGesture"), Loc.T("Особый жест «Ножницы» для общения и игры в камень-ножницы-бумага в рейде.", "Special \"Scissors\" gesture for communication and rock-paper-scissors in raid."), null, null));
+                list.Add((Loc.Eft("Rewards/Type/Stats"), Loc.T("Харизма +1", "Charisma +1"), Loc.T("Постоянный бонус к базовому уровню умения «Харизма».", "Permanent bonus to base Charisma skill level."), null, null));
+                list.Add((Loc.Eft("Dogtag"), Loc.T($"Армейский жетон (Престиж {lv})", $"Dogtag (Prestige {lv})"), Loc.T($"Уникальный стиль армейского жетона ЧВК за достижение {lv}-го уровня Престижа.", $"Unique PMC dogtag style for reaching Prestige level {lv}."), null, null));
+                list.Add((Loc.Eft("UI/Quest/Reward/ItemCaption"), Loc.T($"Повязка на плечо (Престиж {lv})", $"Armband (Prestige {lv})"), Loc.T($"Эксклюзивная повязка на плечо за достижение {lv}-го уровня Престижа.", $"Exclusive armband for reaching Prestige level {lv}."), null, null));
+                list.Add((Loc.Eft("ECustomizationItemCategory/MannequinPose"), Loc.Eft("Hideout/Mannequin/Pose/muscles_flex"), Loc.T("Новая поза для манекенов на стенде снаряжения в Убежище.", "New pose for mannequins on the Hideout Gear Rack."), null, null));
                 list.Add((Loc.T("Уникальный идентификатор", "Unique Badge"), Loc.T($"Иконка Престижа {lv}", $"Prestige {lv} Icon"), Loc.T($"Специальный значок {lv}-го уровня Престижа рядом с вашим именем.", $"Special Prestige level {lv} icon next to your name."), null, null));
             }
             return list;

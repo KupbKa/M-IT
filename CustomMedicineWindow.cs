@@ -483,7 +483,7 @@ namespace FastMenu
                 WindowMode.Slot => Loc.T($"{_customSlotTitle ?? GetSlotTitle(_slotType)}  (ЛКМ — надеть/купить,  ► — другой вариант)", $"{_customSlotTitle ?? GetSlotTitle(_slotType)}  (LMB — equip/buy,  ► — next option)"),
                 _ => Loc.T("МЕДИЦИНА  (ЛКМ — взять/купить,  ПКМ — отметить обязательную перед рейдом)", "MEDICINE  (LMB — take/buy,  RMB — mark required before raid)")
             };
-            FastMenuWidgets.CreateText(header.transform, _font, title, 11.5f,
+            FastMenuWidgets.CreateText(header.transform, _font, title, 12f,
                 new Vector2(0.015f, 0f), new Vector2(0.92f, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -527,8 +527,8 @@ namespace FastMenu
                 for (int cls = 0; cls <= 6; cls++)
                 {
                     int capturedCls = cls;
-                    string lbl = cls == 0 ? Loc.Eft("All", "ВСЕ", "ALL").ToUpperInvariant() : Loc.T($"КЛ.{cls}", $"CL.{cls}");
-                    var cbtn = FastMenuWidgets.CreateButton(topBar.transform, _font, lbl, 10f,
+                    string lbl = cls == 0 ? Loc.Eft("All").ToUpperInvariant() : Loc.T($"КЛ.{cls}", $"CL.{cls}");
+                    var cbtn = FastMenuWidgets.CreateButton(topBar.transform, _font, lbl, 12f,
                         cls == 0 ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                         cls == 0 ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige, () =>
                         {
@@ -549,7 +549,7 @@ namespace FastMenu
 
             if (_mode == WindowMode.AmmoMags)
             {
-                var magLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Магазинов:", "Mags:"), 10f,
+                var magLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Магазинов:", "Mags:"), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 var mlLe = magLbl.gameObject.AddComponent<LayoutElement>();
                 mlLe.preferredWidth = 68f;
@@ -558,7 +558,7 @@ namespace FastMenu
                 int curMags = GetRequiredMagsCount(_profile);
                 TextMeshProUGUI? magValTxt = null;
 
-                var magMinus = FastMenuWidgets.CreateButton(topBar.transform, _font, "◄", 9.5f,
+                var magMinus = FastMenuWidgets.CreateButton(topBar.transform, _font, "◄", 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     {
                         int next = Math.Max(1, GetRequiredMagsCount(_profile) - 1);
@@ -570,13 +570,13 @@ namespace FastMenu
                 mmLe.preferredWidth = 22f;
                 mmLe.preferredHeight = 24f;
 
-                magValTxt = FastMenuWidgets.CreateText(topBar.transform, _font, curMags.ToString(), 11f,
+                magValTxt = FastMenuWidgets.CreateText(topBar.transform, _font, curMags.ToString(), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                 var mvLe = magValTxt.gameObject.AddComponent<LayoutElement>();
                 mvLe.preferredWidth = 24f;
                 mvLe.preferredHeight = 24f;
 
-                var magPlus = FastMenuWidgets.CreateButton(topBar.transform, _font, "►", 9.5f,
+                var magPlus = FastMenuWidgets.CreateButton(topBar.transform, _font, "►", 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     {
                         int next = Math.Min(20, GetRequiredMagsCount(_profile) + 1);
@@ -588,7 +588,7 @@ namespace FastMenu
                 mpLe.preferredWidth = 22f;
                 mpLe.preferredHeight = 24f;
 
-                var ammoLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Патронов:", "Ammo:"), 10f,
+                var ammoLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Патронов:", "Ammo:"), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 var alLe = ammoLbl.gameObject.AddComponent<LayoutElement>();
                 alLe.preferredWidth = 62f;
@@ -618,7 +618,7 @@ namespace FastMenu
             bool hasWeaponBuilds = SupportsWeaponBuilds();
             if (hasWeaponBuilds)
             {
-                _itemsTabBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПРЕДМЕТЫ", "ITEMS"), 9.5f,
+                _itemsTabBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.Eft("StatsItems"), 12f,
                     FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                     {
                         _showOwnBuilds = false;
@@ -627,7 +627,7 @@ namespace FastMenu
                     });
                 FitBtn(_itemsTabBtn, 78f);
 
-                _buildsTabBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("СВОИ СБОРКИ", "MY PRESETS"), 9.5f,
+                _buildsTabBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("СВОИ СБОРКИ", "MY PRESETS"), 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                     {
                         _showOwnBuilds = true;
@@ -697,7 +697,7 @@ namespace FastMenu
                     _full100Btn.gameObject.SetActive(show100);
             }
 
-            _full100Btn = FastMenuWidgets.CreateButton(topBar.transform, _font, "100%", 9.5f,
+            _full100Btn = FastMenuWidgets.CreateButton(topBar.transform, _font, "100%", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     _requireFull100 = !_requireFull100;
@@ -717,7 +717,7 @@ namespace FastMenu
             f100Hover.Font = _font;
             f100Hover.Text = Loc.T("100%: выбирать предметы со 100% прочностью, ресурсом и лечением (кроме патронов)", "100%: pick items with 100% durability, resource, and healing (except ammo)");
 
-            _workingWepBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("РАБОЧЕЕ", "OPERABLE"), 9.5f,
+            _workingWepBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("РАБОЧЕЕ", "OPERABLE"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     _requireWorkingWeapon = !_requireWorkingWeapon;
@@ -765,12 +765,12 @@ namespace FastMenu
         private static string GetSlotTitle(EquipmentSlot slotType) => slotType switch
         {
             EquipmentSlot.Headwear => Loc.T("ШЛЕМ / ГОЛОВА", "HELMET / HEAD"),
-            EquipmentSlot.Earpiece => Loc.Eft("Earpiece", "НАУШНИКИ", "EARPIECE").ToUpperInvariant(),
+            EquipmentSlot.Earpiece => Loc.Eft("Earpiece").ToUpperInvariant(),
             EquipmentSlot.FaceCover => Loc.T("МАСКА / ЛИЦО", "FACE COVER"),
-            EquipmentSlot.Eyewear => Loc.Eft("Eyewear", "ОЧКИ", "EYEWEAR").ToUpperInvariant(),
+            EquipmentSlot.Eyewear => Loc.Eft("Eyewear").ToUpperInvariant(),
             EquipmentSlot.ArmorVest => Loc.Eft("Body armor", "БРОНЕЖИЛЕТ", "BODY ARMOR").ToUpperInvariant(),
             EquipmentSlot.TacticalVest => Loc.Eft("Tactical rig", "РАЗГРУЗКА", "TACTICAL RIG").ToUpperInvariant(),
-            EquipmentSlot.Backpack => Loc.Eft("Backpack", "РЮКЗАК", "BACKPACK").ToUpperInvariant(),
+            EquipmentSlot.Backpack => Loc.Eft("Backpack").ToUpperInvariant(),
             EquipmentSlot.FirstPrimaryWeapon => Loc.T("ОСНОВНОЕ ОРУЖИЕ (НА РЕМНЕ)", "PRIMARY WEAPON (ON SLING)"),
             EquipmentSlot.SecondPrimaryWeapon => Loc.T("ВТОРОЕ ОРУЖИЕ (НА СПИНЕ)", "SECONDARY WEAPON (ON BACK)"),
             EquipmentSlot.Holster => Loc.T("ПИСТОЛЕТ (КОБУРА)", "HOLSTER"),
@@ -1490,7 +1490,7 @@ namespace FastMenu
                         IsStash = false,
                         Price = off.RequirementsCost,
                         RagfairOffer = off,
-                        SellerLabel = off.User?.Nickname ?? Loc.T("Барахолка", "Flea Market")
+                        SellerLabel = off.User?.Nickname ?? Loc.Eft("RAG FAIR")
                     });
                 }
 
@@ -1688,7 +1688,7 @@ namespace FastMenu
                             IsStash = false,
                             Price = off.RequirementsCost,
                             RagfairOffer = off,
-                            SellerLabel = off.User?.Nickname ?? Loc.T("Барахолка", "Flea Market")
+                            SellerLabel = off.User?.Nickname ?? Loc.Eft("RAG FAIR")
                         });
                     }
 
@@ -1846,7 +1846,7 @@ namespace FastMenu
                     cardHover.ExtraText = v.SellerLabel;
 
                 bool showReqQtyBox = _mode == WindowMode.Medicine || isGrenadeCard;
-                FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(v.Item), 9f,
+                FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(v.Item), 12f,
                     new Vector2(0.03f, 0.80f), new Vector2(showReqQtyBox ? 0.62f : 0.97f, 0.98f),
                     TextAlignmentOptions.MidlineLeft, isReq ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige);
 
@@ -1859,7 +1859,7 @@ namespace FastMenu
                     bool capIsGren = isGrenadeCard;
                     TextMeshProUGUI? qtyValTxt = null;
 
-                    var minusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "◄", 8.5f,
+                    var minusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "◄", 12f,
                         FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                         {
                             int cur = capIsGren ? GetGrenadeRequiredQty(_profile, capQtyTpl) : GetItemRequiredQty(_profile, capQtyTpl, false);
@@ -1875,11 +1875,11 @@ namespace FastMenu
                     mbrt.offsetMin = Vector2.zero;
                     mbrt.offsetMax = Vector2.zero;
 
-                    qtyValTxt = FastMenuWidgets.CreateText(card.transform, _font, curQty.ToString(), 9.5f,
+                    qtyValTxt = FastMenuWidgets.CreateText(card.transform, _font, curQty.ToString(), 12f,
                         new Vector2(0.75f, 0.81f), new Vector2(0.86f, 0.97f),
                         TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
-                    var plusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 8.5f,
+                    var plusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 12f,
                         FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                         {
                             int cur = capIsGren ? GetGrenadeRequiredQty(_profile, capQtyTpl) : GetItemRequiredQty(_profile, capQtyTpl, false);
@@ -1899,7 +1899,7 @@ namespace FastMenu
                 string usesStr = FormatUses(v.Item);
                 if (!string.IsNullOrEmpty(usesStr))
                 {
-                    FastMenuWidgets.CreateText(card.transform, _font, usesStr, 9f,
+                    FastMenuWidgets.CreateText(card.transform, _font, usesStr, 12f,
                         new Vector2(0.06f, 0.20f), new Vector2(0.94f, 0.34f),
                         TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
@@ -1907,7 +1907,7 @@ namespace FastMenu
                 string durStr = FastMenuWidgets.FormatEquippedDurability(v.Item);
                 if (!string.IsNullOrEmpty(durStr))
                 {
-                    FastMenuWidgets.CreateText(card.transform, _font, durStr, 9f,
+                    FastMenuWidgets.CreateText(card.transform, _font, durStr, 12f,
                         new Vector2(0.06f, 0.20f), new Vector2(0.94f, 0.34f),
                         TextAlignmentOptions.BottomLeft, FastMenuWidgets.TextGold);
                 }
@@ -1920,12 +1920,12 @@ namespace FastMenu
                 Color bottomCol = v.IsUnavailable
                     ? new Color(0.92f, 0.35f, 0.35f, 1f)
                     : (v.IsStash ? FastMenuWidgets.TextGreen : (v.Price > 0 ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim));
-                FastMenuWidgets.CreateText(card.transform, _font, bottomTxt, 8.8f,
+                FastMenuWidgets.CreateText(card.transform, _font, bottomTxt, 12f,
                     new Vector2(0.03f, 0.02f), new Vector2(0.85f, 0.20f),
                     TextAlignmentOptions.Center, bottomCol);
 
                 string capTpl = tplId;
-                var rfBtn = FastMenuWidgets.CreateButton(card.transform, _font, "⚖", 10.5f,
+                var rfBtn = FastMenuWidgets.CreateButton(card.transform, _font, "⚖", 12f,
                     FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                     {
                         CloseActive();
@@ -1965,7 +1965,7 @@ namespace FastMenu
                 {
                     if (variants.Count > 1)
                     {
-                        var prevBtn = FastMenuWidgets.CreateButton(card.transform, _font, "◄", 10f,
+                        var prevBtn = FastMenuWidgets.CreateButton(card.transform, _font, "◄", 12f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                             {
                                 _variantIndex[capTpl] = (vIdx - 1 + variants.Count) % variants.Count;
@@ -1978,7 +1978,7 @@ namespace FastMenu
                         pbrt.offsetMax = Vector2.zero;
                     }
 
-                    var nextBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 10f,
+                    var nextBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 12f,
                         FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                         {
                             if (vIdx + 1 < variants.Count)
@@ -2052,7 +2052,7 @@ namespace FastMenu
                 img.raycastTarget = false;
                 CustomDragState.BindItemIcon(img, captured.Item);
 
-                FastMenuWidgets.CreateText(card.transform, _font, captured.HandbookName ?? captured.Item.LocalizedShortName(), 10f,
+                FastMenuWidgets.CreateText(card.transform, _font, captured.HandbookName ?? captured.Item.LocalizedShortName(), 12f,
                     new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.26f),
                     TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
@@ -2394,7 +2394,7 @@ namespace FastMenu
                 totalLbl.text = Loc.T($"Количество: {selectedQty} шт.   |   Итого: {(long)selectedQty * v.Price:N0} {v.PriceSuffix}", $"Quantity: {selectedQty} pcs   |   Total: {(long)selectedQty * v.Price:N0} {v.PriceSuffix}");
             }
 
-            var maxBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.T($"МАКС ({maxQty})", $"MAX ({maxQty})"), 11f,
+            var maxBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.T($"МАКС ({maxQty})", $"MAX ({maxQty})"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => SyncQty(maxQty));
             var mrt = maxBtn.GetComponent<RectTransform>();
             mrt.anchorMin = new Vector2(0.80f, 0.38f);
@@ -2409,7 +2409,7 @@ namespace FastMenu
                 else SyncQty(selectedQty);
             });
 
-            var buyBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.Eft("BUY", "КУПИТЬ", "BUY"), 13f,
+            var buyBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.Eft("BUY"), 13f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     int finalQty = selectedQty;
@@ -2501,7 +2501,7 @@ namespace FastMenu
                 totalLbl.text = Loc.T($"Количество: {selectedQty} шт.   |   В схроне: {totalInStash} шт.", $"Quantity: {selectedQty} pcs   |   In stash: {totalInStash} pcs");
             }
 
-            var maxBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.T($"МАКС ({totalInStash})", $"MAX ({totalInStash})"), 11f,
+            var maxBtn = FastMenuWidgets.CreateButton(pop.transform, _font, Loc.T($"МАКС ({totalInStash})", $"MAX ({totalInStash})"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => SyncQty(totalInStash));
             var mrt = maxBtn.GetComponent<RectTransform>();
             mrt.anchorMin = new Vector2(0.80f, 0.38f);
@@ -2648,7 +2648,7 @@ namespace FastMenu
                                 IsStash = false,
                                 Price = off.RequirementsCost,
                                 RagfairOffer = off,
-                                SellerLabel = off.User?.Nickname ?? Loc.T("Барахолка", "Flea Market")
+                                SellerLabel = off.User?.Nickname ?? Loc.Eft("RAG FAIR")
                             });
                         }
                         _ragfairCache ??= new Dictionary<string, List<MedVariant>>();
@@ -2763,7 +2763,7 @@ namespace FastMenu
                 catch { }
 
                 var refs = await CustomDragState.BuildExactRagfairRefsAsync(_invController, v.RagfairOffer, qty);
-                if (refs == null) { FastMenuUI.ShowBottomRightToast(Loc.T("Недостаточно средств", "Not enough money")); return; }
+                if (refs == null) { FastMenuUI.ShowBottomRightToast(Loc.Eft("NotEnoughMoney")); return; }
                 var before = new HashSet<string>(stash.Grid.Items.Select(i => i.Id));
                 SuppressOfferErrors = true;
                 Comfort.Common.IResult r;

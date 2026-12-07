@@ -1,5 +1,22 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.0.7] — 2026-12-07
+
+### New Features
+- **Adaptive UI Scaling:** Automatic resolution & aspect-ratio scaling (`16:9`, `21:9`, `4:3`, etc.) across all menus and raid HUD overlays, fixing edge clipping and cursor/hitbox offsets.
+- **Mod Item Source (`Settings -> Tooltips`):** Optional toggle (off by default) to display the source mod name from `user/mods` JSONs in tooltips and inspect headers.
+- **Weapon Builder Controls:** Horizontal **Slot Color / Drag Color / Marker Size** (`5–99`, default `20`) bar and RMB context menus directly on parts, slots, and presets.
+- **Loot Boxes, Ammo Packs & Smart Group Selling:** Added unpacking for modded chests/lootboxes and multi-unpacking for ammo packs; restored group-selection context menu buttons and filtered group selling to items/currency accepted by the selected trader.
+- **Messages & Quest Start Gear:** Added **All Traders** view, **MARK ALL READ**, `Shift + LMB` box selection, stash-style highlight, multi-drag to stash, and vanilla expiration timers. Quests now preview **Quest Start Gear** icons and clear claimed starter items from Messages.
+- **In-Raid Quest Items & HUD:** Added a quest-items count badge + popup grid on the Tasks overlay, an **HP HUD** header toggle, and numeric `InputField` font-size editing.
+
+### Improvements & Fixes
+- **Container & Rig Grids (`PackContainerGrids`):** Unified into adaptive **Auto** mode — preserves native/creator-defined multi-grid layouts when present, or centers grids symmetrically with `3px` gaps and crisp vanilla-style borders; restored standard item backgrounds for inoperable weapons (red tint on icon only).
+- **Controls & Stack Splitting:** `Ctrl + LMB` click now always quick-moves (including money and multi-selection); split quantity popup triggers only on **`Ctrl + drag`**, and source icons in Character & Raid no longer move visually before confirming **OK**. Switched Trader/Flea drag-quantity modifier from `Shift` to `Ctrl`.
+- **Traders, Flea & Progression:** Replaced generic barter badges with trader name & loyalty level; dimmed/hid unavailable offers (Flea filter on by default) and blocked MMB/RMB on unavailable Flea lots; added RMB context menu on Traders and hid Delete on Flea; hid **Jaeger**, **Ref**, and **Lightkeeper** until unlocked.
+- **In-Raid HUD Layering & Visuals:** Kept Tasks on the bottom layer (`190`) while allowing hover/badge clicks through the open inventory backdrop; raised quest popups (`32755`) and the **`O`-key Extracts** panel (`32765`) above all HUD windows; merged Pockets & Special Slots into the main gear panel.
+- **Typography, Localization & Cleanup:** Raised minimum font size to `12px`, added text drop shadows (`ApplyItemTextShadow`) across item tiles and the red raid timer, switched remaining UI strings to native `Loc.Eft(...)`, fixed Profile Creator nickname caret/selection & duplicate voice buttons, and disabled `Ctrl+Shift+F9` / `Alt+Shift+F9` debug hotkeys.
+
 ## [2.0.6] — 2026-12-06
 
 ### New Features

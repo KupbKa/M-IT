@@ -72,7 +72,14 @@ namespace FastMenu
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (Locked || eventData.button != PointerEventData.InputButton.Left || eventData.dragging) return;
+            if (eventData.dragging || Item == null) return;
+            if (eventData.button == PointerEventData.InputButton.Right && CustomDragState.InvController != null)
+            {
+                FastMenuWidgets.HideTooltip();
+                FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: true, readOnlyShopItem: true);
+                return;
+            }
+            if (Locked || eventData.button != PointerEventData.InputButton.Left) return;
             OnQuickBuy?.Invoke(Item);
         }
     }
@@ -113,7 +120,7 @@ namespace FastMenu
                 {
                     if (t == null || string.IsNullOrEmpty(t.Id) || !seen.Add(t.Id)) continue;
                     if (IsHiddenTradeTrader(t)) continue;
-                    if (onlyUnlocked && t.Info != null && !t.Info.Unlocked && !string.Equals(t.Id, RefTraderId, StringComparison.OrdinalIgnoreCase))
+                    if (onlyUnlocked && t.Info != null && !t.Info.Unlocked)
                         continue;
                     list.Add(t);
                 }
@@ -170,7 +177,7 @@ namespace FastMenu
                 if (!string.IsNullOrEmpty(prevSelectedId))
                     _selectedTrader = allTradeTraders.FirstOrDefault(t => t.Id == prevSelectedId);
                 if (_selectedTrader == null)
-                    _selectedTrader = allTradeTraders.FirstOrDefault(t => t.Info == null || t.Info.Unlocked || string.Equals(t.Id, RefTraderId, StringComparison.OrdinalIgnoreCase));
+                    _selectedTrader = allTradeTraders.FirstOrDefault(t => t.Info == null || t.Info.Unlocked);
             }
             if (gameObject.activeInHierarchy)
             {
@@ -268,7 +275,7 @@ namespace FastMenu
             llhlg.childForceExpandWidth = true;
             llhlg.childForceExpandHeight = true;
 
-            (int level, string label)[] llDefs = { (0, Loc.Eft("All", "ВСЕ", "ALL").ToUpperInvariant()), (1, "I"), (2, "II"), (3, "III"), (4, "IV") };
+            (int level, string label)[] llDefs = { (0, Loc.Eft("All").ToUpperInvariant()), (1, "I"), (2, "II"), (3, "III"), (4, "IV") };
             foreach (var (lvl, lbl) in llDefs)
             {
                 int captured = lvl;
@@ -293,9 +300,9 @@ namespace FastMenu
             sart.anchorMax = Vector2.one;
             sart.offsetMin = new Vector2(6f, 2f);
             sart.offsetMax = new Vector2(-6f, -2f);
-            var sPh = CreateText(sArea.transform, Loc.T("Поиск товара...", "Search item..."), 11.5f, Vector2.zero, Vector2.one,
+            var sPh = CreateText(sArea.transform, Loc.T("Поиск товара...", "Search item..."), 12f, Vector2.zero, Vector2.one,
                 TextAlignmentOptions.MidlineLeft, new Color(0.56f, 0.54f, 0.48f, 1f));
-            var sTxt = CreateText(sArea.transform, "", 11.5f, Vector2.zero, Vector2.one,
+            var sTxt = CreateText(sArea.transform, "", 12f, Vector2.zero, Vector2.one,
                 TextAlignmentOptions.MidlineLeft, new Color(0.84f, 0.81f, 0.72f, 1f));
             sInput.textViewport = sart;
             sInput.placeholder = sPh;
@@ -350,7 +357,7 @@ namespace FastMenu
                 });
                 var cImg = cbtn.GetComponent<Image>();
                 var cTxt = cbtn.GetComponentInChildren<TextMeshProUGUI>();
-                if (cTxt != null) cTxt.fontSize = 10.5f;
+                if (cTxt != null) cTxt.fontSize = 12f;
                 _categoryBtnVisuals[cat] = (cImg, cTxt!);
             }
             UpdateCategoryButtonHighlights();
@@ -436,7 +443,7 @@ namespace FastMenu
 
             _traderColumn?.Dispose();
 
-            var traders = GetTradeTraders(onlyUnlocked: false);
+            var traders = GetTradeTraders(onlyUnlocked: true);
             if (traders.Count == 0) return;
 
             _traderColumn = FastMenuWidgets.PopulateTraderCardColumn(
@@ -727,18 +734,18 @@ namespace FastMenu
 
         internal static string GetCategoryDisplayName(TraderCategoryFilter cat) => cat switch
         {
-            TraderCategoryFilter.All => Loc.T("ВСЕ", "ALL"),
-            TraderCategoryFilter.Weapons => Loc.T("Оружие", "Weapons"),
+            TraderCategoryFilter.All => Loc.Eft("APC/PurchasedStatesAll"),
+            TraderCategoryFilter.Weapons => Loc.Eft("APCFilter/Weapons"),
             TraderCategoryFilter.WeaponMods => Loc.T("Модули", "Weapon Mods"),
-            TraderCategoryFilter.Ammo => Loc.T("Патроны", "Ammo"),
-            TraderCategoryFilter.Magazines => Loc.T("Магазины", "Magazines"),
+            TraderCategoryFilter.Ammo => Loc.Eft("APCFilter/Ammo"),
+            TraderCategoryFilter.Magazines => Loc.Eft("APCFilter/Magazine"),
             TraderCategoryFilter.Gear => Loc.T("Снаряжение", "Gear & Armor"),
             TraderCategoryFilter.Meds => Loc.T("Медикаменты", "Medical"),
             TraderCategoryFilter.Provisions => Loc.T("Провизия", "Provisions"),
-            TraderCategoryFilter.Keys => Loc.T("Ключи", "Keys"),
+            TraderCategoryFilter.Keys => Loc.Eft("Keys"),
             TraderCategoryFilter.Containers => Loc.T("Контейнеры", "Containers"),
             TraderCategoryFilter.Barter => Loc.T("Бартер и прочее", "Barter & Other"),
-            _ => Loc.T("ВСЕ", "ALL")
+            _ => Loc.Eft("APC/PurchasedStatesAll")
         };
 
         internal static TraderCategoryFilter GetItemCategory(Item item)
@@ -829,20 +836,16 @@ namespace FastMenu
             bool examined = _invController == null || _invController.Examined(item);
             bool inoperableWep = examined && FastMenuWidgets.IsWeaponInoperable(item, out _);
 
-            Color tileBg = inoperableWep
-                ? new Color(0.42f, 0.08f, 0.08f, 0.96f)
-                : locked
-                    ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
-                    : (isBarter && !canBarter)
-                        ? new Color(0.24f, 0.06f, 0.06f, 0.94f)
-                        : FastMenuWidgets.GetItemTileBackgroundColor(item);
+            Color tileBg = locked
+                ? new Color(0.16f, 0.06f, 0.06f, 0.92f)
+                : FastMenuWidgets.GetItemTileBackgroundColor(item);
             tile.GetComponent<Image>().color = tileBg;
             var outl = tile.GetComponent<Outline>();
-            outl.effectColor = inoperableWep
-                ? new Color(0.88f, 0.20f, 0.20f, 1f)
-                : (isBarter && !canBarter && !locked)
-                    ? new Color(0.75f, 0.22f, 0.22f, 0.92f)
-                    : new Color(0.30f, 0.28f, 0.23f, 0.85f);
+            outl.effectColor = isBarter
+                ? new Color(0.32f, 0.76f, 0.92f, 0.95f)
+                : (inoperableWep
+                    ? new Color(0.88f, 0.20f, 0.20f, 1f)
+                    : new Color(0.30f, 0.28f, 0.23f, 0.85f));
             outl.effectDistance = new Vector2(1f, -1f);
 
             var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(Image));
@@ -855,9 +858,12 @@ namespace FastMenu
             var iconImg = iconGo.GetComponent<Image>();
             iconImg.preserveAspect = true;
             iconImg.raycastTarget = false;
+            bool iconRedTint = inoperableWep;
             iconImg.color = !examined
                 ? new Color(0.05f, 0.05f, 0.05f, 0.92f)
-                : (locked ? new Color(1f, 1f, 1f, 0.45f) : Color.white);
+                : iconRedTint
+                    ? (locked ? new Color(0.85f, 0.20f, 0.20f, 0.55f) : new Color(0.85f, 0.20f, 0.20f, 1f))
+                    : (locked ? new Color(1f, 1f, 1f, 0.45f) : Color.white);
             CustomDragState.BindItemIcon(iconImg, item, iconImg.color);
             if (examined)
             {
@@ -870,17 +876,10 @@ namespace FastMenu
                     Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
             }
 
-            if (isBarter)
-            {
-                bool hasArmorCls = examined && FastMenuWidgets.GetEffectiveArmorClass(item) > 0;
-                CreateText(tile.transform, "⇄", 11f,
-                    new Vector2(hasArmorCls ? 0.25f : 0.05f, 0.72f), new Vector2(hasArmorCls ? 0.48f : 0.35f, 0.98f),
-                    TextAlignmentOptions.TopLeft, new Color(0.35f, 0.75f, 0.98f, 1f));
-            }
-
-            var trNameTmp = CreateText(tile.transform, examined ? Loc.ItemShortName(item) : Loc.T("Не изучено", "Not examined"), 9.5f,
+            var trNameTmp = CreateText(tile.transform, examined ? Loc.ItemShortName(item) : Loc.T("Не изучено", "Not examined"), 12f,
                 new Vector2(0.05f, 0.72f), new Vector2(0.95f, 0.97f),
                 TextAlignmentOptions.TopRight, new Color(0.85f, 0.83f, 0.76f, 1f));
+            FastMenuWidgets.ApplyItemTextShadow(trNameTmp, _font);
             trNameTmp.enableWordWrapping = false;
             trNameTmp.overflowMode = TextOverflowModes.Ellipsis;
 
@@ -891,29 +890,35 @@ namespace FastMenu
                     : (item.BuyRestrictionMax > 0
                         ? Math.Max(0, item.BuyRestrictionMax - item.BuyRestrictionCurrent).ToString()
                         : Math.Max(0, item.StackObjectsCount).ToString());
-                var stockTmp = CreateText(tile.transform, stockStr, 9.5f,
+                var stockTmp = CreateText(tile.transform, stockStr, 12f,
                     new Vector2(0.05f, 0.52f), new Vector2(0.95f, 0.72f),
                     TextAlignmentOptions.TopRight, FastMenuWidgets.TextBeige);
+                FastMenuWidgets.ApplyItemTextShadow(stockTmp, _font);
                 stockTmp.raycastTarget = false;
             }
 
-            string priceStr = FormatSchemePrice(scheme, isBarter);
+            string priceStr = FormatSchemePrice(scheme, isBarter, w);
             if (examined && item is Weapon wepTrader)
             {
-                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepTrader, 9f, !string.IsNullOrEmpty(priceStr));
+                FastMenuWidgets.AttachWeaponDurabilityAndAmmo(tile.transform, _font, _invController, wepTrader, 12f, !string.IsNullOrEmpty(priceStr));
             }
             else if (examined && FastMenuWidgets.TryGetEffectiveDurability(item, out float durCur, out float durMax))
             {
-                CreateText(tile.transform, $"{durCur:0}/{durMax:0}", 9f,
+                var durTmp = CreateText(tile.transform, $"{durCur:0}/{durMax:0}", 12f,
                     new Vector2(0.05f, 0.24f), new Vector2(0.95f, 0.44f),
                     TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGold);
+                FastMenuWidgets.ApplyItemTextShadow(durTmp, _font);
             }
 
             if (!string.IsNullOrEmpty(priceStr))
             {
-                CreateText(tile.transform, priceStr, 9.5f,
+                Color priceCol = (isBarter && !canBarter)
+                    ? new Color(0.95f, 0.28f, 0.28f, 1f)
+                    : new Color(0.88f, 0.76f, 0.38f, 1f);
+                var priceTmp = CreateText(tile.transform, priceStr, 12f,
                     new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.26f),
-                    TextAlignmentOptions.BottomRight, new Color(0.88f, 0.76f, 0.38f, 1f));
+                    TextAlignmentOptions.BottomRight, priceCol);
+                FastMenuWidgets.ApplyItemTextShadow(priceTmp, _font);
             }
 
             var drag = tile.AddComponent<CustomTraderDraggable>();
@@ -938,7 +943,7 @@ namespace FastMenu
         private string? BuildTraderTooltipExtra(BarterScheme? scheme, bool isBarter, int reqLl, Trader? owner, Item item)
         {
             var sb = new System.Text.StringBuilder();
-            string traderName = owner != null ? Loc.TraderName(owner) : Loc.T("Торговец", "Trader");
+            string traderName = owner != null ? Loc.TraderName(owner) : Loc.Eft("Merchant");
             sb.AppendLine($"{Loc.T("Продавец", "Seller")}: <color=#E0C060>{traderName}</color>");
 
             if (owner != null && reqLl > owner.LoyaltyLevel)
@@ -1031,13 +1036,13 @@ namespace FastMenu
                      : scheme[0][0]._tpl == "5d235b4d86f7742e017bc88a" ? "GP" : "₽")
                     : "₽";
 
-                bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-                if (targetX < 0 && !confirmedBarter && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+                bool ctrlHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+                if (targetX < 0 && !confirmedBarter && !ctrlHeld)
                 {
                     ShowQuantityPopup(item, Math.Max(1, maxAvail), unitP, cur, qty => BuyTraderItemAtCell(item, targetX, targetY, rot, true, qty));
                     return;
                 }
-                if ((item is Ammo || shiftHeld) && maxAvail > 1)
+                if (targetX >= 0 && (item is Ammo || ctrlHeld) && maxAvail > 1)
                 {
                     ShowQuantityPopup(item, maxAvail, unitP, cur, qty => BuyTraderItemAtCell(item, targetX, targetY, rot, true, qty));
                     return;
@@ -1312,7 +1317,7 @@ namespace FastMenu
                 }
             });
 
-            var yesBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("Yes", "ДА", "YES"), 12f, new Color(0.24f, 0.30f, 0.18f, 1f), FastMenuWidgets.TextBeige, () =>
+            var yesBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("Yes"), 12f, new Color(0.24f, 0.30f, 0.18f, 1f), FastMenuWidgets.TextBeige, () =>
             {
                 int q = Mathf.Clamp(Mathf.RoundToInt(slider.value), 1, maxCount);
                 if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
@@ -1325,7 +1330,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("No", "НЕТ", "NO"), 12f, new Color(0.16f, 0.17f, 0.19f, 1f), FastMenuWidgets.TextBeige, () =>
+            var noBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("No"), 12f, new Color(0.16f, 0.17f, 0.19f, 1f), FastMenuWidgets.TextBeige, () =>
             {
                 if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
                 UnityEngine.Object.Destroy(popup);
@@ -1337,13 +1342,6 @@ namespace FastMenu
             nrt.offsetMax = Vector2.zero;
 
             return popup;
-        }
-
-        private GameObject? _moneyConfirmPopup;
-
-        private void ShowMoneyBuyConfirmPopup(Item item, long price, string curSymbol, Action onConfirm)
-        {
-            ShowQuantityPopup(item, 1, price, curSymbol, _ => onConfirm());
         }
 
         private void ShowBarterConfirmPopup(Item item, BarterScheme scheme, Trader owner, int targetX, int targetY, ItemRotation rot)
@@ -1526,26 +1524,33 @@ namespace FastMenu
                 var group = CustomDragState.DraggedGroup.ToList();
                 CustomDragState.EndDrag();
                 CustomDragState.ClearSelection();
-                _ = QuickSellGroupAsync(group);
+                EnqueueSellBestPrice(group, _invController, expandNested: true, targetTrader: _selectedTrader);
+                return;
+            }
+            if (CustomDragState.HasNestedItems(item))
+            {
+                CustomDragState.EndDrag();
+                EnqueueSellBestPrice(new[] { item }, _invController, expandNested: true, targetTrader: _selectedTrader);
                 return;
             }
             CustomDragState.EndDrag();
             QuickSellItem(item);
         }
 
-        private static readonly List<Item> _bestSellQueue = new();
+        private static readonly List<(Item Item, Trader? TargetTrader)> _bestSellQueue = new();
         private static bool _bestSellQueueRunning;
 
-        public static void EnqueueSellBestPrice(IEnumerable<Item> items, InventoryController? invCtrl)
+        public static void EnqueueSellBestPrice(IEnumerable<Item> items, InventoryController? invCtrl, bool expandNested = true, Trader? targetTrader = null)
         {
             if (items == null || invCtrl == null) return;
-            var existingIds = new HashSet<string>(_bestSellQueue.Where(x => x != null).Select(x => x.Id));
+            var sourceList = expandNested ? CustomDragState.ExpandNestedItemsBottomUp(items) : items.ToList();
+            var existingIds = new HashSet<string>(_bestSellQueue.Where(x => x.Item != null).Select(x => x.Item.Id));
             int added = 0;
-            foreach (var it in items)
+            foreach (var it in sourceList)
             {
                 if (it == null || it.CurrentAddress == null || it.PinLockState == EItemPinLockState.Locked) continue;
                 if (_globalSoldItemIds.Contains(it.Id) || !existingIds.Add(it.Id)) continue;
-                _bestSellQueue.Add(it);
+                _bestSellQueue.Add((it, targetTrader));
                 added++;
             }
             if (added > 0 && _bestSellQueueRunning)
@@ -1559,6 +1564,7 @@ namespace FastMenu
             if (_bestSellQueueRunning) return;
             _bestSellQueueRunning = true;
             int sold = 0;
+            bool anyTargeted = false;
             CustomDragState.SuppressCharRefresh = true;
             try
             {
@@ -1584,18 +1590,50 @@ namespace FastMenu
 
                 while (_bestSellQueue.Count > 0)
                 {
-                    var item = _bestSellQueue[0];
+                    var (item, targetTrader) = _bestSellQueue[0];
                     _bestSellQueue.RemoveAt(0);
+                    if (targetTrader != null) anyTargeted = true;
                     if (item == null || item.CurrentAddress == null || item.PinLockState == EItemPinLockState.Locked) continue;
                     if (_globalSoldItemIds.Contains(item.Id)) continue;
                     if (!item.GetAllParentItems().Any(p => p == stash)) continue;
+
+                    if (targetTrader != null)
+                    {
+                        if (targetTrader.Info != null && !targetTrader.Info.Unlocked) continue;
+                        if (targetTrader.CurrentAssortment == null)
+                        {
+                            try { await targetTrader.RefreshAssortment(true, false); } catch { }
+                        }
+                        var tAssort = targetTrader.CurrentAssortment;
+                        if (tAssort == null || !tAssort.CanPrepareItemToSell(item)) continue;
+                        var tPrice = targetTrader.GetUserItemPrice(item);
+                        if (!tPrice.HasValue || tPrice.Value.Amount <= 0) continue;
+                    }
+
+                    // If item is inside a Slot (weapon mod/mag) or StackSlot (ammo inside mag), detach to stash first
+                    if (item.Parent?.Container is EFT.InventoryLogic.Slot || item.Parent?.Container is EFT.InventoryLogic.StackSlot)
+                    {
+                        var mvToStash = ItemManipulator.QuickFindAppropriatePlace(item, invCtrl, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                        if (mvToStash.Succeeded)
+                        {
+                            await invCtrl.TryRunNetworkTransaction(mvToStash, null);
+                            if (CustomDragState.EftSession != null)
+                                await CustomDragState.EftSession.FlushOperationQueue();
+                        }
+                        else
+                        {
+                            // Vital/unremovable part — skip; it will be sold together with its parent weapon
+                            continue;
+                        }
+                    }
 
                     Trader? bestTrader = null;
                     long bestRubEq = 0;
                     long bestRaw = 0;
                     string bestCurId = "5449016a4bdc2d6f028b456f";
 
-                    foreach (var tr in traders)
+                    var candidates = targetTrader != null ? (IEnumerable<Trader>)new[] { targetTrader } : traders;
+                    foreach (var tr in candidates)
                     {
                         var assort = tr.CurrentAssortment;
                         if (assort == null || !assort.CanPrepareItemToSell(item)) continue;
@@ -1656,7 +1694,15 @@ namespace FastMenu
                 CustomDragState.SuppressCharRefresh = false;
                 CustomDragState.OnRefreshRequested?.Invoke();
                 if (sold > 0)
-                    FastMenuUI.ShowBottomRightToast(Loc.T($"Продано по лучшей цене: {sold} предм.", $"Sold at best price: {sold} items"));
+                {
+                    FastMenuUI.ShowBottomRightToast(anyTargeted
+                        ? Loc.T($"Продано торговцу: {sold} предм.", $"Sold to trader: {sold} items")
+                        : Loc.T($"Продано по лучшей цене: {sold} предм.", $"Sold at best price: {sold} items"));
+                }
+                else if (anyTargeted)
+                {
+                    FastMenuUI.ShowBottomRightToast(Loc.T("Выбранный торговец не принимает эти предметы", "Selected trader does not accept these items"));
+                }
             }
         }
 
@@ -1688,10 +1734,15 @@ namespace FastMenu
             return false;
         }
 
-        private string FormatSchemePrice(BarterScheme? scheme, bool isBarter)
+        private string FormatSchemePrice(BarterScheme? scheme, bool isBarter, int itemCellWidth = 2)
         {
             if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0) return "";
-            if (isBarter) return Loc.T("⇄ ОБМЕН", "⇄ BARTER");
+            if (isBarter)
+            {
+                return itemCellWidth >= 2
+                    ? $"\u21c4 {Loc.Eft("Barter").ToUpperInvariant()}"
+                    : "\u21c4";
+            }
             if (scheme[0].Count == 1)
             {
                 var req = scheme[0][0];
@@ -1705,7 +1756,9 @@ namespace FastMenu
                 return $"{req.IntCount:N0} {sym}";
             }
 
-            return Loc.T("⇄ ОБМЕН", "⇄ BARTER");
+            return itemCellWidth >= 2
+                ? $"\u21c4 {Loc.Eft("Barter").ToUpperInvariant()}"
+                : "\u21c4";
         }
 
         private static GameObject CreatePanel(string name, Transform parent, Vector2 aMin, Vector2 aMax, Color bg, Color border) =>
@@ -1721,7 +1774,7 @@ namespace FastMenu
             outl.effectDistance = new Vector2(1f, -1f);
             var btn = go.GetComponent<Button>();
             btn.onClick.AddListener(() => onClick());
-            CreateText(go.transform, label, 11.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.Center,
+            CreateText(go.transform, label, 12f, Vector2.zero, Vector2.one, TextAlignmentOptions.Center,
                 new Color(0.86f, 0.83f, 0.74f, 1f));
             return btn;
         }
@@ -1751,147 +1804,17 @@ namespace FastMenu
                     .Where(i => i != null && i != stash
                         && FastMenuWidgets.IsMarkedForSale(i.Id)
                         && !_soldItemIds.Contains(i.Id)
-                        && !ragfairQueued.Contains(i.Id)
-                        && !(i is CompoundItem ci && ci.Grids != null && ci.Grids.Any(g => g != null && g.Items.Any())))
+                        && !ragfairQueued.Contains(i.Id))
                     .ToList();
                 if (rawMarked.Count == 0) return (0, 0);
 
-                var rawMarkedIds = new HashSet<string>(rawMarked.Select(i => i.Id));
-                var marked = new List<Item>();
-                foreach (var it in rawMarked)
-                {
-                    // Skip if an ancestor item (e.g., parent weapon/container) is also marked for sale
-                    bool hasMarkedAncestor = false;
-                    var cur = it.Parent?.Container?.ParentItem;
-                    while (cur != null && cur != stash)
-                    {
-                        if (rawMarkedIds.Contains(cur.Id))
-                        {
-                            hasMarkedAncestor = true;
-                            break;
-                        }
-                        cur = cur.Parent?.Container?.ParentItem;
-                    }
-                    if (hasMarkedAncestor) continue;
-
-                    // If item is attached to a weapon/gear Slot, detach it to stash first (cannot sell directly from a Slot)
-                    if (it.Parent?.Container is EFT.InventoryLogic.Slot && _invController != null)
-                    {
-                        var mv = ItemManipulator.QuickFindAppropriatePlace(it, _invController, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
-                        if (mv.Succeeded)
-                        {
-                            await _invController.TryRunNetworkTransaction(mv, null);
-                            if (CustomDragState.EftSession != null)
-                                await CustomDragState.EftSession.FlushOperationQueue();
-                        }
-                        else
-                        {
-                            continue;
-                        }
-                    }
-
-                    // Only items sitting in a Grid (stash/rig/backpack/pouch) can be sold directly to traders
-                    if (it.Parent?.Container is EFT.InventoryLogic.Grid)
-                        marked.Add(it);
-                }
-                if (marked.Count == 0) return (0, 0);
-
-                var byTrader = new Dictionary<Trader, List<(Item Item, long RubEq)>>();
-                bool anyUnmarked = false;
-                foreach (var item in marked)
-                {
-                    var offer = GetBestSellOffer(item);
-                    if (offer.Trader == null || offer.Amount <= 0)
-                    {
-                        FastMenuWidgets.UnmarkForSale(item.Id);
-                        anyUnmarked = true;
-                        continue;
-                    }
-                    long mult = offer.Currency == "$" ? 140 : offer.Currency == "€" ? 153 : 1;
-                    if (!byTrader.TryGetValue(offer.Trader, out var list))
-                    {
-                        list = new List<(Item, long)>();
-                        byTrader[offer.Trader] = list;
-                    }
-                    list.Add((item, offer.Amount * mult));
-                }
-
-                int totalSold = 0;
-                long totalRub = 0;
-                foreach (var kv in byTrader)
-                {
-                    var tr = kv.Key;
-                    var assort = tr.CurrentAssortment;
-                    if (assort?.SellingTableGrid == null) continue;
-
-                    int idx = 0;
-                    while (idx < kv.Value.Count)
-                    {
-                        for (int w = 0; w < 60 && assort.TransactionInProgress; w++)
-                            await System.Threading.Tasks.Task.Delay(50);
-                        if (assort.TransactionInProgress) break;
-                        if (assort.SellingTableGrid.ContainedItems.Count > 0)
-                            assort.ClearSellItems();
-
-                        var liveStashIds = new HashSet<string>(
-                            stash.GetAllItems().Where(i => i != null && !string.IsNullOrEmpty(i.Id)).Select(i => i.Id));
-
-                        int batchCount = 0;
-                        long batchRub = 0;
-                        var batchSold = new List<(Item Item, long RubEq)>();
-                        while (idx < kv.Value.Count)
-                        {
-                            var entry = kv.Value[idx];
-                            if (!liveStashIds.Contains(entry.Item.Id) || _soldItemIds.Contains(entry.Item.Id) || !assort.CanPrepareItemToSell(entry.Item))
-                            {
-                                idx++;
-                                continue;
-                            }
-                            var loc = assort.SellingTableGrid.FindFreeSpace(entry.Item);
-                            if (loc == null) break;
-                            _soldItemIds.Add(entry.Item.Id);
-                            _globalSoldItemIds.Add(entry.Item.Id);
-                            assort.PrepareToSell(entry.Item, loc);
-                            batchSold.Add(entry);
-                            batchRub += entry.RubEq;
-                            batchCount++;
-                            idx++;
-                        }
-                        if (batchCount == 0) break;
-                        long prevSalesSum = tr.Info?.SalesSum ?? 0;
-                        assort.Sell();
-                        for (int w = 0; w < 60 && assort.TransactionInProgress; w++)
-                            await System.Threading.Tasks.Task.Delay(50);
-
-                        bool batchFailed = assort.SellingTableGrid.ContainedItems.Count > 0;
-                        if (batchFailed)
-                        {
-                            assort.ClearSellItems();
-                            foreach (var s in batchSold)
-                            {
-                                _soldItemIds.Remove(s.Item.Id);
-                                _globalSoldItemIds.Remove(s.Item.Id);
-                            }
-                            break;
-                        }
-
-                        if (tr.Info != null && tr.Info.SalesSum == prevSalesSum && batchRub > 0)
-                            tr.Info.SetSalesSum(prevSalesSum + batchRub);
-
-                        foreach (var s in batchSold)
-                        {
-                            FastMenuWidgets.UnmarkForSale(s.Item.Id);
-                            totalSold++;
-                            totalRub += s.RubEq;
-                        }
-                        RefreshTraderStatusUI();
-                        await System.Threading.Tasks.Task.Delay(120);
-                    }
-                }
-
-                if (totalSold > 0 || anyUnmarked)
-                    CustomDragState.OnRefreshRequested?.Invoke();
-                return (totalSold, totalRub);
+                // Expand nested parts (weapon mods/mags/ammo & container contents) bottom-up into the shared sell queue
+                var expanded = CustomDragState.ExpandNestedItemsBottomUp(rawMarked);
+                foreach (var rm in rawMarked)
+                    FastMenuWidgets.UnmarkForSale(rm.Id);
+                EnqueueSellBestPrice(expanded, _invController, expandNested: false);
+                CustomDragState.OnRefreshRequested?.Invoke();
+                return (expanded.Count, 0);
             }
             finally
             {

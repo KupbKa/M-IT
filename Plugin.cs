@@ -20,7 +20,7 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.0.6";
+        public const string PluginVersion = "2.0.7";
 
         internal static ManualLogSource Log = null!;
         internal static ConfigEntry<bool> Enabled = null!;
@@ -39,6 +39,7 @@ namespace FastMenu
         internal static ConfigEntry<string> FloorVicinityMode = null!;
         internal static ConfigEntry<bool> FloorVicinityUseAttention = null!;
         internal static ConfigEntry<UnityEngine.KeyCode> FloorVicinityKey = null!;
+        internal static ConfigEntry<bool> ShowModItemSource = null!;
 
         internal static int GetFloorVicinityMode()
         {
@@ -78,7 +79,7 @@ namespace FastMenu
         {
             Instance = this;
             Log = Logger;
-#if !PUBLIC_RELEASE
+#if false && !PUBLIC_RELEASE
             ModTrace.Init();
 #endif
 
@@ -184,6 +185,22 @@ namespace FastMenu
                         : "Select the price format: per slot, full price, or both.",
                     new AcceptableValueList<string>(priceModes))
             );
+
+            ShowModItemSource = Config.Bind(
+                secTips,
+                ru ? "Показывать источник мода для предметов" : "Show mod source for items",
+                false,
+                ru
+                    ? "Показывает в тултипе и шапке осмотра название мода (читает JSON-описания в user/mods; моды, создающие предметы только внутри .dll, не определяются)."
+                    : "Shows the source mod name in tooltips and inspect header (reads JSON definitions in user/mods; mods that create items purely inside .dll cannot be detected)."
+            );
+            ShowModItemSource.SettingChanged += (_, __) =>
+            {
+                if (ShowModItemSource.Value)
+                    ModItemSourceLookup.EnsureLoadedAsync();
+            };
+            if (ShowModItemSource.Value)
+                ModItemSourceLookup.EnsureLoadedAsync();
 
             EnableMultiSelectAndSwap = Config.Bind(
                 secInv,

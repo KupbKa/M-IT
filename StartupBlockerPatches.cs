@@ -267,7 +267,7 @@ namespace FastMenu
                     PreloaderUI.Instance.MenuTaskBar.gameObject.SetActive(false);
                 }
 
-                FastMenuUI.UpdateLoadingProgress(Loc.T("Готово", "Ready"), 1f);
+                FastMenuUI.UpdateLoadingProgress(Loc.Eft("Arena/Armory/LevelReward/unlockedState"), 1f);
                 FastMenuUI.ShowMainShell(__instance);
 
                 __result = Task.FromResult(true);
@@ -393,7 +393,7 @@ namespace FastMenu
                     FastMenuUI.TeleportPlayerNearHideoutArea(playerOwner, FastMenuUI.TargetFirstPersonArea);
                 }
 
-                FastMenuUI.UpdateLoadingProgress(Loc.T("Готово", "Ready"), 1f);
+                FastMenuUI.UpdateLoadingProgress(Loc.Eft("Arena/Armory/LevelReward/unlockedState"), 1f);
                 FastMenuUI.HideLoadingScreenOnly();
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;

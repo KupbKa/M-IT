@@ -173,6 +173,7 @@ namespace FastMenu
             _showSlotLines = PlayerPrefs.GetInt(GetSlotLinesPrefKey(), 0) == 1;
             _autoStepEnabled = PlayerPrefs.GetInt(GetAutoStepPrefKey(), 1) == 1;
             ApplyBuildModeLayout();
+            EnsureTraderAssortmentsLoadedAsync();
             if (_editingWeapon != null)
             {
                 RefreshWorkbench();
@@ -250,7 +251,7 @@ namespace FastMenu
             _buildNameInput.placeholder = FastMenuWidgets.CreateText(nArea.transform, _font, Loc.T("Имя сборки...", "Preset name..."), 13.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             _buildNameInput.textComponent = FastMenuWidgets.CreateText(nArea.transform, _font, "", 13.5f, Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
 
-            var saveBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.T("СОХРАНИТЬ СБОРКУ", "SAVE PRESET"), 10.5f,
+            var saveBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.Eft("ArenaPresetCustomizationScreen/Save"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, SaveCurrentBuild);
             var sbrt = saveBtn.GetComponent<RectTransform>();
             sbrt.anchorMin = new Vector2(0.03f, 0.848f);
@@ -259,7 +260,7 @@ namespace FastMenu
             sbrt.offsetMax = Vector2.zero;
 
             // Mode switch: МОИ СБОРКИ / ВСЕ ОРУЖИЯ
-            _tabBuildsBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.T("МОИ СБОРКИ", "MY PRESETS"), 10.5f,
+            _tabBuildsBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.T("МОИ СБОРКИ", "MY PRESETS"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => { _showWeaponsCatalog = false; RefreshLeftList(); });
             var tbrt1 = _tabBuildsBtn.GetComponent<RectTransform>();
             tbrt1.anchorMin = new Vector2(0.03f, 0.802f);
@@ -267,7 +268,7 @@ namespace FastMenu
             tbrt1.offsetMin = Vector2.zero;
             tbrt1.offsetMax = Vector2.zero;
 
-            _tabWeaponsBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.T("ВСЕ ОРУЖИЯ", "ALL WEAPONS"), 10.5f,
+            _tabWeaponsBtn = FastMenuWidgets.CreateButton(leftPanel.transform, _font, Loc.Eft("All weapons"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => { _showWeaponsCatalog = true; RefreshLeftList(); });
             var tbrt2 = _tabWeaponsBtn.GetComponent<RectTransform>();
             tbrt2.anchorMin = new Vector2(0.51f, 0.802f);
@@ -361,14 +362,14 @@ namespace FastMenu
             _hoverCalloutRt.pivot = new Vector2(1f, 0f);
             _hoverCalloutRt.sizeDelta = new Vector2(170f, 38f);
 
-            _hoverCalloutTitle = FastMenuWidgets.CreateText(coGo.transform, _font, "", 10f,
+            _hoverCalloutTitle = FastMenuWidgets.CreateText(coGo.transform, _font, "", 12f,
                 new Vector2(0.05f, 0.50f), new Vector2(0.95f, 0.96f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
             _hoverCalloutTitle.raycastTarget = false;
             _hoverCalloutTitle.enableWordWrapping = false;
             _hoverCalloutTitle.overflowMode = TextOverflowModes.Ellipsis;
 
-            _hoverCalloutMod = FastMenuWidgets.CreateText(coGo.transform, _font, "", 10f,
+            _hoverCalloutMod = FastMenuWidgets.CreateText(coGo.transform, _font, "", 12f,
                 new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.52f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
             _hoverCalloutMod.raycastTarget = false;
@@ -384,7 +385,7 @@ namespace FastMenu
                 new Vector2(0.01f, 0.915f), new Vector2(0.99f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
-            var listToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СПИСОК СБОРОК", "PRESET LIST"), 11f,
+            var listToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СПИСОК СБОРОК", "PRESET LIST"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     if (_leftPanel != null)
@@ -400,7 +401,7 @@ namespace FastMenu
             ltrt.offsetMin = Vector2.zero;
             ltrt.offsetMax = Vector2.zero;
 
-            _modeToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 10.5f,
+            _modeToggleBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     _showSlotLines = !_showSlotLines;
@@ -416,7 +417,7 @@ namespace FastMenu
             mtrt.offsetMax = Vector2.zero;
             _modeToggleTxt = _modeToggleBtn.GetComponentInChildren<TextMeshProUGUI>();
 
-            _autoStepBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 10.5f,
+            _autoStepBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, "", 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
                     _autoStepEnabled = !_autoStepEnabled;
@@ -435,7 +436,7 @@ namespace FastMenu
                 new Vector2(0.260f, 0.05f), new Vector2(0.524f, 0.95f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var saveOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СОХР. ПОЗИЦИИ", "SAVE PART POS"), 10f,
+            var saveOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СОХР. ПОЗИЦИИ", "SAVE PART POS"), 12f,
                 FastMenuWidgets.BtnNormal, new Color(0.40f, 0.82f, 1f, 1f), () =>
                 {
                     AttachmentOffsetStore.Save();
@@ -452,7 +453,7 @@ namespace FastMenu
             sort.offsetMax = Vector2.zero;
             saveOffsetsBtn.gameObject.SetActive(FastMenuPlugin.EnableWeaponCustomizer != null && FastMenuPlugin.EnableWeaponCustomizer.Value);
 
-            var resetOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СБРОС СДВИГА", "RESET POS"), 10f,
+            var resetOffsetsBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("СБРОС СДВИГА", "RESET POS"), 12f,
                 FastMenuWidgets.BtnNormal, new Color(0.40f, 0.82f, 1f, 1f), () =>
                 {
                     if (_editingWeapon == null) return;
@@ -478,7 +479,7 @@ namespace FastMenu
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextGold);
             _weaponPriceText.raycastTarget = false;
 
-            _buyBuildBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("КУПИТЬ ПРЕДМЕТ", "ASSEMBLE / BUY"), 11f,
+            _buyBuildBtn = FastMenuWidgets.CreateButton(guidedTopBar.transform, _font, Loc.T("КУПИТЬ ПРЕДМЕТ", "ASSEMBLE / BUY"), 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
                     if (_editingWeapon == null) return;
@@ -503,12 +504,98 @@ namespace FastMenu
                 new Vector2(0.35f, 0.882f), new Vector2(0.99f, 0.910f), Color.clear);
             _historyBar.SetActive(false);
 
-            _statsOverlayText = FastMenuWidgets.CreateText(_guidedRoot.transform, _font, "", 11f,
+            _statsOverlayText = FastMenuWidgets.CreateText(_guidedRoot.transform, _font, "", 12f,
                 new Vector2(0.015f, 0.56f), new Vector2(0.20f, 0.90f),
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             _statsOverlayText.raycastTarget = false;
 
-            _guidedBackBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("◄ НАЗАД", "◄ BACK"), 11.5f,
+            LoadBuildMarkerPrefs();
+            var markerPanel = FastMenuWidgets.CreatePanel("BuildMarkerControls", _guidedRoot.transform,
+                new Vector2(0.01f, 0.252f), new Vector2(0.01f, 0.252f),
+                new Color(0.04f, 0.045f, 0.055f, 0.88f), FastMenuWidgets.BorderOlive);
+            var mprt = markerPanel.GetComponent<RectTransform>();
+            mprt.pivot = new Vector2(0f, 0f);
+            mprt.anchoredPosition = new Vector2(0f, 28f);
+            mprt.sizeDelta = new Vector2(38f, 82f);
+
+            Image? slotSwImg = null;
+            var slotSwBtn = FastMenuWidgets.CreateButton(markerPanel.transform, _font, "", 12f,
+                _slotMarkerColor, Color.clear, () =>
+                {
+                    ItemTagSupport.OpenSingleColorPickerWindow(
+                        transform.root, _font,
+                        Loc.T("ЦВЕТ СЛОТА", "SLOT COLOR"),
+                        _slotMarkerColor, DefaultSlotMarkerColor,
+                        col =>
+                        {
+                            _slotMarkerColor = col;
+                            if (slotSwImg != null) slotSwImg.color = col;
+                            SaveBuildMarkerPrefs();
+                        });
+                });
+            slotSwImg = slotSwBtn.GetComponent<Image>();
+            var ssrt = slotSwBtn.GetComponent<RectTransform>();
+            ssrt.anchorMin = new Vector2(0.5f, 1f);
+            ssrt.anchorMax = new Vector2(0.5f, 1f);
+            ssrt.pivot = new Vector2(0.5f, 1f);
+            ssrt.anchoredPosition = new Vector2(0f, -4f);
+            ssrt.sizeDelta = new Vector2(22f, 22f);
+
+            Image? dragSwImg = null;
+            var dragSwBtn = FastMenuWidgets.CreateButton(markerPanel.transform, _font, "", 12f,
+                _dragMarkerColor, Color.clear, () =>
+                {
+                    ItemTagSupport.OpenSingleColorPickerWindow(
+                        transform.root, _font,
+                        Loc.T("ЦВЕТ ПЕРЕНОСА", "DRAG COLOR"),
+                        _dragMarkerColor, DefaultDragMarkerColor,
+                        col =>
+                        {
+                            _dragMarkerColor = col;
+                            if (dragSwImg != null) dragSwImg.color = col;
+                            SaveBuildMarkerPrefs();
+                        });
+                });
+            dragSwImg = dragSwBtn.GetComponent<Image>();
+            var dsrt = dragSwBtn.GetComponent<RectTransform>();
+            dsrt.anchorMin = new Vector2(0.5f, 1f);
+            dsrt.anchorMax = new Vector2(0.5f, 1f);
+            dsrt.pivot = new Vector2(0.5f, 1f);
+            dsrt.anchoredPosition = new Vector2(0f, -30f);
+            dsrt.sizeDelta = new Vector2(22f, 22f);
+
+            var sizeInput = FastMenuWidgets.CreateInputField(markerPanel.transform, _font, "15", 11f,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+            var s1rt = sizeInput.GetComponent<RectTransform>();
+            s1rt.pivot = new Vector2(0.5f, 1f);
+            s1rt.anchoredPosition = new Vector2(0f, -56f);
+            s1rt.sizeDelta = new Vector2(30f, 22f);
+            sizeInput.contentType = TMP_InputField.ContentType.IntegerNumber;
+            sizeInput.characterLimit = 2;
+            sizeInput.text = Mathf.RoundToInt(_markerBaseSize).ToString();
+            if (sizeInput.textComponent != null) sizeInput.textComponent.alignment = TextAlignmentOptions.Center;
+            sizeInput.onValueChanged.AddListener(val =>
+            {
+                if (int.TryParse(val, out int parsed))
+                {
+                    if (parsed > 50)
+                    {
+                        parsed = 50;
+                        sizeInput.SetTextWithoutNotify("50");
+                    }
+                    _markerBaseSize = Mathf.Clamp(parsed, 5, 50);
+                    SaveBuildMarkerPrefs();
+                }
+            });
+            sizeInput.onEndEdit.AddListener(val =>
+            {
+                if (!int.TryParse(val, out int parsed)) parsed = 15;
+                _markerBaseSize = Mathf.Clamp(parsed, 5, 50);
+                sizeInput.SetTextWithoutNotify(Mathf.RoundToInt(_markerBaseSize).ToString());
+                SaveBuildMarkerPrefs();
+            });
+
+            _guidedBackBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("◄ НАЗАД", "◄ BACK"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, StepBackGuided);
             var gbrt = _guidedBackBtn.GetComponent<RectTransform>();
             var gbTxt = _guidedBackBtn.GetComponentInChildren<TextMeshProUGUI>();
@@ -519,7 +606,7 @@ namespace FastMenu
             gbrt.anchoredPosition = Vector2.zero;
             gbrt.sizeDelta = new Vector2(gbW, 24f);
 
-            _guidedFwdBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("ВПЕРЁД ►", "NEXT ►"), 11.5f,
+            _guidedFwdBtn = FastMenuWidgets.CreateButton(_guidedRoot.transform, _font, Loc.T("ВПЕРЁД ►", "NEXT ►"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, StepForwardSkipGuided);
             var gfrt = _guidedFwdBtn.GetComponent<RectTransform>();
             var gfTxt = _guidedFwdBtn.GetComponentInChildren<TextMeshProUGUI>();
@@ -537,7 +624,7 @@ namespace FastMenu
                 new Vector2(0.015f, 0.82f), new Vector2(0.61f, 0.98f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
-            var removePartBtn = FastMenuWidgets.CreateButton(botStrip.transform, _font, Loc.T("УБРАТЬ ДЕТАЛЬ", "REMOVE PART"), 10f,
+            var removePartBtn = FastMenuWidgets.CreateButton(botStrip.transform, _font, Loc.T("УБРАТЬ ДЕТАЛЬ", "REMOVE PART"), 12f,
                 FastMenuWidgets.BtnDanger, Color.white, () =>
                 {
                     if (_activeGuidedSlot != null && _activeGuidedSlot.ContainedItem != null)
@@ -553,7 +640,7 @@ namespace FastMenu
             rprt.offsetMin = Vector2.zero;
             rprt.offsetMax = Vector2.zero;
 
-            _toggleUnavailBtn = FastMenuWidgets.CreateButton(botStrip.transform, _font, Loc.T("ПОКАЗАТЬ СКРЫТЫЕ", "SHOW HIDDEN"), 10f,
+            _toggleUnavailBtn = FastMenuWidgets.CreateButton(botStrip.transform, _font, Loc.T("ПОКАЗАТЬ СКРЫТЫЕ", "SHOW HIDDEN"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                 {
                     _showUnavailableMods = !_showUnavailableMods;
@@ -685,6 +772,7 @@ namespace FastMenu
 
         public void Refresh()
         {
+            EnsureTraderAssortmentsLoadedAsync();
             RefreshLeftList();
             if (_editingWeapon != null && gameObject.activeInHierarchy && _weaponPreview == null)
             {
@@ -720,8 +808,12 @@ namespace FastMenu
                     rle.preferredHeight = 26f;
                     rle.minHeight = 26f;
 
-                    var selBtn = FastMenuWidgets.CreateButton(row.transform, _font, title, 10.5f,
+                    var selBtn = FastMenuWidgets.CreateButton(row.transform, _font, title, 12f,
                         FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => LoadWeaponToWorkbench(build.Item as Weapon, build.HandbookName));
+                    var selRc = selBtn.gameObject.AddComponent<BuildModRightClickMenu>();
+                    selRc.GetItem = () => build.Item;
+                    selRc.CanvasRoot = transform.root;
+                    selRc.Font = _font;
                     var srt = selBtn.GetComponent<RectTransform>();
                     srt.anchorMin = Vector2.zero;
                     srt.anchorMax = new Vector2(0.84f, 1f);
@@ -729,7 +821,7 @@ namespace FastMenu
                     srt.offsetMax = Vector2.zero;
 
                     var capturedId = build.Id;
-                    var delBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 11f,
+                    var delBtn = FastMenuWidgets.CreateButton(row.transform, _font, "✕", 12f,
                         FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, async () =>
                         {
                             if (_storage != null)
@@ -763,8 +855,12 @@ namespace FastMenu
                             Loc.ItemName(w).IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
                             continue;
                         var capturedW = w;
-                        var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, title, 10.5f,
+                        var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, title, 12f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => LoadWeaponToWorkbench(capturedW, title));
+                        var rc = btn.gameObject.AddComponent<BuildModRightClickMenu>();
+                        rc.GetItem = () => capturedW;
+                        rc.CanvasRoot = transform.root;
+                        rc.Font = _font;
                         var ble = btn.gameObject.AddComponent<LayoutElement>();
                         ble.preferredHeight = 25f;
                         ble.minHeight = 25f;
@@ -783,12 +879,16 @@ namespace FastMenu
                         if (!addedIds.Add(tplId)) continue;
                         string name = !string.IsNullOrEmpty(node.Data.Name) ? Loc.Key(node.Data.Name) : tplId;
                         if (!string.IsNullOrEmpty(q) && name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, name, 10.5f,
+                        var btn = FastMenuWidgets.CreateButton(_leftListContent, _font, name, 12f,
                             FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
                             {
                                 var created = factory.GetPresetItem(tplId) as Weapon ?? factory.CreateItem(MongoID.Generate(), tplId, null) as Weapon;
                                 if (created != null) LoadWeaponToWorkbench(created, name);
                             });
+                        var rc = btn.gameObject.AddComponent<BuildModRightClickMenu>();
+                        rc.GetItem = () => node.Data.Item ?? factory.GetPresetItem(tplId) ?? factory.CreateItem(MongoID.Generate(), tplId, null);
+                        rc.CanvasRoot = transform.root;
+                        rc.Font = _font;
                         var ble = btn.gameObject.AddComponent<LayoutElement>();
                         ble.preferredHeight = 25f;
                         ble.minHeight = 25f;
@@ -897,7 +997,7 @@ namespace FastMenu
                 int capIdx = i;
                 bool active = i == _activeHistoryIndex;
                 string wLabel = Loc.ItemShortName(_buildHistory[i].Weapon);
-                var btn = FastMenuWidgets.CreateButton(_historyBar.transform, _font, wLabel, 9.5f,
+                var btn = FastMenuWidgets.CreateButton(_historyBar.transform, _font, wLabel, 12f,
                     active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                     active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige,
                     () => SwitchToHistorySlot(capIdx));
@@ -1413,7 +1513,7 @@ namespace FastMenu
                     }
 
                     string slotTitle = !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : slot.ID;
-                    var sLbl = FastMenuWidgets.CreateText(boxGo.transform, _font, slotTitle, 8.5f,
+                    var sLbl = FastMenuWidgets.CreateText(boxGo.transform, _font, slotTitle, 12f,
                         new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.28f),
                         TextAlignmentOptions.Center, isActive ? Color.white : (hasMod ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim));
                     sLbl.raycastTarget = false;
@@ -1439,6 +1539,10 @@ namespace FastMenu
                         if (CustomDragState.DraggedItem != null)
                             TryInstallDraggedStashItemIntoBuild(CustomDragState.DraggedItem, capturedSlot);
                     };
+                    var boxRc = boxGo.AddComponent<BuildModRightClickMenu>();
+                    boxRc.GetItem = () => capturedSlot.ContainedItem;
+                    boxRc.CanvasRoot = transform.root;
+                    boxRc.Font = _font;
 
                     _classicLines.Add((path, dotRt, lineRt, boxRt, isTop));
                 }
@@ -1498,7 +1602,12 @@ namespace FastMenu
                 var entry = _classicLines[i];
                 dots[i] = GetProjectedSlotLocalInOverlay(entry.SlotPath, i, _classicLines.Count);
                 if (entry.DotRt != null)
+                {
                     entry.DotRt.anchoredPosition = dots[i];
+                    entry.DotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
+                    var dotImg = entry.DotRt.GetComponent<Image>();
+                    if (dotImg != null) dotImg.color = _slotMarkerColor;
+                }
                 allIndices.Add(i);
             }
 
@@ -1572,14 +1681,15 @@ namespace FastMenu
             RefreshWorkbench();
         }
 
-        private void HideHoverProximityDots()
+        private void HideHoverProximityDots(bool hideBlue = true)
         {
             for (int i = 0; i < _hoverProximityDots.Count; i++)
             {
                 if (_hoverProximityDots[i].Rt != null && _hoverProximityDots[i].Rt.gameObject.activeSelf)
                     _hoverProximityDots[i].Rt.gameObject.SetActive(false);
             }
-            HideCustomizerBlueDots();
+            if (hideBlue)
+                HideCustomizerBlueDots();
         }
 
         private void HideCustomizerBlueDots()
@@ -1589,6 +1699,72 @@ namespace FastMenu
                 if (_customizerBlueDots[i].Rt != null && _customizerBlueDots[i].Rt.gameObject.activeSelf)
                     _customizerBlueDots[i].Rt.gameObject.SetActive(false);
             }
+        }
+
+        private static readonly Color DefaultSlotMarkerColor = new Color(1f, 0.90f, 0.35f, 1f);
+        private static readonly Color DefaultDragMarkerColor = new Color(0.28f, 0.68f, 1f, 1f);
+        private static Color _slotMarkerColor = DefaultSlotMarkerColor;
+        private static Color _dragMarkerColor = DefaultDragMarkerColor;
+        private static float _markerBaseSize = 15f;
+        private static bool _markerPrefsLoaded;
+        private bool _loadingTraderAssortments;
+
+        private async void EnsureTraderAssortmentsLoadedAsync()
+        {
+            if (_loadingTraderAssortments) return;
+            var eSession = CustomDragState.EftSession;
+            var tSession = CustomDragState.TradingSession;
+            var traders = tSession?.DisplayableTraders ?? eSession?.Traders;
+            if (traders == null) return;
+
+            var tasks = new List<System.Threading.Tasks.Task>();
+            foreach (var tr in traders)
+            {
+                if (tr == null || tr.Id == FenceTraderId) continue;
+                if (tr.Info != null && !tr.Info.Unlocked) continue;
+                if (tr.CurrentAssortment != null) continue;
+                var captured = tr;
+                tasks.Add(((Func<System.Threading.Tasks.Task>)(async () =>
+                {
+                    try { await captured.RefreshAssortment(true, false); } catch { }
+                }))());
+            }
+            if (tasks.Count == 0) return;
+
+            _loadingTraderAssortments = true;
+            try
+            {
+                await System.Threading.Tasks.Task.WhenAll(tasks);
+            }
+            catch { }
+            finally { _loadingTraderAssortments = false; }
+
+            if (this != null && gameObject.activeInHierarchy)
+            {
+                if (_editingWeapon != null)
+                    RefreshWorkbench();
+                else
+                    RenderGuidedSlotMods();
+            }
+        }
+
+        private static void LoadBuildMarkerPrefs()
+        {
+            if (_markerPrefsLoaded) return;
+            _markerPrefsLoaded = true;
+            _markerBaseSize = Mathf.Clamp(PlayerPrefs.GetFloat("FastMenu_BuildMarkerSizeV3", 15f), 5f, 50f);
+            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString("FastMenu_BuildSlotColor", ""), out var sc))
+                _slotMarkerColor = sc;
+            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString("FastMenu_BuildDragColor", ""), out var dc))
+                _dragMarkerColor = dc;
+        }
+
+        private static void SaveBuildMarkerPrefs()
+        {
+            PlayerPrefs.SetFloat("FastMenu_BuildMarkerSizeV3", _markerBaseSize);
+            PlayerPrefs.SetString("FastMenu_BuildSlotColor", ColorUtility.ToHtmlStringRGB(_slotMarkerColor));
+            PlayerPrefs.SetString("FastMenu_BuildDragColor", ColorUtility.ToHtmlStringRGB(_dragMarkerColor));
+            PlayerPrefs.Save();
         }
 
         private void UpdateCustomizerBlueDots(Transform posObj, Camera cam, Rect rawRect, Vector2 mouseLocal, bool mouseInPreview, bool rotating)
@@ -1625,7 +1801,7 @@ namespace FastMenu
                         if (vp.z > 0.01f)
                         {
                             dotRt.anchoredPosition = new Vector2((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height) + new Vector2(10f, -10f);
-                            dotRt.sizeDelta = new Vector2(12f, 12f);
+                            dotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
                             dotImg.color = new Color(0.40f, 0.85f, 1f, 1f);
                             dotImg.raycastTarget = true;
                             if (!dotRt.gameObject.activeSelf) dotRt.gameObject.SetActive(true);
@@ -1703,16 +1879,15 @@ namespace FastMenu
 
                     if (isDraggingThis || d < 14f)
                     {
-                        dotRt.sizeDelta = new Vector2(12f, 12f);
-                        dotImg.color = new Color(0.40f, 0.85f, 1f, 1f);
+                        dotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
+                        dotImg.color = new Color(_dragMarkerColor.r, _dragMarkerColor.g, _dragMarkerColor.b, 1f);
                     }
                     else
                     {
                         float t = 1f - (d / maxDotDist);
                         float alpha = Mathf.Clamp01(t * t * 1.25f);
-                        float sz = Mathf.Lerp(4.5f, 9f, t);
-                        dotRt.sizeDelta = new Vector2(sz, sz);
-                        dotImg.color = new Color(0.28f, 0.68f, 1f, alpha);
+                        dotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
+                        dotImg.color = new Color(_dragMarkerColor.r, _dragMarkerColor.g, _dragMarkerColor.b, alpha);
                     }
                 }
             }
@@ -1726,8 +1901,8 @@ namespace FastMenu
 
         private void UpdateHoverSlotMarker()
         {
-            if (_showSlotLines || _hoverSlotRoot == null || _previewRawRt == null || _weaponPreview == null ||
-                _weaponPreview.WeaponPreviewCamera == null || _editingWeapon == null || _guidedSlots.Count == 0)
+            if (_previewRawRt == null || _weaponPreview == null ||
+                _weaponPreview.WeaponPreviewCamera == null || _editingWeapon == null)
             {
                 if (_hoverSlotRoot != null && _hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
                 HideHoverProximityDots();
@@ -1744,7 +1919,7 @@ namespace FastMenu
             var posObj = HarmonyLib.AccessTools.Field(typeof(EFT.UI.WeaponModding.WeaponPreview), "_positionedObject")?.GetValue(_weaponPreview) as Transform;
             if (posObj == null)
             {
-                if (_hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
+                if (_hoverSlotRoot != null && _hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
                 HideHoverProximityDots();
                 _hoveredGuidedSlotIdx = -1;
                 return;
@@ -1752,6 +1927,16 @@ namespace FastMenu
 
             var rawRect = _previewRawRt.rect;
             var cam = _weaponPreview.WeaponPreviewCamera;
+            UpdateCustomizerBlueDots(posObj, cam, rawRect, mouseLocal, mouseInPreview, rotating);
+
+            if (_showSlotLines || _hoverSlotRoot == null || _guidedSlots.Count == 0)
+            {
+                if (_hoverSlotRoot != null && _hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
+                HideHoverProximityDots(hideBlue: false);
+                _hoveredGuidedSlotIdx = -1;
+                return;
+            }
+
             int bestIdx = -1;
             float bestDist = 48f;
             const float maxDotDist = 165f; // ~3 slot distances
@@ -1786,16 +1971,15 @@ namespace FastMenu
                     if (isActiveSlot)
                     {
                         float blink = 0.25f + 0.75f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 7.5f));
-                        dotRt.sizeDelta = new Vector2(17f, 17f);
-                        dotImg.color = new Color(1f, 0.90f, 0.35f, blink);
+                        dotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
+                        dotImg.color = new Color(_slotMarkerColor.r, _slotMarkerColor.g, _slotMarkerColor.b, blink);
                     }
                     else
                     {
                         float t = 1f - (d / maxDotDist);
                         float alpha = Mathf.Clamp01(t * t * 1.25f);
-                        float sz = Mathf.Lerp(4f, 8.5f, t);
-                        dotRt.sizeDelta = new Vector2(sz, sz);
-                        dotImg.color = new Color(1f, 0.86f, 0.32f, alpha);
+                        dotRt.sizeDelta = new Vector2(_markerBaseSize, _markerBaseSize);
+                        dotImg.color = new Color(_slotMarkerColor.r, _slotMarkerColor.g, _slotMarkerColor.b, alpha);
                     }
                 }
 
@@ -1813,8 +1997,6 @@ namespace FastMenu
                     _hoverProximityDots[i].Rt.gameObject.SetActive(false);
             }
 
-            UpdateCustomizerBlueDots(posObj, cam, rawRect, mouseLocal, mouseInPreview, rotating);
-
             if (bestIdx < 0)
             {
                 if (_hoverSlotRoot.activeSelf) _hoverSlotRoot.SetActive(false);
@@ -1827,7 +2009,11 @@ namespace FastMenu
             _hoverSlotRoot.transform.SetAsLastSibling();
 
             if (_hoverSquareRt != null)
+            {
                 _hoverSquareRt.anchoredPosition = bestPos;
+                float scale = _markerBaseSize / 17f;
+                _hoverSquareRt.sizeDelta = new Vector2(18f * scale, 18f * scale);
+            }
 
             // Up-and-left callout box (flipped right/down only if near edge)
             float dx = (bestPos.x - 205f < -rawRect.width * 0.48f) ? 32f : -28f;
@@ -2085,9 +2271,9 @@ namespace FastMenu
             bool ragfairUnlocked = session?.RagFair != null &&
                 (session.Profile?.Info?.Level ?? 1) >= EFT.UI.Ragfair.RagFair.Settings.minUserLevel;
             if (ragfairUnlocked && _ragfairPriceCache.TryGetValue(tplId, out long rfPrice) && rfPrice > 0)
-                return ($"{Loc.T("Игрок", "Player")} • {rfPrice:N0} ₽", FastMenuWidgets.TextBeige, true);
+                return ($"{Loc.Eft("Player")} • {rfPrice:N0} ₽", FastMenuWidgets.TextBeige, true);
 
-            return (Loc.T("Недоступно", "Unavailable"), new Color(0.35f, 0.35f, 0.37f, 0.8f), false);
+            return (Loc.Eft("Taskbar/Unavailable"), new Color(0.35f, 0.35f, 0.37f, 0.8f), false);
         }
 
         private async void QueryMissingRagfairPricesAsync(List<string> tplIds)
@@ -2233,10 +2419,11 @@ namespace FastMenu
                 hover.Item = capturedMod;
                 hover.CanvasRoot = transform.root;
                 hover.Font = _font;
+                hover.DisableContextMenu = true;
                 hover.ExtraText = BuildModStatsTooltip(capturedMod, prevInstalled);
 
                 var rClick = tile.AddComponent<BuildModRightClickMenu>();
-                rClick.Item = capturedMod;
+                rClick.GetItem = () => capturedMod;
                 rClick.CanvasRoot = transform.root;
                 rClick.Font = _font;
             }
@@ -2245,19 +2432,20 @@ namespace FastMenu
                 _guidedModsScroll.verticalNormalizedPosition = 1f;
         }
 
-        private sealed class BuildModRightClickMenu : MonoBehaviour, UnityEngine.EventSystems.IPointerClickHandler
+        private sealed class BuildModRightClickMenu : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler
         {
-            public Item? Item;
+            public Func<Item?>? GetItem;
             public Transform? CanvasRoot;
             public TMP_FontAsset? Font;
 
-            public void OnPointerClick(UnityEngine.EventSystems.PointerEventData eventData)
+            public void OnPointerDown(UnityEngine.EventSystems.PointerEventData eventData)
             {
+                var target = GetItem?.Invoke();
                 if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right &&
-                    Item != null && CanvasRoot != null && CustomDragState.InvController != null)
+                    target != null && CanvasRoot != null && CustomDragState.InvController != null)
                 {
                     FastMenuWidgets.HideTooltip();
-                    FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: true);
+                    FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, target, eventData.position, false, hideManageOptions: true);
                 }
             }
         }
@@ -2686,7 +2874,7 @@ namespace FastMenu
 
                 await session.FlushOperationQueue();
                 CustomDragState.InvalidateItemIcon(boughtRoot);
-                _weaponHeader.text = $"<color=#7CC850>{Loc.T("Куплено", "Purchased")}: {boughtRoot.LocalizedShortName()}</color>";
+                _weaponHeader.text = $"<color=#7CC850>{Loc.Eft("EArenaClothingSortingType/Purchased")}: {boughtRoot.LocalizedShortName()}</color>";
             }
             catch (Exception ex)
             {
@@ -2941,9 +3129,9 @@ namespace FastMenu
             sb.AppendLine($"<color=#9E9888>{Loc.T("Верт. отдача", "Vert. recoil")}:</color> <color=#E8DFC8>{recV:0}</color>");
             sb.AppendLine($"<color=#9E9888>{Loc.T("Гориз. отдача", "Horiz. recoil")}:</color> <color=#E8DFC8>{recH:0}</color>");
             sb.AppendLine($"<color=#9E9888>{Loc.T("Точность (МОА)", "Accuracy (MOA)")}:</color> <color=#E8DFC8>{moa:0.00}</color>");
-            sb.AppendLine($"<color=#9E9888>{Loc.T("Приц. дальность", "Sighting range")}:</color> <color=#E8DFC8>{sight:0} {Loc.T("м", "m")}</color>");
-            sb.AppendLine($"<color=#9E9888>{Loc.T("Нач. скорость", "Muzzle velocity")}:</color> <color=#E8DFC8>{vel:0} {Loc.T("м/с", "m/s")}</color>");
-            sb.AppendLine($"<color=#9E9888>{Loc.T("Скоростр.", "Fire rate")}:</color> <color=#E8DFC8>{w.FireRate} {Loc.T("в/м", "RPM")}</color>");
+            sb.AppendLine($"<color=#9E9888>{Loc.Eft("SightingRange")}:</color> <color=#E8DFC8>{sight:0} {Loc.Eft("arena/Leaderboard/m")}</color>");
+            sb.AppendLine($"<color=#9E9888>{Loc.Eft("VELOCITY")}:</color> <color=#E8DFC8>{vel:0} {Loc.Eft("m/s")}</color>");
+            sb.AppendLine($"<color=#9E9888>{Loc.Eft("FIRE RATE")}:</color> <color=#E8DFC8>{w.FireRate} {Loc.Eft("rpm")}</color>");
             sb.AppendLine($"<color=#9E9888>{Loc.Eft("Caliber", "Калибр", "Caliber")}:</color> <color=#E8DFC8>{w.AmmoCaliber}</color>");
             sb.AppendLine($"<color=#9E9888>{Loc.Eft("Weight", "Вес", "Weight")}:</color> <color=#E8DFC8>{weight:0.00} {Loc.T("кг", "kg")}</color>");
             _statsOverlayText.text = sb.ToString();
@@ -3079,13 +3267,13 @@ namespace FastMenu
                 if (Math.Abs(ergo) > 0.001f || Math.Abs(curErgo) > 0.001f)
                     sb.AppendLine($"{Loc.Eft("Ergonomics", "Эргономика", "Ergonomics")}: {(ergo > 0 ? "+" : "")}{ergo:0.#}{(currentInSlot != null || Math.Abs(ergo) > 0.001f ? FmtDelta(ergo - curErgo, true) : "")}");
                 if (Math.Abs(rec) > 0.001f || Math.Abs(curRec) > 0.001f)
-                    sb.AppendLine($"{Loc.T("Отдача", "Recoil")}: {(rec > 0 ? "+" : "")}{rec:0.#}%{(currentInSlot != null || Math.Abs(rec) > 0.001f ? FmtDelta(rec - curRec, false, "%") : "")}");
+                    sb.AppendLine($"{Loc.Eft("RECOIL")}: {(rec > 0 ? "+" : "")}{rec:0.#}%{(currentInSlot != null || Math.Abs(rec) > 0.001f ? FmtDelta(rec - curRec, false, "%") : "")}");
                 if (Math.Abs(acc) > 0.001f || Math.Abs(curAcc) > 0.001f)
-                    sb.AppendLine($"{Loc.T("Точность", "Accuracy")}: {(acc > 0 ? "+" : "")}{acc:0.#}%{(currentInSlot != null || Math.Abs(acc) > 0.001f ? FmtDelta(acc - curAcc, true, "%") : "")}");
+                    sb.AppendLine($"{Loc.Eft("ACCURACY")}: {(acc > 0 ? "+" : "")}{acc:0.#}%{(currentInSlot != null || Math.Abs(acc) > 0.001f ? FmtDelta(acc - curAcc, true, "%") : "")}");
                 if (Math.Abs(vel) > 0.001f || Math.Abs(curVel) > 0.001f)
-                    sb.AppendLine($"{Loc.T("Скорость пули", "Muzzle velocity")}: {(vel > 0 ? "+" : "")}{vel:0.#}%{(currentInSlot != null || Math.Abs(vel) > 0.001f ? FmtDelta(vel - curVel, true, "%") : "")}");
+                    sb.AppendLine($"{Loc.Eft("VELOCITY")}: {(vel > 0 ? "+" : "")}{vel:0.#}%{(currentInSlot != null || Math.Abs(vel) > 0.001f ? FmtDelta(vel - curVel, true, "%") : "")}");
                 if (Math.Abs(loud) > 0.001f || Math.Abs(curLoud) > 0.001f)
-                    sb.AppendLine($"{Loc.T("Громкость", "Loudness")}: {(loud > 0 ? "+" : "")}{loud:0.#}{(currentInSlot != null || Math.Abs(loud) > 0.001f ? FmtDelta(loud - curLoud, false) : "")}");
+                    sb.AppendLine($"{Loc.Eft("loudness")}: {(loud > 0 ? "+" : "")}{loud:0.#}{(currentInSlot != null || Math.Abs(loud) > 0.001f ? FmtDelta(loud - curLoud, false) : "")}");
             }
 
             if (mod is Magazine mag)
@@ -3097,7 +3285,7 @@ namespace FastMenu
             }
 
             float curW = currentInSlot?.TotalWeight ?? 0f;
-            sb.Append($"{Loc.Eft("Weight", "Вес", "Weight")}: {mod.TotalWeight:0.00} {Loc.T("кг", "kg")}{FmtDelta(mod.TotalWeight - curW, false, Loc.T(" кг", " kg"))}");
+            sb.Append($"{Loc.Eft("Weight", "Вес", "Weight")}: {mod.TotalWeight:0.00} {Loc.T("кг", "kg")}{FmtDelta(mod.TotalWeight - curW, false, Loc.Eft(" kg"))}");
             return sb.ToString().TrimEnd();
         }
 
@@ -3109,7 +3297,7 @@ namespace FastMenu
             string name;
             if (string.IsNullOrWhiteSpace(_buildNameInput?.text))
             {
-                string baseName = Loc.T("Оружие", "Weapon");
+                string baseName = Loc.Eft("Weapon");
                 name = baseName;
                 int suffix = 1;
                 while (_storage.WeaponBuilds != null && _storage.WeaponBuilds.Values.Any(b =>
@@ -3159,7 +3347,7 @@ namespace FastMenu
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(_overwritePopup.transform, _font, Loc.Eft("Cancel", "ОТМЕНА", "CANCEL").ToUpperInvariant(), 12.5f,
+            var noBtn = FastMenuWidgets.CreateButton(_overwritePopup.transform, _font, Loc.Eft("Cancel").ToUpperInvariant(), 12.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => Destroy(_overwritePopup));
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.53f, 0.08f);

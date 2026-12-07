@@ -24,6 +24,21 @@ namespace FastMenu
         public static readonly Color TextGold = new(0.88f, 0.72f, 0.32f, 1f);
         public static readonly Color TextGreen = new(0.50f, 0.82f, 0.40f, 1f);
         public static readonly Color BorderInsured = new(0.96f, 0.84f, 0.14f, 1f);
+        public static readonly Color SubGridBorder = new(0.29f, 0.30f, 0.32f, 0.92f);
+
+        private static TMP_FontAsset? _cachedTarkovFont;
+        public static TMP_FontAsset? GetTarkovFont()
+        {
+            if (_cachedTarkovFont != null) return _cachedTarkovFont;
+            var fonts = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
+            _cachedTarkovFont =
+                fonts.FirstOrDefault(f => f != null && string.Equals(f.name, "Bender", StringComparison.OrdinalIgnoreCase)) ??
+                fonts.FirstOrDefault(f => f != null && f.name.IndexOf("Bender", StringComparison.OrdinalIgnoreCase) >= 0 && f.name.IndexOf("Light", StringComparison.OrdinalIgnoreCase) < 0) ??
+                fonts.FirstOrDefault(f => f != null && f.name.IndexOf("Bender", StringComparison.OrdinalIgnoreCase) >= 0) ??
+                TMP_Settings.defaultFontAsset ??
+                fonts.FirstOrDefault(f => f != null);
+            return _cachedTarkovFont;
+        }
 
         public static bool IsWeaponInoperable(Item? item, out List<string> missingNames)
         {
@@ -41,8 +56,6 @@ namespace FastMenu
 
         public static Color GetItemTileBackgroundColor(Item? item)
         {
-            if (IsWeaponInoperable(item, out _))
-                return new Color(0.42f, 0.08f, 0.08f, 0.96f);
             if (item != null && item.BackgroundColor != JsonType.TaxonomyColor.@default)
             {
                 if (item.BackgroundColor == JsonType.TaxonomyColor.black)
@@ -102,6 +115,14 @@ namespace FastMenu
             return go;
         }
 
+        public static void ApplyAdaptiveCanvasScale(CanvasScaler? scaler)
+        {
+            if (scaler == null) return;
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+        }
+
         public static Vector2 GetCanvasScale(RectTransform? rt)
         {
             if (rt != null)
@@ -131,9 +152,34 @@ namespace FastMenu
             return go;
         }
 
+        private static readonly Dictionary<TMP_FontAsset, Material> _itemShadowMats = new();
+
+        public static void ApplyItemTextShadow(TextMeshProUGUI? tmp, TMP_FontAsset? font = null)
+        {
+            if (tmp == null) return;
+            var f = font ?? tmp.font;
+            if (f == null || f.material == null) return;
+            if (!_itemShadowMats.TryGetValue(f, out var mat) || mat == null)
+            {
+                mat = new Material(f.material);
+                mat.EnableKeyword("OUTLINE_ON");
+                mat.EnableKeyword("UNDERLAY_ON");
+                mat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.12f);
+                mat.SetColor(ShaderUtilities.ID_OutlineColor, new Color32(0, 0, 0, 235));
+                mat.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0.5f);
+                mat.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.5f);
+                mat.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.25f);
+                mat.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.12f);
+                mat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.90f));
+                _itemShadowMats[f] = mat;
+            }
+            tmp.fontSharedMaterial = mat;
+        }
+
         public static TextMeshProUGUI CreateText(Transform parent, TMP_FontAsset? font, string text, float fontSize,
             Vector2 anchorMin, Vector2 anchorMax, TextAlignmentOptions align, Color color, bool raycast = false)
         {
+            fontSize = Mathf.Max(12f, fontSize);
             var go = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             go.transform.SetParent(parent, false);
             var rt = go.GetComponent<RectTransform>();
@@ -143,7 +189,8 @@ namespace FastMenu
             rt.offsetMax = Vector2.zero;
 
             var tmp = go.GetComponent<TextMeshProUGUI>();
-            if (font != null) tmp.font = font;
+            var resolvedFont = font ?? GetTarkovFont();
+            if (resolvedFont != null) tmp.font = resolvedFont;
             tmp.text = text;
             tmp.fontSize = fontSize;
             tmp.alignment = align;
@@ -333,11 +380,13 @@ namespace FastMenu
             return blocker;
         }
 
-        public static void ShowItemContextMenu(Transform canvasRoot, TMP_FontAsset? font, InventoryController invController, Item item, Vector2 screenPos, bool isCharacterView = false, bool hideManageOptions = false)
+        public static void ShowItemContextMenu(Transform canvasRoot, TMP_FontAsset? font, InventoryController invController, Item item, Vector2 screenPos, bool isCharacterView = false, bool hideManageOptions = false, bool readOnlyShopItem = false)
         {
             CloseContextMenu();
             if (canvasRoot == null || invController == null || item == null) return;
-
+            if (readOnlyShopItem) hideManageOptions = true;
+            try
+            {
             var blocker = CreateContextMenuBlocker(canvasRoot);
 
             var menu = CreatePanel("ItemContextMenu", blocker.transform, Vector2.zero, Vector2.zero,
@@ -357,7 +406,6 @@ namespace FastMenu
             vlg.spacing = 3f;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
-            menu.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             int optionCount = 0;
             void AddOption(string label, Color textColor, Action action)
@@ -375,14 +423,19 @@ namespace FastMenu
 
             if (!invController.Examined(item))
             {
-                AddOption(Loc.Eft("EXAMINE", "ОСМОТРЕТЬ", "EXAMINE").ToUpperInvariant(), TextGold, () =>
+                AddOption(Loc.Eft("EXAMINE").ToUpperInvariant(), TextGold, () =>
                 {
-                    invController.Examine(item, null);
-                    CustomDragState.OnRefreshRequested?.Invoke();
+                    invController.Examine(item, _ => CustomDragState.OnRefreshRequested?.Invoke());
                 });
             }
 
-            bool isEquipped = item.Parent?.Container?.ParentItem == invController.Inventory?.Equipment;
+            if (readOnlyShopItem)
+            {
+                AddOption(Loc.T("ОСМОТР", "INSPECT"), TextGold, () =>
+                    CustomInspectWindow.Open(item, canvasRoot, font, invController: null));
+            }
+
+            bool isEquipped = item.CurrentAddress != null && item.Parent?.Container?.ParentItem == invController.Inventory?.Equipment;
 
             if (!hideManageOptions)
             {
@@ -395,14 +448,14 @@ namespace FastMenu
                 if (!inRaid && CustomDragState.OnRepairItemsRequested != null &&
                     ReferenceEquals(item.Owner, invController) && CanRepairItemOrChildren(item))
                 {
-                    AddOption(Loc.Eft("REPAIR", "ПОЧИНИТЬ", "REPAIR").ToUpperInvariant(), TextGold, () =>
+                    AddOption(Loc.Eft("REPAIR").ToUpperInvariant(), TextGold, () =>
                     {
                         _ = CustomDragState.OnRepairItemsRequested(new List<Item> { item });
                     });
                 }
             }
 
-            bool isStackableRefill = (item is Ammo
+            bool isStackableRefill = !readOnlyShopItem && (item is Ammo
                 || item.StringTemplateId == "5449016a4bdc2d6f028b456f"
                 || item.StringTemplateId == "5696686a4bdc2da3298b456a"
                 || item.StringTemplateId == "569668774bdc2da2298b4568"
@@ -563,7 +616,7 @@ namespace FastMenu
                 if (wepMag != null)
                 {
                     if (canRemoveWepMag)
-                        AddOption(Loc.Eft("UNLOAD", "РАЗРЯДИТЬ", "UNLOAD").ToUpperInvariant(), TextBeige, () => CustomDragState.UnloadItemSmart(invController, wepMag, wep));
+                        AddOption(Loc.Eft("UNLOAD").ToUpperInvariant(), TextBeige, () => CustomDragState.UnloadItemSmart(invController, wepMag, wep));
                     if (inRaid && !invController.CheckedMagazine(wepMag))
                     {
                         AddOption(Loc.T("ПРОВЕРИТЬ МАГАЗИН", "CHECK MAGAZINE"), TextGold, () =>
@@ -601,7 +654,7 @@ namespace FastMenu
                 if ((!hideManageOptions || item.Owner == invController) && ItemManipulator.CanFold(wep, out var foldableCtx))
                 {
                     bool nextFold = !foldableCtx.Folded;
-                    string foldLabel = nextFold ? Loc.T("СЛОЖИТЬ", "FOLD") : Loc.T("РАЗЛОЖИТЬ", "UNFOLD");
+                    string foldLabel = nextFold ? Loc.Eft("FOLD") : Loc.Eft("UNFOLD");
                     AddOption(foldLabel, TextBeige, () =>
                     {
                         var foldRes = ItemManipulator.Fold(foldableCtx, nextFold, true);
@@ -621,6 +674,10 @@ namespace FastMenu
             if (item is AmmoBox box && (!hideManageOptions || item.Owner == invController))
             {
                 AddOption(Loc.T("РАСПАКОВАТЬ", "UNPACK"), TextBeige, () => _ = UnpackAmmoBoxAsync(invController, box));
+            }
+            else if ((!hideManageOptions || item.Owner == invController) && CanUnpackLootContainer(item))
+            {
+                AddOption(Loc.T("РАСПАКОВАТЬ", "UNPACK"), TextGold, () => _ = UnpackRandomLootItemAsync(invController, item));
             }
 
             if (CustomDragState.HealthController != null)
@@ -684,17 +741,18 @@ namespace FastMenu
                         AddOption(Loc.T("ЗАБЛОКИРОВАТЬ", "LOCK"), TextGold, () => ApplySinglePinLock(EItemPinLockState.Locked));
                     else if (item.PinLockState == EItemPinLockState.Locked &&
                              ItemManipulator.IsPinLockStateAllowed(EItemPinLockState.Free, item.CurrentAddress, invController))
-                        AddOption(Loc.T("РАЗБЛОКИРОВАТЬ", "UNLOCK"), TextGold, () => ApplySinglePinLock(EItemPinLockState.Free));
+                        AddOption(Loc.Eft("Preset_Unlock"), TextGold, () => ApplySinglePinLock(EItemPinLockState.Free));
                 }
 
                 var stashRootSell = invController.Inventory?.Stash;
-                if (!inRaid && stashRootSell != null &&
+                if (!inRaid && !readOnlyShopItem && stashRootSell != null &&
+                    item.CurrentAddress != null &&
                     item.PinLockState != EItemPinLockState.Locked &&
                     !CustomDragState.IsLockedOwnDogtag(invController, item) &&
                     !CustomTradersView.IsItemSoldOrPending(item.Id) &&
                     item.GetAllParentItems().Any(p => p == stashRootSell))
                 {
-                    AddOption(Loc.T("ПРОДАТЬ", "SELL"), TextGold, () =>
+                    AddOption(Loc.Eft("SELL"), TextGold, () =>
                     {
                         CustomTradersView.EnqueueSellBestPrice(new List<Item> { item }, invController);
                     });
@@ -705,7 +763,7 @@ namespace FastMenu
             {
                 if (invController.CanThrow(item) && !CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invController, item))
                 {
-                    AddOption(Loc.Eft("DISCARD", "ВЫБРОСИТЬ", "DISCARD").ToUpperInvariant(), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
+                    AddOption(Loc.Eft("DISCARD").ToUpperInvariant(), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
                     {
                         invController.ThrowItem(item, false, null);
                         CustomDragState.OnRefreshRequested?.Invoke();
@@ -714,7 +772,7 @@ namespace FastMenu
             }
             else if (!hideManageOptions)
             {
-                AddOption(Loc.T("УДАЛИТЬ", "DELETE"), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
+                AddOption(Loc.Eft("arena/contextInteractions/card/delete"), new Color(0.95f, 0.55f, 0.55f, 1f), () =>
                 {
                     var oldConfirm = canvasRoot.Find("DeleteConfirmDialog");
                     if (oldConfirm != null) UnityEngine.Object.Destroy(oldConfirm.gameObject);
@@ -730,7 +788,7 @@ namespace FastMenu
                         new Vector2(0.06f, 0.48f), new Vector2(0.94f, 0.90f),
                         TextAlignmentOptions.Center, TextBeige);
 
-                    var yesBtn = CreateButton(dlg.transform, font, Loc.T("ДА", "YES"), 12f, BtnDanger, Color.white, () =>
+                    var yesBtn = CreateButton(dlg.transform, font, Loc.Eft("Yes"), 12f, BtnDanger, Color.white, () =>
                     {
                         UnityEngine.Object.Destroy(dlg);
                         var res = ItemManipulator.Discard(item, invController, true);
@@ -746,7 +804,7 @@ namespace FastMenu
                     yrt.offsetMin = Vector2.zero;
                     yrt.offsetMax = Vector2.zero;
 
-                    var noBtn = CreateButton(dlg.transform, font, Loc.T("НЕТ", "NO"), 12f, BtnNormal, TextBeige, () => UnityEngine.Object.Destroy(dlg));
+                    var noBtn = CreateButton(dlg.transform, font, Loc.Eft("No"), 12f, BtnNormal, TextBeige, () => UnityEngine.Object.Destroy(dlg));
                     var nrt = noBtn.GetComponent<RectTransform>();
                     nrt.anchorMin = new Vector2(0.54f, 0.12f);
                     nrt.anchorMax = new Vector2(0.90f, 0.40f);
@@ -756,7 +814,22 @@ namespace FastMenu
             }
 
             if (optionCount == 0)
+            {
                 CloseContextMenu();
+                return;
+            }
+            float menuH = 8f + optionCount * 25f + Math.Max(0, optionCount - 1) * 3f;
+            mrt.sizeDelta = new Vector2(204f, menuH);
+            float scaledH = menuH * sc.y;
+            float finalY = Mathf.Clamp(screenPos.y, scaledH + 8f, Math.Max(scaledH + 8f, Screen.height - 8f));
+            mrt.position = new Vector2(clampedX, finalY);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(mrt);
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[FastMenu] ShowItemContextMenu error: {ex.Message}");
+                CloseContextMenu();
+            }
         }
 
         public static void ShowMultiItemContextMenu(Transform canvasRoot, TMP_FontAsset? font, InventoryController invController, List<Item> rawItems, Vector2 screenPos, bool isCharacterView = false)
@@ -766,6 +839,8 @@ namespace FastMenu
             var items = rawItems.Where(i => i != null && i.CurrentAddress != null).Distinct().ToList();
             if (items.Count == 0) return;
 
+            try
+            {
             var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.01f));
             blocker.AddComponent<ContextMenuBlockerHandler>();
             _activeContextMenu = blocker;
@@ -787,15 +862,16 @@ namespace FastMenu
             vlg.spacing = 3f;
             vlg.childForceExpandWidth = true;
             vlg.childForceExpandHeight = false;
-            menu.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            var hdr = CreateText(menu.transform, font, Loc.T($"ВЫБРАНО: {items.Count} ПРЕДМ.", $"SELECTED: {items.Count} ITEMS"), 10.5f,
+            var hdr = CreateText(menu.transform, font, Loc.T($"ВЫБРАНО: {items.Count} ПРЕДМ.", $"SELECTED: {items.Count} ITEMS"), 12f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.Center, TextGold);
             hdr.gameObject.AddComponent<LayoutElement>().preferredHeight = 20f;
 
+            int optionCount = 0;
             void AddOption(string label, Color textColor, Action action)
             {
-                var btn = CreateButton(menu.transform, font, label, 11.5f, BtnNormal, textColor, () =>
+                optionCount++;
+                var btn = CreateButton(menu.transform, font, label, 12f, BtnNormal, textColor, () =>
                 {
                     CloseContextMenu();
                     action();
@@ -814,8 +890,18 @@ namespace FastMenu
                 AddOption(Loc.T($"ОСМОТРЕТЬ ({unexamined.Count})", $"EXAMINE ({unexamined.Count})"), TextGold, () =>
                 {
                     foreach (var it in unexamined)
-                        invController.Examine(it, null);
-                    CustomDragState.OnRefreshRequested?.Invoke();
+                        invController.Examine(it, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                });
+            }
+
+            // 1b. Распаковать выделенные пачки патронов и лутбоксы
+            var unpackableGroup = items.Where(it => ReferenceEquals(it.Owner, invController) && (it is AmmoBox || CanUnpackLootContainer(it))).ToList();
+            if (unpackableGroup.Count > 0)
+            {
+                AddOption(Loc.T($"РАСПАКОВАТЬ ({unpackableGroup.Count})", $"UNPACK ({unpackableGroup.Count})"), TextGold, () =>
+                {
+                    CustomDragState.ClearSelection();
+                    _ = UnpackMultipleItemsAsync(invController, unpackableGroup);
                 });
             }
 
@@ -1012,6 +1098,24 @@ namespace FastMenu
                     });
                 }
             }
+
+            if (optionCount == 0)
+            {
+                CloseContextMenu();
+                return;
+            }
+            float menuH = 8f + 20f + 3f + optionCount * 25f + Math.Max(0, optionCount - 1) * 3f;
+            mrt.sizeDelta = new Vector2(230f, menuH);
+            float scaledH = menuH * sc.y;
+            float finalY = Mathf.Clamp(screenPos.y, scaledH + 8f, Math.Max(scaledH + 8f, Screen.height - 8f));
+            mrt.position = new Vector2(clampedX, finalY);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(mrt);
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[FastMenu] ShowMultiItemContextMenu error: {ex.Message}");
+                CloseContextMenu();
+            }
         }
 
         public static async System.Threading.Tasks.Task UnpackAmmoBoxAsync(InventoryController invController, AmmoBox box)
@@ -1047,6 +1151,60 @@ namespace FastMenu
             catch (Exception ex)
             {
                 FastMenuPlugin.Log.LogWarning($"[FastMenu] UnpackAmmoBoxAsync failed for {box.TemplateId}: {ex.Message}");
+            }
+            CustomDragState.OnRefreshRequested?.Invoke();
+        }
+
+        public static bool CanUnpackLootContainer(Item? item) =>
+            item != null && item is not AmmoBox &&
+            item.ItemInteractionButtons != null &&
+            item.ItemInteractionButtons.Contains(EItemInfoButton.Unpack);
+
+        public static async System.Threading.Tasks.Task UnpackRandomLootItemAsync(InventoryController invController, Item item, bool skipRefresh = false)
+        {
+            if (invController == null || item == null) return;
+            try
+            {
+                var uiCtx = EFT.UI.ItemUiContext.Instance;
+                if (uiCtx != null)
+                {
+                    var res = await uiCtx.UnpackItem(item);
+                    if (res != null && res.Failed)
+                        EFT.Communications.NotificationManager.DisplayWarningNotification(res.Error ?? Loc.T("Не удалось распаковать предмет", "Failed to unpack item"));
+                }
+                else if (CustomDragState.EftSession?.Profile != null)
+                {
+                    var res = await CustomDragState.EftSession.Unpack(item.Id, CustomDragState.EftSession.Profile.Id);
+                    if (res != null && res.Failed)
+                        EFT.Communications.NotificationManager.DisplayWarningNotification(res.Error ?? Loc.T("Не удалось распаковать предмет", "Failed to unpack item"));
+                }
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[FastMenu] UnpackRandomLootItemAsync failed for {item.TemplateId}: {ex.Message}");
+            }
+            if (!skipRefresh)
+                CustomDragState.OnRefreshRequested?.Invoke();
+        }
+
+        public static async System.Threading.Tasks.Task UnpackMultipleItemsAsync(InventoryController invController, List<Item> targets)
+        {
+            if (invController == null || targets == null || targets.Count == 0) return;
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                foreach (var it in targets)
+                {
+                    if (it == null) continue;
+                    if (it is AmmoBox ab)
+                        await UnpackAmmoBoxAsync(invController, ab);
+                    else if (CanUnpackLootContainer(it))
+                        await UnpackRandomLootItemAsync(invController, it, skipRefresh: true);
+                }
+            }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
             }
             CustomDragState.OnRefreshRequested?.Invoke();
         }
@@ -1110,7 +1268,7 @@ namespace FastMenu
             string text = $"<color=#E0C060><b>{title}</b></color>";
             if (!string.IsNullOrEmpty(body))
                 text += $"\n<color=#D8D4C8>{body}</color>";
-            var tmp = CreateText(tip.transform, font, text, 11.5f,
+            var tmp = CreateText(tip.transform, font, text, 12f,
                 new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.94f),
                 TextAlignmentOptions.TopLeft, TextBeige);
             tmp.enableWordWrapping = true;
@@ -1121,7 +1279,7 @@ namespace FastMenu
             tip.transform.SetAsLastSibling();
         }
 
-        public static void ShowTooltip(Transform canvasRoot, TMP_FontAsset? font, Item item, Vector2 screenPos, string? extraLine = null, bool hideWeightAndRagfair = false, bool singleUnitOffer = false, bool isBarter = false)
+        public static void ShowTooltip(Transform canvasRoot, TMP_FontAsset? font, Item item, Vector2 screenPos, string? extraLine = null, bool hideWeightAndRagfair = false, bool singleUnitOffer = false, bool isBarter = false, float fontSize = 14f)
         {
             HideTooltip();
             if (canvasRoot == null || item == null || CustomDragState.DraggedItem != null || CustomDragState.DraggedTraderItem != null || CustomDragState.DraggedBuildWeapon != null) return;
@@ -1173,7 +1331,7 @@ namespace FastMenu
                 if (!string.IsNullOrEmpty(tipWep.AmmoCaliber))
                     body += $"\n{Loc.T("Калибр:", "Caliber:")} <color=#E0C060>{tipWep.AmmoCaliber}</color>  |  {Loc.T("Скорострельность:", "Fire rate:")} {tipWep.Template?.bFirerate ?? 0} {Loc.T("выстр/мин", "rpm")}";
                 float moa = tipWep.GetTotalCenterOfImpact(true) * 34.3775f;
-                body += $"\n{Loc.T("Эргономика:", "Ergonomics:")} <color=#7CC850>{tipWep.ErgonomicsTotal:0.#}</color>  |  {Loc.T("Точность (MOA):", "Accuracy (MOA):")} <color=#E0C060>{moa:0.00}</color>  |  {Loc.T("Дальность:", "Sighting range:")} {tipWep.GetSightingRange():0} {Loc.T("м", "m")}";
+                body += $"\n{Loc.T("Эргономика:", "Ergonomics:")} <color=#7CC850>{tipWep.ErgonomicsTotal:0.#}</color>  |  {Loc.T("Точность (MOA):", "Accuracy (MOA):")} <color=#E0C060>{moa:0.00}</color>  |  {Loc.T("Дальность:", "Sighting range:")} {tipWep.GetSightingRange():0} {Loc.Eft("arena/Leaderboard/m")}";
                 float vertRecoil = (tipWep.Template?.RecoilForceUp ?? 0f) * (1f + tipWep.RecoilDelta);
                 float horizRecoil = tipWep.RecoilForceBack * (1f + tipWep.RecoilDelta);
                 body += Loc.T(
@@ -1211,7 +1369,7 @@ namespace FastMenu
                 if (tipAmmo != null)
                 {
                     body += $"\n{Loc.T("Урон:", "Damage:")} <color=#E0C060>{tipAmmo.Damage}</color>  |  {Loc.T("Бронепробитие:", "Penetration:")} <color=#7CC850>{tipAmmo.PenetrationPower}</color>";
-                    body += $"\n{Loc.T("Урон броне:", "Armor damage:")} {tipAmmo.ArmorDamage}%  |  {Loc.T("Скорость:", "Velocity:")} {tipAmmo.InitialSpeed:0} {Loc.T("м/с", "m/s")}";
+                    body += $"\n{Loc.T("Урон броне:", "Armor damage:")} {tipAmmo.ArmorDamage}%  |  {Loc.T("Скорость:", "Velocity:")} {tipAmmo.InitialSpeed:0} {Loc.Eft("m/s")}";
                     if (tipAmmo.FragmentationChance > 0f)
                         body += $"\n{Loc.T("Шанс фрагментации:", "Frag. chance:")} {tipAmmo.FragmentationChance * 100f:0}%";
                     if (tipAmmo.HeavyBleedingDelta > 0f || tipAmmo.LightBleedingDelta > 0f)
@@ -1265,8 +1423,10 @@ namespace FastMenu
                 body += $"\n<color=#E0C060>{extraLine}</color>";
             if (!string.IsNullOrEmpty(desc))
                 body += $"\n<color=#7E7A70>{desc}</color>";
+            if (ModItemSourceLookup.TryGetModName(item, out var modSourceName))
+                body += $"\n<color=#78B8D8>{Loc.T("Мод:", "Mod:")} {modSourceName}</color>";
 
-            var tipTmp = CreateText(tip.transform, font, body, 11f,
+            var tipTmp = CreateText(tip.transform, font, body, fontSize,
                 Vector2.zero, Vector2.one,
                 TextAlignmentOptions.TopLeft, TextBeige);
             tipTmp.enableWordWrapping = true;
@@ -1277,7 +1437,7 @@ namespace FastMenu
             const float padX = 20f;
             const float padY = 16f;
             const float minBoxW = 120f;
-            const float maxBoxW = 360f;
+            const float maxBoxW = 400f;
             Vector2 pref = tipTmp.GetPreferredValues(body, maxBoxW - padX, Mathf.Infinity);
             float boxW = Mathf.Clamp(Mathf.Ceil(pref.x) + padX, minBoxW, maxBoxW);
             Vector2 finalPref = tipTmp.GetPreferredValues(body, boxW - padX, Mathf.Infinity);
@@ -1288,7 +1448,7 @@ namespace FastMenu
             follow.UpdatePosition();
         }
 
-        public static void ShowRichTextTooltip(Transform canvasRoot, TMP_FontAsset? font, string body, float fontSize = 12f, float maxBoxW = 460f)
+        public static void ShowRichTextTooltip(Transform canvasRoot, TMP_FontAsset? font, string body, float fontSize = 14f, float maxBoxW = 460f)
         {
             HideTooltip();
             if (canvasRoot == null || string.IsNullOrEmpty(body) || CustomDragState.DraggedItem != null || CustomDragState.DraggedTraderItem != null || CustomDragState.DraggedBuildWeapon != null) return;
@@ -1332,12 +1492,19 @@ namespace FastMenu
                 var rt = GetComponent<RectTransform>();
                 if (rt == null) return;
                 Vector2 sc = GetCanvasScale(rt);
-                Vector3 pos = Input.mousePosition + new Vector3(16f * sc.x, -16f * sc.y, 0f);
+                float slotOff = Mathf.Max(14f, CustomDragState.CurrentStashCellSize * 0.5f);
+                float offX = slotOff * sc.x;
+                float offY = slotOff * sc.y;
                 float w = rt.sizeDelta.x * sc.x;
                 float h = rt.sizeDelta.y * sc.y;
-                pos.x = Mathf.Clamp(pos.x, 8f, Mathf.Max(8f, Screen.width - w - 8f));
-                pos.y = Mathf.Clamp(pos.y, h + 8f, Math.Max(h + 8f, Screen.height - 8f));
-                rt.position = pos;
+                Vector3 mouse = Input.mousePosition;
+                float x = (mouse.x + offX + w <= Screen.width - 8f)
+                    ? mouse.x + offX
+                    : Mathf.Max(8f, mouse.x - offX - w);
+                float y = (mouse.y - offY - h >= 8f)
+                    ? mouse.y - offY
+                    : Mathf.Min(Screen.height - 8f, mouse.y + offY + h);
+                rt.position = new Vector3(x, y, 0f);
             }
         }
 
@@ -1520,11 +1687,12 @@ namespace FastMenu
             bool examined = CustomDragState.InvController == null || CustomDragState.InvController.Examined(item);
             CustomDragState.BindItemIcon(iconImg, item);
 
-            var tileNameTmp = CreateText(tile.transform, font, examined ? Loc.ItemShortName(item) : Loc.T("Не изучено", "Not examined"), 9.5f,
+            var tileNameTmp = CreateText(tile.transform, font, examined ? Loc.ItemShortName(item) : Loc.T("Не изучено", "Not examined"), 12f,
                 new Vector2(0.05f, 0.70f), new Vector2(0.95f, 0.97f),
                 TextAlignmentOptions.TopRight, TextBeige);
             tileNameTmp.enableWordWrapping = false;
             tileNameTmp.overflowMode = TextOverflowModes.Ellipsis;
+            ApplyItemTextShadow(tileNameTmp, font);
 
             if (examined)
             {
@@ -1544,21 +1712,23 @@ namespace FastMenu
             bool hasDurability = examined && TryGetEffectiveDurability(item, out curDur, out maxDur);
             if (examined && item is Weapon wepTile)
             {
-                AttachWeaponDurabilityAndAmmo(tile.transform, font, CustomDragState.InvController, wepTile, 9f, !string.IsNullOrEmpty(bottomText));
+                AttachWeaponDurabilityAndAmmo(tile.transform, font, CustomDragState.InvController, wepTile, 12f, !string.IsNullOrEmpty(bottomText));
                 if (!string.IsNullOrEmpty(bottomText))
                 {
-                    CreateText(tile.transform, font, bottomText, 9.5f,
+                    var btTmp = CreateText(tile.transform, font, bottomText, 12f,
                         new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.28f),
                         TextAlignmentOptions.BottomRight, TextGold);
+                    ApplyItemTextShadow(btTmp, font);
                 }
             }
             else
             {
                 if (hasDurability && !string.IsNullOrEmpty(bottomText))
                 {
-                    CreateText(tile.transform, font, $"{curDur:0}/{maxDur:0}", 9f,
+                    var dTmp = CreateText(tile.transform, font, $"{curDur:0}/{maxDur:0}", 12f,
                         new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.46f),
                         TextAlignmentOptions.BottomRight, TextGold);
+                    ApplyItemTextShadow(dTmp, font);
                 }
                 else if (examined && !string.IsNullOrEmpty(bottomText))
                 {
@@ -1567,24 +1737,27 @@ namespace FastMenu
                     var keyTile = item.GetItemComponent<KeyComponent>();
                     if (medTile != null && medTile.MaxHpResource > 1f)
                     {
-                        CreateText(tile.transform, font, $"{medTile.HpResource:0}/{medTile.MaxHpResource:0}", 9f,
+                        var mTmp = CreateText(tile.transform, font, $"{medTile.HpResource:0}/{medTile.MaxHpResource:0}", 12f,
                             new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.46f),
                             TextAlignmentOptions.BottomRight, new Color(0.92f, 0.42f, 0.40f, 1f));
+                        ApplyItemTextShadow(mTmp, font);
                     }
                     else if (rkTile != null)
                     {
                         float maxRk = (item.Template as RepairKitTemplate)?.MaxRepairResource ?? 0f;
                         string rkStr = maxRk > 0f ? $"{rkTile.Resource:0}/{maxRk:0}" : $"{rkTile.Resource:0}";
-                        CreateText(tile.transform, font, rkStr, 9f,
+                        var rTmp = CreateText(tile.transform, font, rkStr, 12f,
                             new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.46f),
                             TextAlignmentOptions.BottomRight, TextGold);
+                        ApplyItemTextShadow(rTmp, font);
                     }
                     else if (keyTile?.Template != null && keyTile.Template.MaximumNumberOfUsage > 0)
                     {
                         int remUses = Math.Max(0, keyTile.Template.MaximumNumberOfUsage - keyTile.NumberOfUsages);
-                        CreateText(tile.transform, font, $"{remUses}/{keyTile.Template.MaximumNumberOfUsage}", 9f,
+                        var kTmp = CreateText(tile.transform, font, $"{remUses}/{keyTile.Template.MaximumNumberOfUsage}", 12f,
                             new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.46f),
                             TextAlignmentOptions.BottomRight, TextGold);
+                        ApplyItemTextShadow(kTmp, font);
                     }
                 }
 
@@ -1594,9 +1767,10 @@ namespace FastMenu
 
                 if (!string.IsNullOrEmpty(resolvedBottom))
                 {
-                    CreateText(tile.transform, font, resolvedBottom, 9.5f,
+                    var rbTmp = CreateText(tile.transform, font, resolvedBottom, 12f,
                         new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.28f),
                         TextAlignmentOptions.BottomRight, TextGold);
+                    ApplyItemTextShadow(rbTmp, font);
                 }
             }
 
@@ -1670,7 +1844,7 @@ namespace FastMenu
             if (!set.Remove(itemId))
                 set.Add(itemId);
             SaveMarkedForSale();
-            FastMenuUI.MarkNavScanDirty();
+            FastMenuUI.RefreshSellJunkBadgeNow();
             OnJunkMarksChanged?.Invoke();
         }
 
@@ -1680,6 +1854,7 @@ namespace FastMenu
             if (EnsureMarkedForSaleLoaded().Remove(itemId))
             {
                 SaveMarkedForSale();
+                FastMenuUI.RefreshSellJunkBadgeNow();
                 OnJunkMarksChanged?.Invoke();
             }
         }
@@ -1703,7 +1878,7 @@ namespace FastMenu
             bg.color = new Color(0.86f, 0.45f, 0.08f, 0.96f);
             bg.raycastTarget = false;
 
-            CreateText(badgeGo.transform, font, "₽", 10.5f, Vector2.zero, Vector2.one,
+            CreateText(badgeGo.transform, font, "₽", 12f, Vector2.zero, Vector2.one,
                 TextAlignmentOptions.Center, new Color(1f, 0.97f, 0.85f, 1f));
 
             var marker = parent.gameObject.AddComponent<JunkSaleMarkerBadge>();
@@ -1793,7 +1968,7 @@ namespace FastMenu
                 var shTmp = shGo.GetComponent<TextMeshProUGUI>();
                 if (font != null) shTmp.font = font;
                 shTmp.text = $"<b>{shortName}</b>";
-                shTmp.fontSize = 9.5f;
+                shTmp.fontSize = 12f;
                 shTmp.alignment = TextAlignmentOptions.TopLeft;
                 shTmp.color = tagShadowColor;
                 shTmp.enableWordWrapping = false;
@@ -1809,14 +1984,16 @@ namespace FastMenu
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
             var tmp = go.GetComponent<TextMeshProUGUI>();
-            if (font != null) tmp.font = font;
+            var resolvedFont = font ?? GetTarkovFont();
+            if (resolvedFont != null) tmp.font = resolvedFont;
             tmp.text = hasTag ? $"<b>{shortName}</b>" : shortName;
-            tmp.fontSize = hasTag ? 9.5f : 8.5f;
+            tmp.fontSize = 12f;
             tmp.alignment = TextAlignmentOptions.TopLeft;
             tmp.color = hasTag ? tagColor : TextBeige;
             tmp.enableWordWrapping = false;
             tmp.overflowMode = TextOverflowModes.Ellipsis;
             tmp.raycastTarget = false;
+            if (!hasTag) ApplyItemTextShadow(tmp, font);
         }
 
         public static string FormatMagazineCountText(InventoryController? invCtrl, Magazine mg)
@@ -2171,7 +2348,7 @@ namespace FastMenu
                     var rt = _tipGo.GetComponent<RectTransform>();
                     rt.pivot = new Vector2(0f, 1f);
                     _tipGo.GetComponent<Image>().raycastTarget = false;
-                    _tipTxt = CreateText(_tipGo.transform, Font, text, 10.5f,
+                    _tipTxt = CreateText(_tipGo.transform, Font, text, 12f,
                         Vector2.zero, Vector2.one, TextAlignmentOptions.TopLeft, TextBeige);
                     var trt = _tipTxt.GetComponent<RectTransform>();
                     trt.offsetMin = new Vector2(7f, 5f);
@@ -2228,7 +2405,7 @@ namespace FastMenu
 
             if (items.Count == 0)
             {
-                CreateText(host, font, "Эффекты: нет активных баффов и дебаффов", 9.5f,
+                CreateText(host, font, "Эффекты: нет активных баффов и дебаффов", 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, TextDim);
                 return;
             }
@@ -2241,7 +2418,7 @@ namespace FastMenu
                 var ple = pill.AddComponent<LayoutElement>();
                 ple.preferredHeight = 20f;
                 ple.preferredWidth = Mathf.Clamp(nameRu.Length * 6.5f + 16f, 64f, 165f);
-                CreateText(pill.transform, font, $"{code}: {nameRu}", 8.5f,
+                CreateText(pill.transform, font, $"{code}: {nameRu}", 12f,
                     new Vector2(0.04f, 0f), new Vector2(0.96f, 1f),
                     TextAlignmentOptions.Center, col);
             }
@@ -2283,8 +2460,9 @@ namespace FastMenu
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(2f, -2f);
             qBadge.GetComponent<Image>().raycastTarget = false;
-            var qTxt = CreateText(qBadge.transform, font, bindLbl, 9.5f,
+            var qTxt = CreateText(qBadge.transform, font, bindLbl, 12f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.Center, TextGold);
+            ApplyItemTextShadow(qTxt, font);
             qTxt.raycastTarget = false;
             rt.sizeDelta = new Vector2(Mathf.Max(15f, qTxt.preferredWidth + 6f), 14f);
         }
@@ -2601,9 +2779,10 @@ namespace FastMenu
             }
             if (!hasInside) return;
 
-            var lbl = CreateText(tile, font, Loc.T("Внутри предметы", "Contains items"), 8.5f,
+            var lbl = CreateText(tile, font, Loc.T("Внутри предметы", "Contains items"), 12f,
                 new Vector2(0.05f, 0.50f), new Vector2(0.95f, 0.72f),
                 TextAlignmentOptions.TopRight, new Color(0.90f, 0.74f, 0.28f, 1f));
+            ApplyItemTextShadow(lbl, font);
             lbl.enableWordWrapping = false;
             lbl.overflowMode = TextOverflowModes.Ellipsis;
         }
@@ -2770,7 +2949,7 @@ namespace FastMenu
         }
 
         public static void AttachWeaponDurabilityAndAmmo(Transform parent, TMP_FontAsset? font, InventoryController? invCtrl, Weapon wep,
-            float fontSize = 9.5f, bool shiftUpForBottomLine = false)
+            float fontSize = 12f, bool shiftUpForBottomLine = false)
         {
             if (parent == null || wep == null) return;
             var (durText, ammoText) = GetWeaponCornerTexts(invCtrl, wep);
@@ -2783,6 +2962,7 @@ namespace FastMenu
                     new Vector2(0.05f, yMin), new Vector2(0.58f, yMax),
                     TextAlignmentOptions.BottomLeft, TextGold);
                 dTmp.enableWordWrapping = false;
+                ApplyItemTextShadow(dTmp, font);
                 if (wep.SpawnedInSession)
                     dTmp.rectTransform.offsetMin = new Vector2(16f, 0f);
             }
@@ -2793,6 +2973,7 @@ namespace FastMenu
                     new Vector2(0.45f, yMin), new Vector2(0.95f, yMax),
                     TextAlignmentOptions.BottomRight, TextGold);
                 aTmp.enableWordWrapping = false;
+                ApplyItemTextShadow(aTmp, font);
             }
         }
 
@@ -2802,6 +2983,8 @@ namespace FastMenu
             if (item == null) return null;
             if (item is Magazine mg)
                 return (FormatMagazineCountText(invCtrl, mg), TextGold);
+            if (item is AmmoBox ab)
+                return ($"{ab.Count}/{ab.MaxCount}", TextGold);
             var med = item.GetItemComponent<MedKitComponent>();
             if (med != null && med.MaxHpResource > 1f)
                 return ($"{med.HpResource:0}/{med.MaxHpResource:0}", new Color(0.92f, 0.42f, 0.40f, 1f));
@@ -2890,7 +3073,7 @@ namespace FastMenu
             catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"[FastMenu] UseItem error: {ex.Message}"); }
         }
 
-        public static void AttachArmorClassBadge(Transform tile, Item? item, TMP_FontAsset? font, float fontSize = 11f)
+        public static void AttachArmorClassBadge(Transform tile, Item? item, TMP_FontAsset? font, float fontSize = 12f)
         {
             int armorCls = GetEffectiveArmorClass(item);
             if (armorCls <= 0 || tile == null) return;
@@ -2905,8 +3088,34 @@ namespace FastMenu
             var txt = CreateText(bg.transform, font, armorCls.ToString(), fontSize,
                 Vector2.zero, Vector2.one,
                 TextAlignmentOptions.Center, new Color(0.45f, 0.85f, 1f, 1f));
+            ApplyItemTextShadow(txt, font);
             txt.fontStyle = FontStyles.Bold;
             txt.raycastTarget = false;
+        }
+
+        public static float RigGridGapPx = 3f;
+
+        public static string GetRigGridLayoutModeName() => "Авто (Оригинал=Единый / Мод=Квадрат)";
+
+        public static void AttachCrispRectBorder(Transform parent, Color color, float thickness = 1f)
+        {
+            void Edge(string name, Vector2 aMin, Vector2 aMax, Vector2 oMin, Vector2 oMax)
+            {
+                var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+                go.transform.SetParent(parent, false);
+                var rt = go.GetComponent<RectTransform>();
+                rt.anchorMin = aMin;
+                rt.anchorMax = aMax;
+                rt.offsetMin = oMin;
+                rt.offsetMax = oMax;
+                var im = go.GetComponent<Image>();
+                im.color = color;
+                im.raycastTarget = false;
+            }
+            Edge("BTop", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -thickness), Vector2.zero);
+            Edge("BBottom", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, thickness));
+            Edge("BLeft", new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(thickness, 0f));
+            Edge("BRight", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-thickness, 0f), Vector2.zero);
         }
 
         private static readonly Dictionary<string, List<(int Index, float CellX, float CellY)>> _origGridLayoutCache = new();
@@ -2918,6 +3127,11 @@ namespace FastMenu
             totalH = 0f;
             if (container?.Grids == null || container.Grids.Length == 0)
                 return new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
+
+            float effectiveGap = Mathf.Max(0f, RigGridGapPx);
+
+            if (ModItemSourceLookup.TryGetModName(container, out _))
+                return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, effectiveGap, out totalW, out totalH);
 
             string tplId = container.StringTemplateId;
             if (container.Grids.Length > 1 && !string.IsNullOrEmpty(tplId) && !_origGridLayoutCache.ContainsKey(tplId))
@@ -2992,21 +3206,53 @@ namespace FastMenu
 
             if (!string.IsNullOrEmpty(tplId) && _origGridLayoutCache.TryGetValue(tplId, out var origLayout) && origLayout.Count == container.Grids.Length)
             {
-                float minGap = Math.Max(2f, gap);
-                float step = cellSize + minGap;
                 var res = new List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)>();
-                foreach (var (idx, cx, cy) in origLayout)
+                // Group original BSG grids by visual row (cy), sort left-to-right, and apply uniform effectiveGap
+                var rows = new List<List<(int idx, float cx, float cy)>>();
+                foreach (var entry in origLayout.OrderBy(e => e.CellY).ThenBy(e => e.CellX))
                 {
-                    var g = container.Grids[idx];
-                    if (g == null) continue;
-                    float x = Mathf.Round(cx * 2f) * 0.5f * step;
-                    float y = Mathf.Round(cy * 2f) * 0.5f * step;
-                    float w = g.GridWidth * cellSize;
-                    float h = g.GridHeight * cellSize;
-                    res.Add((g, x, y, w, h));
-                    totalW = Math.Max(totalW, x + w);
-                    totalH = Math.Max(totalH, y + h);
+                    var targetRow = rows.FirstOrDefault(r => Math.Abs(r[0].cy - entry.CellY) < 0.35f);
+                    if (targetRow == null)
+                    {
+                        targetRow = new List<(int, float, float)>();
+                        rows.Add(targetRow);
+                    }
+                    targetRow.Add((entry.Index, entry.CellX, entry.CellY));
                 }
+
+                float curY = 0f;
+                var rowEntries = new List<(List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> Items, float RowW)>();
+                float maxRowW = 0f;
+                foreach (var r in rows)
+                {
+                    r.Sort((a, b) => a.cx.CompareTo(b.cx));
+                    float curX = 0f;
+                    float rowH = 0f;
+                    var itemsInRow = new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
+                    foreach (var (idx, _, _) in r)
+                    {
+                        var g = container.Grids[idx];
+                        if (g == null) continue;
+                        float w = Math.Max(1, g.GridWidth) * cellSize;
+                        float h = Math.Max(1, g.GridHeight) * cellSize;
+                        itemsInRow.Add((g, curX, curY, w, h));
+                        curX += w + effectiveGap;
+                        rowH = Math.Max(rowH, h);
+                    }
+                    float rowW = itemsInRow.Count > 0 ? curX - effectiveGap : 0f;
+                    maxRowW = Math.Max(maxRowW, rowW);
+                    rowEntries.Add((itemsInRow, rowW));
+                    totalH = Math.Max(totalH, curY + rowH);
+                    curY += rowH + effectiveGap;
+                }
+                totalW = maxRowW;
+                foreach (var (itemsInRow, rowW) in rowEntries)
+                {
+                    float offsetX = Mathf.Round((maxRowW - rowW) * 0.5f);
+                    foreach (var it in itemsInRow)
+                        res.Add((it.Grid, it.X + offsetX, it.Y, it.W, it.H));
+                }
+
                 bool anyOverlap = false;
                 for (int i = 0; i < res.Count && !anyOverlap; i++)
                 {
@@ -3020,10 +3266,10 @@ namespace FastMenu
                 if (res.Count > 0 && !anyOverlap) return res;
             }
 
-            return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, gap, out totalW, out totalH);
+            return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, effectiveGap, out totalW, out totalH);
         }
 
-        public static List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> PackSubGridsSquare(
+        public static List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> PackSubGridsSequentialRows(
             EFT.InventoryLogic.Grid[]? grids, float cellSize, float maxAllowedWidth, float gap, out float totalW, out float totalH)
         {
             var result = new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
@@ -3031,68 +3277,81 @@ namespace FastMenu
             totalH = 0f;
             if (grids == null || grids.Length == 0) return result;
 
+            float curX = 0f;
+            float curY = 0f;
+            float rowH = 0f;
+            float effMaxW = Math.Max(cellSize * 2f, maxAllowedWidth);
+            var rowList = new List<(List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> Items, float RowW)>();
+            var curRow = new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
+
+            foreach (var g in grids)
+            {
+                if (g == null) continue;
+                float w = Math.Max(1, g.GridWidth) * cellSize;
+                float h = Math.Max(1, g.GridHeight) * cellSize;
+
+                if (curX > 0.1f && curX + w > effMaxW + 0.5f)
+                {
+                    float rw = curX - gap;
+                    totalW = Math.Max(totalW, rw);
+                    rowList.Add((curRow, rw));
+                    curRow = new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
+                    curX = 0f;
+                    curY += rowH + gap;
+                    rowH = 0f;
+                }
+
+                curRow.Add((g, curX, curY, w, h));
+                totalH = Math.Max(totalH, curY + h);
+                curX += w + gap;
+                rowH = Math.Max(rowH, h);
+            }
+            if (curRow.Count > 0)
+            {
+                float rw = curX - gap;
+                totalW = Math.Max(totalW, rw);
+                rowList.Add((curRow, rw));
+            }
+            foreach (var (itemsInRow, rw) in rowList)
+            {
+                float offsetX = Mathf.Round((totalW - rw) * 0.5f);
+                foreach (var it in itemsInRow)
+                    result.Add((it.Grid, it.X + offsetX, it.Y, it.W, it.H));
+            }
+            return result;
+        }
+
+        public static List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> PackSubGridsSquare(
+            EFT.InventoryLogic.Grid[]? grids, float cellSize, float maxAllowedWidth, float gap, out float totalW, out float totalH)
+        {
+            totalW = 0f;
+            totalH = 0f;
+            if (grids == null || grids.Length == 0)
+                return new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
+
             var valid = grids.Where(g => g != null).ToList();
-            if (valid.Count == 0) return result;
+            if (valid.Count == 0)
+                return new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
 
             float step = cellSize + gap;
             int totalCells = valid.Sum(g => Math.Max(1, g.GridWidth) * Math.Max(1, g.GridHeight));
             int maxSingleCols = valid.Max(g => Math.Max(1, g.GridWidth));
             int maxAllowedCols = Math.Max(maxSingleCols, Mathf.FloorToInt((maxAllowedWidth + gap) / step));
             int targetCols = Math.Clamp(Math.Max(maxSingleCols, Mathf.CeilToInt(Mathf.Sqrt(totalCells))), maxSingleCols, maxAllowedCols);
+            float targetWidth = Math.Min(maxAllowedWidth, targetCols * cellSize + Math.Max(0, targetCols - 1) * gap);
 
-            // Sort largest/tallest grids first so smaller grids fill remaining gaps tightly into a square
+            // Group same-height grids together (tallest/largest first) so rows pack cleanly with uniform gap & symmetry
             var ordered = valid
-                .OrderByDescending(g => Math.Max(1, g.GridWidth) * Math.Max(1, g.GridHeight))
-                .ThenByDescending(g => g.GridHeight)
-                .ToList();
+                .OrderByDescending(g => Math.Max(1, g.GridHeight))
+                .ThenByDescending(g => Math.Max(1, g.GridWidth))
+                .ToArray();
 
-            const int MaxRows = 64;
-            bool[,] occ = new bool[targetCols, MaxRows];
-
-            foreach (var g in ordered)
-            {
-                int gwCols = Math.Max(1, g.GridWidth);
-                int ghRows = Math.Max(1, g.GridHeight);
-                int placedX = 0, placedY = 0;
-                bool found = false;
-
-                for (int y = 0; y <= MaxRows - ghRows && !found; y++)
-                {
-                    for (int x = 0; x <= targetCols - gwCols; x++)
-                    {
-                        bool free = true;
-                        for (int dy = 0; dy < ghRows && free; dy++)
-                            for (int dx = 0; dx < gwCols && free; dx++)
-                                if (occ[x + dx, y + dy]) free = false;
-
-                        if (free)
-                        {
-                            placedX = x;
-                            placedY = y;
-                            found = true;
-                            for (int dy = 0; dy < ghRows; dy++)
-                                for (int dx = 0; dx < gwCols; dx++)
-                                    occ[x + dx, y + dy] = true;
-                            break;
-                        }
-                    }
-                }
-
-                float px = placedX * step;
-                float py = placedY * step;
-                float pw = gwCols * cellSize;
-                float ph = ghRows * cellSize;
-                result.Add((g, px, py, pw, ph));
-                totalW = Mathf.Max(totalW, px + pw);
-                totalH = Mathf.Max(totalH, py + ph);
-            }
-            return result;
+            return PackSubGridsSequentialRows(ordered, cellSize, targetWidth, gap, out totalW, out totalH);
         }
 
         private static GameObject? _sharedItemPreviewGo;
         private static EFT.UI.WeaponModding.WeaponPreview? _sharedItemPreview;
         private static RenderTexture? _sharedItemPreviewRt;
-        private static Material? _sharedUnlitMat;
         internal static GameObject? _activeFullscreen3D;
 
         public static GameObject? OpenFullscreenItem3D(Item item, Transform canvasRoot, TMP_FontAsset? font, string? statsText = null)
@@ -3280,7 +3539,7 @@ namespace FastMenu
                 new Vector2(0.40f, 0.48f), new Vector2(0.60f, 0.52f),
                 new Color(0.08f, 0.09f, 0.10f, 0.95f), BorderOlive);
             var loaderFill = CreateRect("Fill", loaderGo.transform, new Vector2(0f, 0f), new Vector2(0.2f, 0.22f), TextGold);
-            CreateText(loaderGo.transform, font, "Загрузка 3D-модели...", 11f,
+            CreateText(loaderGo.transform, font, "Загрузка 3D-модели...", 12f,
                 new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.95f), TextAlignmentOptions.Center, TextBeige);
             loaderGo.SetActive(false);
 
@@ -3311,7 +3570,6 @@ namespace FastMenu
         public GameObject? RootPanel;
         public GameObject? WpGo;
         public int WpLayer = -1;
-        public List<(Light L, int OrigMask)>? DimmedSceneLights;
         public bool WaitForOnFinished;
         public bool ModelLoaded;
         private float _elapsed;
@@ -3378,14 +3636,6 @@ namespace FastMenu
             {
                 Destroy(WpGo);
                 WpGo = null;
-            }
-            if (DimmedSceneLights != null)
-            {
-                foreach (var (l, mask) in DimmedSceneLights)
-                {
-                    if (l != null) l.cullingMask = mask;
-                }
-                DimmedSceneLights.Clear();
             }
             if (SuspendedPreviews != null)
             {
@@ -3591,7 +3841,7 @@ namespace FastMenu
             var loaderGo = FastMenuWidgets.CreatePanel("LoaderChar3D", parent,
                 new Vector2(0.25f, 0.46f), new Vector2(0.75f, 0.54f),
                 new Color(0.08f, 0.09f, 0.10f, 0.95f), FastMenuWidgets.BorderOlive);
-            FastMenuWidgets.CreateText(loaderGo.transform, font, "Загрузка 3D-модели...", 11f,
+            FastMenuWidgets.CreateText(loaderGo.transform, font, "Загрузка 3D-модели...", 12f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
             var cts = new System.Threading.CancellationTokenSource();
@@ -3992,7 +4242,9 @@ namespace FastMenu
             Action onAllClicked,
             Action<EFT.Trading.Trader> onTraderClicked,
             Func<EFT.Trading.Trader, string>? getDisplayName = null,
-            Action? onLoyaltyChanged = null)
+            Action? onLoyaltyChanged = null,
+            bool compactCardInfo = false,
+            Func<EFT.Trading.Trader, bool>? hasStarBadge = null)
         {
             var handle = new TraderColumnHandle();
             if (listHost == null) return handle;
@@ -4012,7 +4264,7 @@ namespace FastMenu
             aOutl.effectDistance = new Vector2(1f, -1f);
             handle.Outlines["__ALL__"] = aOutl;
 
-            CreateText(allCard.transform, font, allLabel, 11.5f,
+            CreateText(allCard.transform, font, allLabel, 12f,
                 new Vector2(0.02f, 0f), new Vector2(0.98f, 1f),
                 TextAlignmentOptions.Center, TextGold);
             allCard.GetComponent<Button>().onClick.AddListener(() => onAllClicked?.Invoke());
@@ -4050,18 +4302,31 @@ namespace FastMenu
                 _ = trader.GetAndAssignAvatar(avatarImg, System.Threading.CancellationToken.None);
 
                 // Top-left: money remaining; Top-right: reputation remaining; Bottom-right: level remaining; Bottom-center: name
-                var (needSales, needLvl, needRep) = GetNextTraderLoyaltyRequirements(trader);
-                var salesLbl = CreateShadowedText(card.transform, font, needSales > 0 ? FormatTraderSalesRemaining(needSales) : "", 13.5f,
-                    new Vector2(0.03f, 0.74f), new Vector2(0.64f, 0.97f),
-                    TextAlignmentOptions.TopLeft, new Color(0.98f, 0.80f, 0.28f, 1f));
+                ShadowedText? salesLbl = null;
+                ShadowedText? repLbl = null;
+                ShadowedText? lvlLbl = null;
+                if (!compactCardInfo)
+                {
+                    var (needSales, needLvl, needRep) = GetNextTraderLoyaltyRequirements(trader);
+                    salesLbl = CreateShadowedText(card.transform, font, needSales > 0 ? FormatTraderSalesRemaining(needSales) : "", 13.5f,
+                        new Vector2(0.03f, 0.74f), new Vector2(0.64f, 0.97f),
+                        TextAlignmentOptions.TopLeft, new Color(0.98f, 0.80f, 0.28f, 1f));
 
-                var repLbl = CreateShadowedText(card.transform, font, FormatTraderStandingRemaining(trader, needRep), 13.5f,
-                    new Vector2(0.54f, 0.74f), new Vector2(0.97f, 0.97f),
-                    TextAlignmentOptions.TopRight, new Color(0.98f, 0.80f, 0.28f, 1f));
+                    repLbl = CreateShadowedText(card.transform, font, FormatTraderStandingRemaining(trader, needRep), 13.5f,
+                        new Vector2(0.54f, 0.74f), new Vector2(0.97f, 0.97f),
+                        TextAlignmentOptions.TopRight, new Color(0.98f, 0.80f, 0.28f, 1f));
 
-                var lvlLbl = CreateShadowedText(card.transform, font, needLvl > 0 ? $"Ур.{needLvl}" : "", 13.5f,
-                    new Vector2(0.58f, 0.02f), new Vector2(0.97f, 0.25f),
-                    TextAlignmentOptions.BottomRight, new Color(0.75f, 0.88f, 0.98f, 1f));
+                    lvlLbl = CreateShadowedText(card.transform, font, needLvl > 0 ? $"Ур.{needLvl}" : "", 13.5f,
+                        new Vector2(0.58f, 0.02f), new Vector2(0.97f, 0.25f),
+                        TextAlignmentOptions.BottomRight, new Color(0.75f, 0.88f, 0.98f, 1f));
+                }
+
+                if (hasStarBadge != null && hasStarBadge(trader))
+                {
+                    CreateShadowedText(card.transform, font, "★", 18f,
+                        new Vector2(0.68f, 0.72f), new Vector2(0.96f, 0.98f),
+                        TextAlignmentOptions.TopRight, new Color(1f, 0.84f, 0.22f, 1f));
+                }
 
                 // Bottom-center: white name with real black shadow, no background strip
                 string dispName = getDisplayName != null ? getDisplayName(trader) : trader.LocalizedName;
@@ -4069,9 +4334,10 @@ namespace FastMenu
                     new Vector2(0.03f, 0.02f), new Vector2(0.97f, 0.26f),
                     TextAlignmentOptions.Bottom, Color.white, TextOverflowModes.Ellipsis);
 
-                handle.Cards.Add((trader, salesLbl, lvlLbl, repLbl));
+                if (salesLbl != null && lvlLbl != null && repLbl != null)
+                    handle.Cards.Add((trader, salesLbl, lvlLbl, repLbl));
 
-                if (trader.Info != null)
+                if (!compactCardInfo && trader.Info != null)
                 {
                     Action onChanged = () => handle.RefreshStatus();
                     Action onLoyalty = () =>
@@ -4088,9 +4354,12 @@ namespace FastMenu
                 var captured = trader;
                 card.GetComponent<Button>().onClick.AddListener(() => onTraderClicked?.Invoke(captured));
 
-                var hoverTip = card.AddComponent<TraderCardHoverTooltip>();
-                hoverTip.Trader = captured;
-                hoverTip.Font = font;
+                if (!compactCardInfo)
+                {
+                    var hoverTip = card.AddComponent<TraderCardHoverTooltip>();
+                    hoverTip.Trader = captured;
+                    hoverTip.Font = font;
+                }
             }
 
             return handle;
@@ -4163,7 +4432,7 @@ namespace FastMenu
                 $"<color=#9E9888>{Loc.T("Текущее отношение:", "Current standing:")}</color>  <b>[{FormatLoyaltyRoman(curLl)}]</b>   " +
                 $"<color=#C8C2B0>LVL {curLvl}</color>   " +
                 $"<color=#C8C2B0>{Loc.T("Реп.", "Rep.")} {curRep.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}</color>   " +
-                $"<color=#C8C2B0>{curSym} {FormatSalesCompact(curSales)} ({Loc.T("потр.", "spent")})</color>";
+                $"<color=#C8C2B0>{curSym} {FormatSalesCompact(curSales)} ({Loc.Eft("Spent short")})</color>";
 
             var levels = trader.Settings?.LoyaltyLevels;
             if (levels == null || curLl >= trader.MaxLoyaltyLevel || curLl < 0 || curLl >= levels.Length)

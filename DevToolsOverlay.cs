@@ -242,8 +242,7 @@ namespace FastMenu
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _canvas.sortingOrder = 32500;
             var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            FastMenuWidgets.ApplyAdaptiveCanvasScale(scaler);
             gameObject.AddComponent<GraphicRaycaster>();
 
             // Полупрозрачное окно, которое можно двигать за шапку и закрыть крестиком
@@ -413,7 +412,7 @@ namespace FastMenu
             stbrt.offsetMin = Vector2.zero;
             stbrt.offsetMax = Vector2.zero;
 
-            var allMaxBtn = FastMenuWidgets.CreateButton(skillsHdrRow.transform, _font, "Все: 51", 11.5f,
+            var allMaxBtn = FastMenuWidgets.CreateButton(skillsHdrRow.transform, _font, "Все: 51", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, MaxAllSkills);
             var amrt = allMaxBtn.GetComponent<RectTransform>();
             amrt.anchorMin = new Vector2(0.74f, 0.04f);
@@ -468,9 +467,9 @@ namespace FastMenu
             hlgStress.childControlHeight = true;
             hlgStress.childForceExpandWidth = true;
 
-            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Забить профиль (кейсы+квесты)", 11.5f,
+            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Забить профиль (кейсы+квесты)", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, SeedHeavyProfileStressTest);
-            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Бенчмарк лагов (мс + GC)", 11.5f,
+            FastMenuWidgets.CreateButton(stressRow.transform, _font, "Бенчмарк лагов (мс + GC)", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, RunMenuLagBenchmark);
 
             _menuProfCheckLbl = AddToggleRow(body, "Профайлер Update() в лог", () =>
@@ -480,6 +479,144 @@ namespace FastMenu
                 SetStatus(FastMenuUI.EnableMenuProfiler
                     ? "Профайлер меню ВКЛ (смотри BepInEx/LogOutput.log)"
                     : "Профайлер меню ВЫКЛ");
+            });
+
+            var scaleRow = FastMenuWidgets.CreateRect("UiScalePreviewRow", body, Vector2.zero, Vector2.one, Color.clear);
+            scaleRow.AddComponent<LayoutElement>().preferredHeight = 32f;
+            var hlgScale = scaleRow.AddComponent<HorizontalLayoutGroup>();
+            hlgScale.spacing = 4f;
+            hlgScale.childControlWidth = true;
+            hlgScale.childControlHeight = true;
+            hlgScale.childForceExpandWidth = true;
+
+            void ApplySimulatedMonitor(float simW, float simH, string title, bool shrinkAllSides = false)
+            {
+                var oldSim = GameObject.Find("DevMonitorSimBars");
+                if (oldSim != null) Destroy(oldSim);
+
+                Vector2 aMin = Vector2.zero;
+                Vector2 aMax = Vector2.one;
+
+                float scrW = Math.Max(1f, Screen.width);
+                float scrH = Math.Max(1f, Screen.height);
+                float scrAspect = scrW / scrH;
+                float simAspect = simW / Math.Max(1f, simH);
+
+                if (shrinkAllSides)
+                {
+                    float rx = Mathf.Clamp(simW / scrW, 0.35f, 1f);
+                    float ry = Mathf.Clamp(simH / scrH, 0.35f, 1f);
+                    aMin = new Vector2((1f - rx) * 0.5f, (1f - ry) * 0.5f);
+                    aMax = new Vector2(1f - (1f - rx) * 0.5f, 1f - (1f - ry) * 0.5f);
+                }
+                else if (simAspect > scrAspect + 0.01f)
+                {
+                    float keepH = Mathf.Clamp(scrAspect / simAspect, 0.25f, 1f);
+                    float padY = (1f - keepH) * 0.5f;
+                    aMin = new Vector2(0f, padY);
+                    aMax = new Vector2(1f, 1f - padY);
+                }
+                else if (simAspect < scrAspect - 0.01f)
+                {
+                    float keepW = Mathf.Clamp(simAspect / scrAspect, 0.25f, 1f);
+                    float padX = (1f - keepW) * 0.5f;
+                    aMin = new Vector2(padX, 0f);
+                    aMax = new Vector2(1f - padX, 1f);
+                }
+
+                FastMenuUI.SetDevViewportBounds(aMin, aMax);
+
+                foreach (var sc in Resources.FindObjectsOfTypeAll<CanvasScaler>())
+                {
+                    if (sc == null || sc.gameObject == null || !sc.gameObject.scene.IsValid()) continue;
+                    sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                    sc.referenceResolution = new Vector2(simW, simH);
+                    sc.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+                }
+
+                if (aMin != Vector2.zero || aMax != Vector2.one)
+                {
+                    var barsGo = new GameObject("DevMonitorSimBars", typeof(Canvas));
+                    DontDestroyOnLoad(barsGo);
+                    var bc = barsGo.GetComponent<Canvas>();
+                    bc.renderMode = RenderMode.ScreenSpaceOverlay;
+                    bc.sortingOrder = 32500;
+
+                    void AddBar(string name, Vector2 min, Vector2 max)
+                    {
+                        if (max.x <= min.x || max.y <= min.y) return;
+                        var b = FastMenuWidgets.CreateRect(name, barsGo.transform, min, max, Color.black);
+                        var img = b.GetComponent<Image>();
+                        if (img != null) img.raycastTarget = false;
+                    }
+                    AddBar("TopBar", new Vector2(0f, aMax.y), new Vector2(1f, 1f));
+                    AddBar("BottomBar", new Vector2(0f, 0f), new Vector2(1f, aMin.y));
+                    AddBar("LeftBar", new Vector2(0f, aMin.y), new Vector2(aMin.x, aMax.y));
+                    AddBar("RightBar", new Vector2(aMax.x, aMin.y), new Vector2(1f, aMax.y));
+                }
+
+                SetStatus($"Имитация экрана: {title} ({simW:0}x{simH:0})");
+            }
+
+            FastMenuWidgets.CreateButton(scaleRow.transform, _font, "16:9 (Норма)", 12f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => ApplySimulatedMonitor(1920f, 1080f, "16:9 Норма"));
+            FastMenuWidgets.CreateButton(scaleRow.transform, _font, "21:9 (Полосы)", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => ApplySimulatedMonitor(2560f, 1080f, "21:9 Ультраширокий"));
+            FastMenuWidgets.CreateButton(scaleRow.transform, _font, "4:3 (Полосы)", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => ApplySimulatedMonitor(1440f, 1080f, "4:3 Квадратный"));
+            FastMenuWidgets.CreateButton(scaleRow.transform, _font, "720p (Рамка)", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => ApplySimulatedMonitor(1280f, 720f, "720p Малый", shrinkAllSides: true));
+
+            // --- 3.5 РАСКЛАДКА КАРМАНОВ РАЗГРУЗОК И СУМОК ---
+            AddSectionHeader(body, "РАСКЛАДКА КАРМАНОВ РАЗГРУЗОК / СУМОК");
+            var rigRow = FastMenuWidgets.CreateRect("RigLayoutRow", body, Vector2.zero, Vector2.one, Color.clear);
+            rigRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+            var rhlg = rigRow.AddComponent<HorizontalLayoutGroup>();
+            rhlg.spacing = 6f;
+            rhlg.childControlWidth = true;
+            rhlg.childControlHeight = true;
+            rhlg.childForceExpandWidth = false;
+            rhlg.childForceExpandHeight = true;
+
+            var rigModeBtn = FastMenuWidgets.CreateButton(rigRow.transform, _font,
+                $"Режим раскладки: {FastMenuWidgets.GetRigGridLayoutModeName()}", 12.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
+                {
+                    string modeName = FastMenuWidgets.GetRigGridLayoutModeName();
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    CustomInspectWindow.RefreshAllOpen();
+                    SetStatus($"Раскладка разгрузок: {modeName} (отступ {FastMenuWidgets.RigGridGapPx:0}px)");
+                });
+            var rble = rigModeBtn.gameObject.AddComponent<LayoutElement>();
+            rble.flexibleWidth = 1f;
+
+            var gapInput = FastMenuWidgets.CreateInputField(rigRow.transform, _font, ((int)FastMenuWidgets.RigGridGapPx).ToString(), 12.5f,
+                Vector2.zero, Vector2.one);
+            gapInput.contentType = TMP_InputField.ContentType.IntegerNumber;
+            gapInput.SetTextWithoutNotify(((int)FastMenuWidgets.RigGridGapPx).ToString());
+            if (gapInput.textComponent != null)
+            {
+                gapInput.textComponent.alignment = TextAlignmentOptions.Center;
+                gapInput.textComponent.color = FastMenuWidgets.TextGold;
+            }
+            var gile = gapInput.gameObject.AddComponent<LayoutElement>();
+            gile.preferredWidth = 64f;
+            gile.minWidth = 64f;
+            gapInput.onEndEdit.AddListener(val =>
+            {
+                if (int.TryParse(val, out int px))
+                {
+                    px = Mathf.Clamp(px, 0, 32);
+                    FastMenuWidgets.RigGridGapPx = px;
+                    gapInput.SetTextWithoutNotify(px.ToString());
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    CustomInspectWindow.RefreshAllOpen();
+                    SetStatus($"Расстояние между кусочками: {px} px");
+                }
+                else
+                {
+                    gapInput.SetTextWithoutNotify(((int)FastMenuWidgets.RigGridGapPx).ToString());
+                }
             });
 
             // --- 4. ЗАДАЧИ ВЫБРАННОГО КВЕСТА ---
@@ -500,7 +637,7 @@ namespace FastMenu
             qcsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             // Статусная строка внизу окна
-            _statusLbl = FastMenuWidgets.CreateText(_windowGo.transform, _font, "Готово.", 11.5f,
+            _statusLbl = FastMenuWidgets.CreateText(_windowGo.transform, _font, "Готово.", 12f,
                 new Vector2(0.03f, 0.012f), new Vector2(0.97f, 0.062f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -1029,7 +1166,7 @@ namespace FastMenu
                     new Color(0.09f, 0.10f, 0.12f, 0.78f));
                 row.AddComponent<LayoutElement>().preferredHeight = 26f;
 
-                var lbl = FastMenuWidgets.CreateText(row.transform, _font, $"{skName}  <color=#E0C060>(Ур. {sk.Level})</color>", 11.5f,
+                var lbl = FastMenuWidgets.CreateText(row.transform, _font, $"{skName}  <color=#E0C060>(Ур. {sk.Level})</color>", 12f,
                     new Vector2(0.02f, 0f), new Vector2(0.60f, 1f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 lbl.enableWordWrapping = false;
@@ -1037,7 +1174,7 @@ namespace FastMenu
 
                 void AddStepBtn(string btnText, float xMin, float xMax, int targetDelta, bool isMax)
                 {
-                    var b = FastMenuWidgets.CreateButton(row.transform, _font, btnText, 10.5f,
+                    var b = FastMenuWidgets.CreateButton(row.transform, _font, btnText, 12f,
                         FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                         {
                             int nextLv = isMax ? 51 : Math.Clamp(capturedSk.Level + targetDelta, 0, 51);
