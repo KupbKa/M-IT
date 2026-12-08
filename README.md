@@ -179,3 +179,5 @@ Please attach your <code>BepInEx/LogOutput.log</code> when opening a GitHub Issu
 
 - **Creator:** KupbKa (Kirill Trofimov) — <a href="https://boosty.to/kupbka/donate?forPost=12818293"><img src="https://raw.githubusercontent.com/KupbKa/M-IT/main/Resources/boosty.png" width="20" height="20" align="absmiddle" alt="Boosty" /> Support on Boosty</a>
 - **Ideas & Testing:** Zarublyu, ZIKE, Vindan, AlfaMIM, Fallen777, HandGrade
+
+*If you enjoy M&IT and want to support further development, any support on [Boosty](https://boosty.to/kupbka/donate?forPost=12818293) is greatly appreciated.*
