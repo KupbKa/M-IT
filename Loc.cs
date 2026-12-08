@@ -384,6 +384,34 @@ namespace FastMenu
             return string.IsNullOrEmpty(loc.LocalizedName) ? loc.Name : loc.LocalizedName;
         }
 
+        public static string QuestLocationName(string? locId)
+        {
+            if (string.IsNullOrEmpty(locId)) return "";
+            if (string.Equals(locId, "any", StringComparison.OrdinalIgnoreCase))
+                return IsRu ? "Любая" : "Any";
+            try
+            {
+                var locs = CustomDragState.EftSession?.LocationSettings?.locations?.Values;
+                if (locs != null)
+                {
+                    foreach (var l in locs)
+                    {
+                        if (l == null) continue;
+                        if (string.Equals(l._Id, locId, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(l.Id, locId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string name = LocationName(l);
+                            if (!string.IsNullOrEmpty(name)) return name;
+                        }
+                    }
+                }
+            }
+            catch { }
+            if (TryEftRaw($"{locId} Name", out var n1) && !string.IsNullOrEmpty(n1)) return n1;
+            if (TryEftRaw(locId, out var n2) && !string.IsNullOrEmpty(n2)) return n2;
+            return locId;
+        }
+
         public static string QuestSuccessMsg(Quest? q)
         {
             if (q == null) return "";

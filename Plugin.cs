@@ -20,7 +20,7 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.0.7";
+        public const string PluginVersion = "2.0.8";
 
         internal static ManualLogSource Log = null!;
         internal static ConfigEntry<bool> Enabled = null!;
@@ -358,14 +358,16 @@ namespace FastMenu
                 _lastOKeyTime = now;
             }
 
-#if false && !PUBLIC_RELEASE
-            bool ctrl = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftControl) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightControl);
+#if !PUBLIC_RELEASE
             bool alt = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt);
             bool shift = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift);
+#if false
+            bool ctrl = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftControl) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightControl);
             if (ctrl && shift && UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9))
             {
                 ModTrace.DumpSnapshot();
             }
+#endif
             if (alt && shift && UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9))
             {
                 DevToolsOverlay.Toggle();

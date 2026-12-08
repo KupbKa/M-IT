@@ -92,5 +92,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\splash_5.png" />
+    <EmbeddedResource Include="Resources\boosty.png" />
   </ItemGroup>
 </Project>

@@ -153,6 +153,7 @@ namespace FastMenu
         private static readonly List<CustomInspectWindow> OpenOrder = new();
 
         public static IEnumerable<CustomInspectWindow> GetOpenWindows() => OpenWindows.Values;
+        public static IReadOnlyList<CustomInspectWindow> GetOpenOrder() => OpenOrder;
         public static bool IsContainerOpen(string? id) => !string.IsNullOrEmpty(id) && OpenWindows.TryGetValue(id, out var w) && w != null;
 
         public static bool CloseTopOpen()
@@ -199,6 +200,25 @@ namespace FastMenu
             OpenOrder.Clear();
         }
 
+        public static void CloseEquippedWindows(InventoryController? invController)
+        {
+            foreach (var kv in OpenWindows.ToList())
+            {
+                var w = kv.Value;
+                if (w == null)
+                {
+                    OpenWindows.Remove(kv.Key);
+                    continue;
+                }
+                if (w._item != null && CustomDragState.IsInEquipment(invController, w._item))
+                {
+                    OpenWindows.Remove(kv.Key);
+                    OpenOrder.Remove(w);
+                    if (w.gameObject != null) Destroy(w.gameObject);
+                }
+            }
+        }
+
         public static void CloseForItem(Item? item)
         {
             if (item == null || string.IsNullOrEmpty(item.Id)) return;
@@ -229,6 +249,7 @@ namespace FastMenu
         private Transform _canvasRoot = null!;
         private TMP_FontAsset? _font;
         private RectTransform? _slotsContent;
+        private RectTransform? _bpSideHostRt;
         private TextMeshProUGUI? _descTxt;
         private TextMeshProUGUI? _titleTxt;
         private Button? _infoBtn;
@@ -242,7 +263,7 @@ namespace FastMenu
         private Item? _lastDeltaDragItem;
         private Slot? _lastDeltaHoveredSlot;
 
-        public static void Open(Item item, Transform canvasRoot, TMP_FontAsset? font, InventoryController? invController = null, string? positionPrefsKey = null)
+        public static void Open(Item item, Transform canvasRoot, TMP_FontAsset? font, InventoryController? invController = null, string? positionPrefsKey = null, string? titleSuffix = null)
         {
             if (item == null || canvasRoot == null) return;
 
@@ -305,7 +326,13 @@ namespace FastMenu
 
             bool canSort = invController != null && item is CompoundItem ciSort && ciSort.Grids != null && ciSort.Grids.Length > 0 && invController.IsAllowedToSort(ciSort);
             float titleMaxX = canSort ? 0.43f : (hasSlotsOrGrids ? 0.55f : 0.73f);
-            comp._titleTxt = FastMenuWidgets.CreateText(header.transform, font, Loc.ItemShortName(item), 12.5f,
+            if (string.IsNullOrEmpty(titleSuffix) && CustomDragState.IsActuallyInRaid &&
+                InRaidInventoryHUD.ActiveLootContainer is InventoryEquipment eqLoot &&
+                (item == eqLoot || item.IsChildOf(eqLoot)))
+            {
+                titleSuffix = $" <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>";
+            }
+            comp._titleTxt = FastMenuWidgets.CreateText(header.transform, font, $"{Loc.ItemShortName(item)}{titleSuffix ?? ""}", 12.5f,
                 new Vector2(0.02f, 0f), new Vector2(titleMaxX, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
 
@@ -389,6 +416,13 @@ namespace FastMenu
             ghrt.pivot = new Vector2(0.5f, 1f);
             comp._gridsHostRt = ghrt;
 
+            var bpSideHost = FastMenuWidgets.CreateRect("BpSideHost", win.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), Color.clear);
+            var bsrt = bpSideHost.GetComponent<RectTransform>();
+            bsrt.pivot = new Vector2(1f, 1f);
+            bpSideHost.GetComponent<Image>().raycastTarget = false;
+            comp._bpSideHostRt = bsrt;
+
             int offsetIdx = (OpenWindows.Count - 1) % 6;
             rt.anchoredPosition = new Vector2(-80f + offsetIdx * 22f, 20f - offsetIdx * 22f);
 
@@ -439,12 +473,14 @@ namespace FastMenu
             return fullName;
         }
 
-        private void RebuildLayoutAndSize(int slotCount, float packW, float packH)
+        private void RebuildLayoutAndSize(int slotCount, float packW, float packH, bool hasBpSideSlot = false)
         {
             if (_descTxt == null) return;
             var rt = GetComponent<RectTransform>();
             bool hasSlots = slotCount > 0;
             bool hasGrids = packW > 0f && packH > 0f;
+            float bpSideW = hasBpSideSlot ? 96f : 0f;
+            float effPackH = hasBpSideSlot ? Math.Max(packH, 168f) : packH;
 
             string fullName = BuildInspectHeaderName(_item);
             string statsText = BuildDetailedStatsText(_item);
@@ -465,7 +501,7 @@ namespace FastMenu
             const float slotCellH = 82f;
             const float slotGap = 5f;
 
-            float minRequiredW = hasGrids ? Math.Max(290f, packW + padX) : 320f;
+            float minRequiredW = hasGrids ? Math.Max(290f, packW + bpSideW + padX) : 320f;
             float bestW = minRequiredW, bestH = 340f, bestDescH = 0f;
             int bestCols = 4;
             float bestDiff = float.MaxValue;
@@ -482,7 +518,7 @@ namespace FastMenu
                     float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 4f) : 0f;
                     int rows = (slotCount + cols - 1) / cols;
                     float sGridH = rows * slotCellH + Math.Max(0, rows - 1) * slotGap + 12f;
-                    float candH = 30f + 8f + (_showInfo ? textH + 6f : 0f) + sGridH + (hasGrids ? 6f + packH : 0f) + 10f;
+                    float candH = 30f + 8f + (_showInfo ? textH + 6f : 0f) + sGridH + (hasGrids ? 6f + effPackH : 0f) + 10f;
                     if (candH > 880f && cols < maxCols) continue;
 
                     float diff = Math.Abs(candW - candH);
@@ -498,8 +534,8 @@ namespace FastMenu
             }
             else if (hasGrids && !_showInfo)
             {
-                bestW = Math.Max(290f, packW + padX);
-                bestH = 30f + 8f + packH + 10f;
+                bestW = Math.Max(290f, packW + bpSideW + padX);
+                bestH = 30f + 8f + effPackH + 10f;
             }
             else
             {
@@ -508,7 +544,7 @@ namespace FastMenu
                 {
                     float textW = candW - padX;
                     float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 4f) : 24f;
-                    float candH = 30f + 8f + textH + (hasGrids ? 6f + packH : 0f) + 10f;
+                    float candH = 30f + 8f + textH + (hasGrids ? 6f + effPackH : 0f) + 10f;
                     if (candH > 860f && candW < 740f) continue;
 
                     float diff = Math.Abs(candW - candH);
@@ -561,8 +597,19 @@ namespace FastMenu
                     _gridsHostRt.anchorMin = new Vector2(0.5f, 1f);
                     _gridsHostRt.anchorMax = new Vector2(0.5f, 1f);
                     _gridsHostRt.pivot = new Vector2(0.5f, 1f);
-                    _gridsHostRt.anchoredPosition = new Vector2(0f, curYV);
+                    _gridsHostRt.anchoredPosition = new Vector2(bpSideW * 0.5f, curYV);
                     _gridsHostRt.sizeDelta = new Vector2(packW, packH);
+                }
+            }
+
+            if (_bpSideHostRt != null)
+            {
+                _bpSideHostRt.gameObject.SetActive(hasBpSideSlot);
+                if (hasBpSideSlot)
+                {
+                    float slotH = Mathf.Clamp(Math.Max(packH, 168f), 168f, 220f);
+                    _bpSideHostRt.anchoredPosition = new Vector2(-packW * 0.5f + bpSideW * 0.5f - 8f, curYV);
+                    _bpSideHostRt.sizeDelta = new Vector2(88f, slotH);
                 }
             }
         }
@@ -600,6 +647,7 @@ namespace FastMenu
             foreach (var (grid, rt, prevRt, prevImg) in _gridViews)
             {
                 if (dragged == null || _invController == null ||
+                    !FastMenuWidgets.IsPointerOverGridOrDescendant(rt) ||
                     !RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, Input.mousePosition, null, out var localPt) ||
                     localPt.x < 0 || localPt.x > grid.GridWidth * CellSize || localPt.y > 0 || -localPt.y > grid.GridHeight * CellSize)
                 {
@@ -944,7 +992,7 @@ namespace FastMenu
             foreach (var slot in parent.Slots.Where(s => s != null).OrderBy(s => s.Locked ? 1 : 0))
             {
                 result.Add(slot);
-                if (slot.ContainedItem is CompoundItem sub)
+                if (!FastMenuWidgets.IsBackpackWeaponSlot(slot) && slot.ContainedItem is CompoundItem sub)
                     CollectSlotsRecursive(sub, result);
             }
         }
@@ -967,6 +1015,14 @@ namespace FastMenu
             if (_item is CompoundItem rootComp)
                 CollectSlotsRecursive(rootComp, slots);
 
+            Slot? bpSideSlot = null;
+            if (_item is Backpack && FastMenuWidgets.IsBackpackGunSlotModInstalled)
+            {
+                bpSideSlot = slots.FirstOrDefault(s => FastMenuWidgets.IsBackpackWeaponSlot(s));
+                if (bpSideSlot != null)
+                    slots.Remove(bpSideSlot);
+            }
+
             float packW = 0f, packH = 0f;
             List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)>? packed = null;
             if (_item is CompoundItem contItem && contItem.Grids != null && contItem.Grids.Length > 0)
@@ -974,11 +1030,19 @@ namespace FastMenu
                 packed = FastMenuWidgets.PackContainerGrids(contItem, CellSize, 920f, 6f, out packW, out packH);
             }
 
-            RebuildLayoutAndSize(slots.Count, packW, packH);
+            RebuildLayoutAndSize(slots.Count, packW, packH, hasBpSideSlot: bpSideSlot != null);
 
             bool isOwnedInMenu = !CustomDragState.IsActuallyInRaid && _invController != null && _item != null &&
                 ReferenceEquals(_item.Owner, _invController) &&
                 _item.GetAllParentItems().Any(p => p == _invController.Inventory?.Stash || p == _invController.Inventory?.Equipment);
+
+            if (_bpSideHostRt != null)
+            {
+                for (int i = _bpSideHostRt.childCount - 1; i >= 0; i--)
+                    Destroy(_bpSideHostRt.GetChild(i).gameObject);
+                if (bpSideSlot != null)
+                    RenderBackpackSideSlot(bpSideSlot, isOwnedInMenu);
+            }
 
             if (_slotsContent != null)
             {
@@ -991,15 +1055,7 @@ namespace FastMenu
                     var tile = FastMenuWidgets.CreatePanel($"Slot_{slot.ID}", _slotsContent, Vector2.zero, Vector2.one,
                         FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
 
-                    string slotLabel;
-                    if (!string.IsNullOrEmpty(slot.Name) && Loc.TryEftRaw(slot.Name, out var sn))
-                        slotLabel = sn;
-                    else if (!string.IsNullOrEmpty(slot.ID) && Loc.TryEftRaw(slot.ID, out var si))
-                        slotLabel = si;
-                    else if (!string.IsNullOrEmpty(slot.ID) && Loc.TryEftRaw(slot.ID.ToLowerInvariant(), out var sil))
-                        slotLabel = sil;
-                    else
-                        slotLabel = !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : slot.ID;
+                    string slotLabel = FastMenuWidgets.GetSlotDisplayLabel(slot);
 
                     var contained = slot.ContainedItem;
                     if (contained != null && slot.Locked)
@@ -1053,19 +1109,25 @@ namespace FastMenu
                             FastMenuWidgets.AttachShortNameBadge(tile.transform, contained, _font);
 
                             var plateRep = contained.GetItemComponent<RepairableComponent>();
+                            bool isArmorPlate = contained is EFT.InventoryLogic.ArmorPlate;
                             if (plateRep != null)
                             {
                                 var pRepTxt = FastMenuWidgets.CreateText(tile.transform, _font, $"{plateRep.Durability:0}/{plateRep.MaxDurability:0}", 12f,
-                                    new Vector2(0.45f, 0.21f), new Vector2(0.95f, 0.37f),
+                                    isArmorPlate ? new Vector2(0.06f, 0.02f) : new Vector2(0.45f, 0.21f),
+                                    isArmorPlate ? new Vector2(0.94f, 0.24f) : new Vector2(0.95f, 0.37f),
                                     TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGold);
+                                FastMenuWidgets.ApplyItemTextShadow(pRepTxt, _font);
                                 pRepTxt.raycastTarget = false;
                             }
 
-                            FastMenuWidgets.CreateText(tile.transform, _font, Loc.ItemShortName(contained), 12f,
-                                new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
-                                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+                            if (!isArmorPlate)
+                            {
+                                FastMenuWidgets.CreateText(tile.transform, _font, Loc.ItemShortName(contained), 12f,
+                                    new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.22f),
+                                    TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+                            }
 
-                            if (_invController != null && !slot.Locked)
+                            if (_invController != null && !slot.Locked && !CustomDragState.IsWeaponModBlockedInRaid(_invController, slot, contained))
                             {
                                 var drag = tile.AddComponent<CustomDraggableItem>();
                                 drag.Item = contained;
@@ -1076,7 +1138,7 @@ namespace FastMenu
                                 drag.Font = _font;
                                 drag.IsCharacterView = true;
                             }
-                            else if (_invController == null)
+                            else
                             {
                                 var ro = tile.AddComponent<CustomReadOnlyInspectTile>();
                                 ro.Item = contained;
@@ -1095,7 +1157,7 @@ namespace FastMenu
 
                     if (_invController != null)
                     {
-                        if (!slot.Locked)
+                        if (!slot.Locked && !CustomDragState.IsArmorPlateBlockedInRaid(_invController, capturedSlot, capturedSlot.ContainedItem))
                         {
                             var sh = tile.AddComponent<CustomSlotDragHighlight>();
                             sh.Slot = capturedSlot;
@@ -1117,7 +1179,22 @@ namespace FastMenu
                                 var existing = capturedSlot.ContainedItem;
                                 if (CustomDragState.IsWeaponModBlockedInRaid(_invController, capturedSlot, existing)) return;
                                 if (ReferenceEquals(dragged, existing) || dragged.CurrentAddress == null) return;
-                                if (!capturedSlot.Filters.CheckItemFilter(dragged)) return;
+                                if (!capturedSlot.Filters.CheckItemFilter(dragged))
+                                {
+                                    if (existing is CompoundItem slotSub)
+                                    {
+                                        var nestedTarget = TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
+                                        if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
+                                        {
+                                            InvalidateItemAndParents(capturedSlot.ParentItem);
+                                            RefreshAllOpen();
+                                            CustomDragState.OnRefreshRequested?.Invoke();
+                                        }
+                                    }
+                                    return;
+                                }
+                                bool bpSlotSwap = FastMenuWidgets.IsItemOrSlotInBackpackWeapon(capturedSlot.ParentItem, capturedSlot) ||
+                                                  FastMenuWidgets.IsItemOrSlotInBackpackWeapon(dragged, dragged.Parent?.Container as Slot);
                                 var swapRes = ItemManipulator.Swap(dragged, capturedSlot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
                                 ModTrace.Log("SWAP_PLATE", $"slot={capturedSlot.ID} dragged={dragged.LocalizedShortName()} existing={existing.LocalizedShortName()} succeed={swapRes.Succeeded}");
                                 if (swapRes.Succeeded)
@@ -1126,6 +1203,8 @@ namespace FastMenu
                                     var floorDstRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(capturedSlot.ParentItem) : null;
                                     CustomDragState.EndDrag();
                                     _ = _invController.TryRunNetworkTransaction(swapRes, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                                    InvalidateItemAndParents(capturedSlot.ParentItem);
+                                    if (bpSlotSwap) FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
                                     if (floorSrcRoot != null) InRaidInventoryHUD.RefreshFloorItemVisuals(floorSrcRoot);
                                     if (floorDstRoot != null && floorDstRoot != floorSrcRoot) InRaidInventoryHUD.RefreshFloorItemVisuals(floorDstRoot);
                                     Refresh();
@@ -1149,7 +1228,12 @@ namespace FastMenu
                                 return;
                             }
                             if (CustomDragState.TryMove(_invController, dragged, capturedSlot.CreateItemAddress()))
-                                Refresh();
+                            {
+                                InvalidateItemAndParents(capturedSlot.ParentItem);
+                                var floorDstRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(capturedSlot.ParentItem) : null;
+                                if (floorDstRoot != null) InRaidInventoryHUD.RefreshFloorItemVisuals(floorDstRoot);
+                                RefreshAllOpen();
+                            }
                         };
 
                         var hoverSlot = tile.AddComponent<CustomSlotHoverHandler>();
@@ -1404,6 +1488,191 @@ namespace FastMenu
             if (!string.IsNullOrEmpty(_itemId) && OpenWindows.TryGetValue(_itemId, out var w) && w == this)
                 OpenWindows.Remove(_itemId);
         }
+
+        internal static Slot? TryFindAcceptingSlotRecursive(CompoundItem root, Item item, InventoryController? invCtrl = null)
+        {
+            if (root?.Slots == null || item == null) return null;
+            foreach (var s in root.Slots)
+            {
+                if (s == null || s.Locked) continue;
+                if (s.ContainedItem == null && s.CanAccept(item) &&
+                    (invCtrl == null || !CustomDragState.IsWeaponModBlockedInRaid(invCtrl, s, item)))
+                    return s;
+            }
+            foreach (var s in root.Slots)
+            {
+                if (s?.ContainedItem is CompoundItem sub)
+                {
+                    var found = TryFindAcceptingSlotRecursive(sub, item, invCtrl);
+                    if (found != null) return found;
+                }
+            }
+            return null;
+        }
+
+        private static void InvalidateItemAndParents(Item? item)
+        {
+            if (item == null || item is Backpack) return;
+            CustomDragState.InvalidateItemIcon(item);
+            foreach (var p in item.GetAllParentItems())
+            {
+                if (p != null && !(p is Backpack)) CustomDragState.InvalidateItemIcon(p);
+            }
+        }
+
+        private void RenderBackpackSideSlot(Slot slot, bool isOwnedInMenu)
+        {
+            if (_bpSideHostRt == null) return;
+            var tile = FastMenuWidgets.CreatePanel($"BpSideSlot_{slot.ID}", _bpSideHostRt, Vector2.zero, Vector2.one,
+                FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+
+            string slotLabel = FastMenuWidgets.GetSlotDisplayLabel(slot);
+            FastMenuWidgets.CreateText(tile.transform, _font, slotLabel, 11f,
+                new Vector2(0.04f, 0.84f), new Vector2(0.96f, 0.99f),
+                TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
+
+            var itemHost = FastMenuWidgets.CreateRect("ItemHost", tile.transform,
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.84f), Color.clear);
+            itemHost.GetComponent<Image>().raycastTarget = false;
+
+            float hostW = Math.Max(40f, _bpSideHostRt.sizeDelta.x * 0.90f);
+            float hostH = Math.Max(80f, _bpSideHostRt.sizeDelta.y * 0.80f);
+
+            string compat = FastMenuWidgets.GetBackpackSlotCompatibilityText(slot);
+            if (!string.IsNullOrEmpty(compat))
+            {
+                var hover = tile.AddComponent<BackpackSlotCompatHover>();
+                hover.CanvasRoot = _canvasRoot;
+                hover.Font = _font;
+                hover.Slot = slot;
+                hover.CompatText = compat;
+            }
+
+            var contained = slot.ContainedItem;
+            if (contained != null)
+            {
+                if (InRaidInventoryHUD.IsItemUnknownInRaid(contained) && Container != null)
+                {
+                    var unkGo = FastMenuWidgets.CreateRect("Icon", itemHost.transform,
+                        Vector2.zero, Vector2.one, new Color(0.05f, 0.05f, 0.05f, 0.92f));
+                    unkGo.GetComponent<Image>().raycastTarget = false;
+                    FastMenuWidgets.CreateText(itemHost.transform, _font, "?", 18f,
+                        new Vector2(0.04f, 0.20f), new Vector2(0.96f, 0.85f),
+                        TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                    if (InRaidInventoryHUD.IsItemActivelySearching(contained.Id))
+                        InRaidInventoryHUD.AttachSearchProgressBar(itemHost.transform, contained);
+                    var btn = tile.AddComponent<Button>();
+                    btn.transition = Selectable.Transition.None;
+                    btn.onClick.AddListener(() => InRaidInventoryHUD.PrioritizeSearchItem(contained, Container));
+                }
+                else
+                {
+                    var iconGo = new GameObject("Item", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+                    iconGo.transform.SetParent(itemHost.transform, false);
+                    var irt = iconGo.GetComponent<RectTransform>();
+                    irt.anchorMin = Vector2.zero;
+                    irt.anchorMax = Vector2.one;
+                    irt.offsetMin = Vector2.zero;
+                    irt.offsetMax = Vector2.zero;
+                    iconGo.GetComponent<Image>().color = Color.clear;
+
+                    var spriteGo = FastMenuWidgets.CreateRect("IconSprite", iconGo.transform, Vector2.zero, Vector2.one, Color.white);
+                    var iimg = spriteGo.GetComponent<Image>();
+                    iimg.preserveAspect = true;
+                    iimg.raycastTarget = false;
+                    CustomDragState.BindItemIcon(iimg, contained);
+                    FastMenuWidgets.AttachArmorClassBadge(iconGo.transform, contained, _font, 12f);
+                    FastMenuWidgets.AttachShortNameBadge(iconGo.transform, contained, _font);
+                    FastMenuWidgets.AttachFirBadge(iconGo.transform, contained, _font);
+                    FastMenuWidgets.ApplyVerticalButtUpIcon(iconGo.transform, contained, hostW, hostH);
+
+                    if (_invController != null && !slot.Locked)
+                    {
+                        var drag = iconGo.AddComponent<CustomDraggableItem>();
+                        drag.Item = contained;
+                        drag.Rotation = ItemRotation.Horizontal;
+                        drag.InvController = _invController;
+                        drag.CanvasRoot = _canvasRoot;
+                        drag.Font = _font;
+                        drag.IconImage = iimg;
+                    }
+                    else
+                    {
+                        var ro = iconGo.AddComponent<CustomReadOnlyInspectTile>();
+                        ro.Item = contained;
+                        ro.CanvasRoot = _canvasRoot;
+                        ro.Font = _font;
+                    }
+                }
+            }
+            else
+            {
+                FastMenuWidgets.AttachBackpackSlotGhost(itemHost.transform, slot, hostW, hostH);
+            }
+
+            if (_invController != null && !slot.Locked)
+            {
+                var sh = tile.AddComponent<CustomSlotDragHighlight>();
+                sh.Slot = slot;
+                sh.InvController = _invController;
+                sh.TargetBg = tile.GetComponent<Image>();
+                sh.TargetOutline = tile.GetComponent<Outline>();
+                sh.NormalColor = FastMenuWidgets.SlotBg;
+                sh.NormalBorderColor = FastMenuWidgets.BorderOlive;
+
+                tile.AddComponent<CustomDropZone>().OnDropAction = ped =>
+                {
+                    FastMenuWidgets.HideTooltip();
+                    var dragged = CustomDragState.DraggedItem;
+                    if (dragged == null || slot.Locked) return;
+                    if (slot.ContainedItem != null)
+                    {
+                        var existing = slot.ContainedItem;
+                        if (ReferenceEquals(dragged, existing) || dragged.CurrentAddress == null) return;
+                        if (!slot.Filters.CheckItemFilter(dragged))
+                        {
+                            if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                            {
+                                InvalidateItemAndParents(existing);
+                                FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                                RefreshAllOpen();
+                                CustomDragState.OnRefreshRequested?.Invoke();
+                                return;
+                            }
+                            if (existing is CompoundItem slotSub)
+                            {
+                                var nestedTarget = TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
+                                if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
+                                {
+                                    InvalidateItemAndParents(existing);
+                                    FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                                    RefreshAllOpen();
+                                    CustomDragState.OnRefreshRequested?.Invoke();
+                                }
+                            }
+                            return;
+                        }
+                        var swapRes = ItemManipulator.Swap(dragged, slot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
+                        if (swapRes.Succeeded)
+                        {
+                            CustomDragState.EndDrag();
+                            _ = _invController.TryRunNetworkTransaction(swapRes, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                            FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                            Refresh();
+                            CustomDragState.OnRefreshRequested?.Invoke();
+                        }
+                        return;
+                    }
+                    if (!slot.CanAccept(dragged)) return;
+                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
+                    {
+                        FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                        Refresh();
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                    }
+                };
+            }
+        }
     }
 
     internal class CustomSlotDragHighlight : MonoBehaviour
@@ -1486,7 +1755,8 @@ namespace FastMenu
             {
                 if (CustomDragState.IsWeaponModBlockedInRaid(invCtrl, slot, slot.ContainedItem)) return false;
                 if (ReferenceEquals(cur, slot.ContainedItem) || cur.CurrentAddress == null || invCtrl == null) return false;
-                if (!slot.Filters.CheckItemFilter(cur)) return false;
+                if (!slot.Filters.CheckItemFilter(cur))
+                    return slot.ContainedItem is CompoundItem sub && CustomInspectWindow.TryFindAcceptingSlotRecursive(sub, cur, invCtrl) != null;
                 return ItemManipulator.Swap(cur, slot.CreateItemAddress(), slot.ContainedItem, cur.CurrentAddress, invCtrl, true).Succeeded;
             }
             if (!slot.CanAccept(cur)) return false;

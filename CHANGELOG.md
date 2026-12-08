@@ -1,5 +1,32 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.0.8] — 2026-12-08
+
+### New Features
+- **BackpackGunSlot Mod Support (`com.20fpsguy.backpackgunslot`):**
+  - Added vertical **`ON PACK` / `НА РЮКЗАКЕ`** (`mod_backpack_weapon`) slot rendering in Character equipment, in-raid inventory & loot panels, and to the left of the grid in Backpack inspect windows (without expanding the weapon's internal slots inside the backpack window).
+  - Weapons in `ON PACK` render vertically butt-up; empty slots display native game/mod silhouettes (`Holster`, `smg.png`, `shotgun.png`, vanilla slot) and a mouse-following compatibility tooltip (`Fits: ...` / `Подходит: ...`); contents stay hidden in raid until searched.
+  - Trader quick-sell and Flea Market auto-sell now unequip/handle items in `mod_backpack_weapon` before selling/listing a backpack.
+- **Quest Group Handover & Location Badges:**
+  - Dragging a multi-selected group (`DraggedGroup`) onto a Quest's details panel now hands over all matching items sequentially.
+  - Added `[Location]` / `[Any]` badges to quest list titles and improved location detection from quest conditions and text.
+- **Author Info:** Added an embedded Boosty icon button (`Support on Boosty` / `Поддержать на Boosty`) in the **About M&IT** section.
+
+### Performance & 3D Rebuild Guards
+- **Faster Item Moving & Targeted UI Refresh:**
+  - Split equipment vs. stash refreshes (`OnEquipRefreshRequested` vs. `OnStashRefreshRequested`) and cached unchanged left equipment slots (`_renderedLeftSlotState`, tracking `ItemId`, `ReadOnly`, `Insured`, `IconKey`, and `DurKey` so insurance outlines, durability, and mod changes update immediately).
+  - Removed `RaycastAll` during dragging and replaced it with fast open-window rectangle checks (`IsPointerOverGridOrDescendant`).
+  - Fixed installing weapon mods onto already-occupied slot parts (`TryFindAcceptingSlotRecursive`), `InvalidateItemIcon` cache rollback, and unnecessary backpack icon invalidation when moving items in backpack grids/slots.
+- **Strict 3D Model Guards (Menu & Raid):**
+  - Character 3D preview in menu and loose backpacks on the ground in raid no longer rebuild when moving items inside backpack grids — 3D updates trigger only for allowed visible equipment slots (and `mod_backpack_weapon` when `BackpackGunSlot` is installed).
+- **Start Raid Cleanup:** Automatically closes open inspect windows for items equipped on the player (`CloseEquippedWindows`) upon pressing **Start Raid**.
+
+### Fixes & Localization
+- **Clothing (`Services` / `ОДЕЖДА`):** Fixed prices across all currencies & barters (`₽`, `$`, `€`, items), added full unlock requirement checks (quests, skills, achievements, prestige), and sorted the list: **Purchased (equipped first)** → **Available to buy** → **Locked**.
+- **`NO EARS` Warning:** Now accounts for headsets mounted on helmets (`Headphones` / `HeadphonesTemplate`) and headgear with `BlocksEarpiece` (e.g., EXFIL ear covers, Altyn, RAC Headset).
+- **Medicine, Traders & Flea Tooltips:** Fixed `$` / `€` / `GP` currency display and ruble-equivalent sorting in the Medicine quick-shop; hid redundant `₽/slot` and `RagfairPriceCache` estimates in Trader and Flea tooltips.
+- **English Localization:** Fixed Russian text appearing in English mode for trader names (`Loc.TraderName` in Clothing & Weapon Builds), extraction/transit point names (`Loc.Eft`), kill-list body parts/weapons (`Loc.Eft`), and scav/player names (`Transliteration.Transliterate`).
+
 ## [2.0.7] — 2026-12-07
 
 ### New Features

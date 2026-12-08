@@ -221,7 +221,8 @@ namespace FastMenu
                     EBodyPartColliderType.RightThigh or EBodyPartColliderType.RightCalf => Loc.Eft("Right leg", "Правая нога", "Right leg"),
                     _ => stats.Aggressor.ColliderType.ToString()
                 };
-                killedBy = $"{stats.Aggressor.Name}{wp} — {hitPart}";
+                string agName = Loc.IsRu ? stats.Aggressor.Name : Transliteration.Transliterate(stats.Aggressor.Name);
+                killedBy = $"{agName}{wp} — {hitPart}";
             }
 
             var vLines = new List<string>();
@@ -233,15 +234,16 @@ namespace FastMenu
                 foreach (var v in stats.Victims)
                 {
                     if (v == null) continue;
-                    string wName = !string.IsNullOrEmpty(v.Weapon) ? v.Weapon.Localized() : "-";
-                    string bPart = v.BodyPart.ToString().Localized();
+                    string wName = !string.IsNullOrEmpty(v.Weapon) ? Loc.Eft(v.Weapon) : "-";
+                    string bPart = Loc.Eft(v.BodyPart.ToString());
                     if (v.Distance > 0f)
                     {
                         if (v.Distance > maxVictimDist) maxVictimDist = v.Distance;
                         sumVictimDist += v.Distance;
                         victimDistCnt++;
                     }
-                    vLines.Add($"{v.Time:mm\\:ss} • {v.Name} • {Loc.Eft("LVLKILLLIST")} {v.Level} • {v.Role} • {wName} • {v.Distance:0} {Loc.Eft("arena/Leaderboard/m")} • {bPart}");
+                    string vName = Loc.IsRu ? (v.Name ?? "") : Transliteration.Transliterate(v.Name ?? "");
+                    vLines.Add($"{v.Time:mm\\:ss} • {vName} • {Loc.Eft("LVLKILLLIST")} {v.Level} • {v.Role} • {wName} • {v.Distance:0} {Loc.Eft("arena/Leaderboard/m")} • {bPart}");
                 }
             }
 
@@ -3259,6 +3261,13 @@ namespace FastMenu
                     UpdateMoneyDisplay(stash);
                 };
 
+                CustomDragState.OnEquipRefreshRequested = () =>
+                {
+                    if (_customCharView != null && _customCharView.gameObject.activeInHierarchy)
+                        _customCharView.Refresh();
+                    _customQuickSlots?.Refresh();
+                };
+
                 CustomDragState.OnRefreshRequested = () =>
                 {
                     _navScanDirty = true;
@@ -3952,6 +3961,7 @@ namespace FastMenu
         {
             _raidCancelRequested = false;
             _raidCancelling = false;
+            CustomInspectWindow.CloseEquippedWindows(CustomDragState.InvController);
             if (_reconnectStatus != null)
             {
                 try

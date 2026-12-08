@@ -1361,7 +1361,42 @@ namespace FastMenu
             var curBody = prof.Customization != null && prof.Customization.TryGetValue(EBodyModelPart.Body, out var bId) ? bId : default;
             var curFeet = prof.Customization != null && prof.Customization.TryGetValue(EBodyModelPart.Feet, out var fId) ? fId : default;
 
-            AddStatSectionHeader(content, Loc.T($"КАТАЛОГ ОДЕЖДЫ БАРАХОЛЬЩИКА ({allOffers.Count})", $"RAGMAN CLOTHING CATALOG ({allOffers.Count})"));
+            var stashItemsNow = _invController?.Inventory?.Stash?.GetAllItems()?.Where(it => it != null).ToList()
+                                ?? prof.Inventory?.Stash?.GetAllItems()?.Where(it => it != null).ToList();
+            var questsNow = CustomDragState.QuestController?.Quests;
+
+            string FormatCostReqs(EFT.Customization.ItemRequirements[]? reqs)
+            {
+                if (reqs == null || reqs.Length == 0) return "";
+                var parts = new List<string>();
+                foreach (var r in reqs)
+                {
+                    if (r == null) continue;
+                    long cnt = Math.Max(1, (long)Math.Ceiling(r.count));
+                    if (r._tpl == "5449016a4bdc2d6f028b456f") parts.Add($"{cnt:N0} ₽");
+                    else if (r._tpl == "5696686a4bdc2da3298b456a") parts.Add($"{cnt:N0} $");
+                    else if (r._tpl == "569668774bdc2da2298b4568") parts.Add($"{cnt:N0} €");
+                    else parts.Add($"{Loc.Eft($"{r._tpl} ShortName")} ×{cnt}");
+                }
+                return string.Join(" + ", parts);
+            }
+
+            var prepared = new List<(
+                EFT.Trading.Trader Trader,
+                EFT.Customization.CustomizationOffer Offer,
+                string SuiteId,
+                EFT.Customization.CustomizationSuite? SuiteObj,
+                bool IsOwned,
+                bool IsEquipped,
+                string PartBadge,
+                string Name,
+                int ReqLv,
+                int ReqLl,
+                string CostText,
+                bool HasItems,
+                bool UnlockReqsMet,
+                bool ReqMet,
+                int Tier)>();
 
             foreach (var (trader, offer) in allOffers)
             {
@@ -1378,14 +1413,14 @@ namespace FastMenu
                 string partBadge = suiteObj?.MainBodyPart == EBodyModelPart.Feet ? Loc.T("[НИЗ]", "[LOWER]") : Loc.T("[ВЕРХ]", "[UPPER]");
                 string sName = GetSuiteDisplayName(suiteObj, suiteId);
 
-                int reqLv = offer.Requirements?.profileLevel ?? 1;
-                int reqLl = offer.Requirements?.loyaltyLevel ?? 1;
-                double reqStand = offer.Requirements?.standing ?? 0;
-                var itemReqs = offer.Requirements?.itemRequirements;
-                long rubCost = itemReqs?.Where(r => r != null && r._tpl == "5449016a4bdc2d6f028b456f").Sum(r => (long)Math.Ceiling(r.count)) ?? 0;
+                var req = offer.Requirements;
+                int reqLv = req?.profileLevel ?? 1;
+                int reqLl = req?.loyaltyLevel ?? 1;
+                double reqStand = req?.standing ?? 0;
+                int reqPrestige = req?.prestigeLevel ?? 0;
+                var itemReqs = req?.itemRequirements;
+                string costText = FormatCostReqs(itemReqs);
 
-                var stashItemsNow = _invController?.Inventory?.Stash?.GetAllItems()?.Where(it => it != null).ToList()
-                                    ?? prof.Inventory?.Stash?.GetAllItems()?.Where(it => it != null).ToList();
                 bool hasItems = true;
                 if (!isOwned && itemReqs != null && stashItemsNow != null)
                 {
@@ -1397,7 +1432,91 @@ namespace FastMenu
                         if (have < need) { hasItems = false; break; }
                     }
                 }
-                bool reqMet = (prof.Info?.Level ?? 1) >= reqLv && trader.LoyaltyLevel >= reqLl && trader.Standing >= reqStand && hasItems;
+
+                bool questMet = true;
+                if (!isOwned && req?.questRequirements != null && req.questRequirements.Length > 0 && questsNow != null)
+                {
+                    foreach (var qid in req.questRequirements)
+                    {
+                        if (string.IsNullOrEmpty(qid)) continue;
+                        var q = questsNow.FirstOrDefault(x => x != null && x.Id == qid);
+                        if (q == null || q.QuestStatus != EFT.Quests.EQuestStatus.Success) { questMet = false; break; }
+                    }
+                }
+
+                bool skillMet = true;
+                if (!isOwned && req?.skillRequirements != null && req.skillRequirements.Length > 0 && prof.Skills != null)
+                {
+                    foreach (var sr in req.skillRequirements)
+                    {
+                        if (sr == null || string.IsNullOrEmpty(sr.skillName)) continue;
+                        if (Enum.TryParse<ESkillId>(sr.skillName, true, out var skId))
+                        {
+                            var sk = prof.Skills.GetSkill(skId);
+                            if (sk == null || sk.Level < sr.skillLevel) { skillMet = false; break; }
+                        }
+                    }
+                }
+
+                bool achMet = true;
+                if (!isOwned && req?.achievementRequirements != null && req.achievementRequirements.Length > 0 && prof.AchievementsData != null)
+                {
+                    foreach (var aid in req.achievementRequirements)
+                    {
+                        if (!string.IsNullOrEmpty(aid) && !prof.AchievementsData.ContainsKey(aid)) { achMet = false; break; }
+                    }
+                }
+
+                bool prestigeMet = reqPrestige <= (prof.Info?.PrestigeLevel ?? 0);
+                bool unlockReqsMet = (prof.Info?.Level ?? 1) >= reqLv && trader.LoyaltyLevel >= reqLl &&
+                                     trader.Standing >= reqStand && prestigeMet && questMet && skillMet && achMet;
+                bool reqMet = unlockReqsMet && hasItems;
+
+                // Tier: 0 = Owned (equipped first), 1 = Available to buy now, 2 = Locked (no funds first, then level/LL/quest)
+                int tier = isOwned ? 0 : (reqMet ? 1 : 2);
+                prepared.Add((trader, offer, suiteId, suiteObj, isOwned, isEquipped, partBadge, sName, reqLv, reqLl, costText, hasItems, unlockReqsMet, reqMet, tier));
+            }
+
+            prepared.Sort((a, b) =>
+            {
+                int c = a.Tier.CompareTo(b.Tier);
+                if (c != 0) return c;
+                if (a.Tier == 0)
+                {
+                    c = b.IsEquipped.CompareTo(a.IsEquipped);
+                    if (c != 0) return c;
+                }
+                else if (a.Tier == 2)
+                {
+                    c = b.UnlockReqsMet.CompareTo(a.UnlockReqsMet);
+                    if (c != 0) return c;
+                }
+                c = a.ReqLv.CompareTo(b.ReqLv);
+                if (c != 0) return c;
+                c = a.ReqLl.CompareTo(b.ReqLl);
+                if (c != 0) return c;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+
+            AddStatSectionHeader(content, Loc.T($"КАТАЛОГ ОДЕЖДЫ БАРАХОЛЬЩИКА ({prepared.Count})", $"RAGMAN CLOTHING CATALOG ({prepared.Count})"));
+
+            foreach (var entry in prepared)
+            {
+                var trader = entry.Trader;
+                var offer = entry.Offer;
+                string suiteId = entry.SuiteId;
+                var suiteObj = entry.SuiteObj;
+                bool isOwned = entry.IsOwned;
+                bool isEquipped = entry.IsEquipped;
+                string partBadge = entry.PartBadge;
+                string sName = entry.Name;
+                int reqLv = entry.ReqLv;
+                int reqLl = entry.ReqLl;
+                string costText = entry.CostText;
+                bool hasItems = entry.HasItems;
+                bool unlockReqsMet = entry.UnlockReqsMet;
+                bool reqMet = entry.ReqMet;
+                var itemReqs = offer.Requirements?.itemRequirements;
 
                 Color borderCol = isEquipped ? FastMenuWidgets.TextGold
                                 : isOwned ? FastMenuWidgets.TextGreen
@@ -1411,7 +1530,7 @@ namespace FastMenu
 
                 string subInfo = isOwned
                     ? (isEquipped ? Loc.T("<color=#E0C060>КУПЛЕНО • НАДЕТО</color>", "<color=#E0C060>PURCHASED • EQUIPPED</color>") : Loc.T("<color=#7CC850>КУПЛЕНО</color>", "<color=#7CC850>PURCHASED</color>"))
-                    : Loc.T($"<color=#9E9888>(Ур.ЧВК {reqLv} | {trader.LocalizedName} Ур.{reqLl}{(rubCost > 0 ? $" | {rubCost:N0} ₽" : "")})</color>", $"<color=#9E9888>(PMC Lv.{reqLv} | {trader.LocalizedName} LL{reqLl}{(rubCost > 0 ? $" | {rubCost:N0} ₽" : "")})</color>");
+                    : Loc.T($"<color=#9E9888>(Ур.ЧВК {reqLv} | {Loc.TraderName(trader)} Ур.{reqLl}{(!string.IsNullOrEmpty(costText) ? $" | {costText}" : "")})</color>", $"<color=#9E9888>(PMC Lv.{reqLv} | {Loc.TraderName(trader)} LL{reqLl}{(!string.IsNullOrEmpty(costText) ? $" | {costText}" : "")})</color>");
 
                 FastMenuWidgets.CreateText(row.transform, _font,
                     $"<color=#E0C060>{partBadge}</color>  {sName}   <size=12>{subInfo}</size>", 11f,
@@ -1449,8 +1568,8 @@ namespace FastMenu
                 else
                 {
                     string buyLbl = reqMet
-                        ? (rubCost > 0 ? $"{Loc.Eft("BUY")} ({rubCost:N0} ₽)" : Loc.Eft("Prestige/Levels/Claim"))
-                        : (!hasItems ? Loc.T("НЕТ СРЕДСТВ", "NO FUNDS") : Loc.T($"УР. {reqLv} / ЛЛ {reqLl}", $"LV. {reqLv} / LL {reqLl}"));
+                        ? (!string.IsNullOrEmpty(costText) ? $"{Loc.Eft("BUY")} ({costText})" : Loc.Eft("Prestige/Levels/Claim"))
+                        : (!unlockReqsMet ? Loc.T($"УР. {reqLv} / ЛЛ {reqLl}", $"LV. {reqLv} / LL {reqLl}") : Loc.T("НЕТ СРЕДСТВ", "NO FUNDS"));
                     var wearBtn = FastMenuWidgets.CreateButton(row.transform, _font, buyLbl, 12f,
                         reqMet ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
                         reqMet ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim, () =>

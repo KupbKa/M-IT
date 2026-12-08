@@ -69,6 +69,7 @@ namespace FastMenu
             public bool IsStash;
             public int StashCount;
             public long Price;
+            public long SortRubPrice;
             public string PriceSuffix = "₽";
             public Trader? Trader;
             public EFT.UI.Ragfair.Offer? RagfairOffer;
@@ -1261,13 +1262,16 @@ namespace FastMenu
 
                         double mult = curTpl == "5696686a4bdc2da3298b456a" ? 150.0
                                     : curTpl == "569668774bdc2da2298b4568" ? 165.0 : 1.0;
-                        long price = (long)Math.Ceiling(reqs[0][0].count * mult);
+                        long price = (long)Math.Ceiling((double)reqs[0][0].count);
+                        long sortRub = (long)Math.Ceiling(reqs[0][0].count * mult);
                         if (curTpl == GpCoinTplId)
                         {
                             int gpInStash = stashItems.Where(i => i != null && i.StringTemplateId == GpCoinTplId).Sum(i => Math.Max(1, i.StackObjectsCount));
                             if (gpInStash < price) continue;
                         }
-                        string suffix = curTpl == GpCoinTplId ? "GP" : "₽";
+                        string suffix = curTpl == "5696686a4bdc2da3298b456a" ? "$"
+                                      : curTpl == "569668774bdc2da2298b4568" ? "€"
+                                      : curTpl == GpCoinTplId ? "GP" : "₽";
 
                         if (!marketByTpl.TryGetValue(it.StringTemplateId, out var mList))
                         {
@@ -1279,6 +1283,7 @@ namespace FastMenu
                             Item = it,
                             IsStash = false,
                             Price = price,
+                            SortRubPrice = sortRub,
                             PriceSuffix = suffix,
                             Trader = tr,
                             SellerLabel = tr.LocalizedName
@@ -1311,14 +1316,14 @@ namespace FastMenu
                         list = new List<MedVariant>();
                         byTpl[kv.Key] = list;
                     }
-                    foreach (var mo in kv.Value.OrderBy(GetMedMarketTier).ThenBy(m => m.Price))
+                    foreach (var mo in kv.Value.OrderBy(GetMedMarketTier).ThenBy(m => m.SortRubPrice > 0 ? m.SortRubPrice : m.Price))
                         list.Add(mo);
                 }
 
                 // Keep existing items in place and append newly discovered offers strictly at the end
                 var newlySorted = byTpl
                     .OrderByDescending(k => k.Value.Any(v => v.IsStash))
-                    .ThenBy(k => k.Value.Where(v => !v.IsStash).Select(v => GetMedMarketTier(v) * 1000000000L + v.Price).DefaultIfEmpty(0).First())
+                    .ThenBy(k => k.Value.Where(v => !v.IsStash).Select(v => GetMedMarketTier(v) * 1000000000L + (v.SortRubPrice > 0 ? v.SortRubPrice : v.Price)).DefaultIfEmpty(0).First())
                     .Select(k => k.Key)
                     .ToList();
 
@@ -1386,18 +1391,23 @@ namespace FastMenu
                             curTpl != GpCoinTplId) continue;
                         double mult = curTpl == "5696686a4bdc2da3298b456a" ? 150.0
                                     : curTpl == "569668774bdc2da2298b4568" ? 165.0 : 1.0;
-                        long price = (long)Math.Ceiling(reqs[0][0].count * mult);
+                        long price = (long)Math.Ceiling((double)reqs[0][0].count);
+                        long sortRub = (long)Math.Ceiling(reqs[0][0].count * mult);
                         if (curTpl == GpCoinTplId)
                         {
                             int gpInStash = stashItems.Where(i => i != null && i.StringTemplateId == GpCoinTplId).Sum(i => Math.Max(1, i.StackObjectsCount));
                             if (gpInStash < price) continue;
                         }
+                        string suffix = curTpl == "5696686a4bdc2da3298b456a" ? "$"
+                                      : curTpl == "569668774bdc2da2298b4568" ? "€"
+                                      : curTpl == GpCoinTplId ? "GP" : "₽";
                         marketOffers.Add(new MedVariant
                         {
                             Item = it,
                             IsStash = false,
                             Price = price,
-                            PriceSuffix = curTpl == GpCoinTplId ? "GP" : "₽",
+                            SortRubPrice = sortRub,
+                            PriceSuffix = suffix,
                             Trader = tr,
                             SellerLabel = tr.LocalizedName
                         });
@@ -1407,7 +1417,7 @@ namespace FastMenu
                 if (includeRagfair && ragfairCache != null && ragfairCache.TryGetValue(tplId, out var rfList))
                     marketOffers.AddRange(rfList);
 
-                foreach (var mo in marketOffers.OrderBy(m => m.PriceSuffix == "GP" ? 1 : 0).ThenBy(m => m.Price))
+                foreach (var mo in marketOffers.OrderBy(m => m.PriceSuffix == "GP" ? 1 : 0).ThenBy(m => m.SortRubPrice > 0 ? m.SortRubPrice : m.Price))
                     list.Add(mo);
 
                 if (list.Count > 0)
@@ -1692,7 +1702,7 @@ namespace FastMenu
                         });
                     }
 
-                    var cheapest = valid.OrderBy(v => v.Price).FirstOrDefault();
+                    var cheapest = valid.OrderBy(v => v.SortRubPrice > 0 ? v.SortRubPrice : v.Price).FirstOrDefault();
                     if (cheapest != null)
                     {
                         if (!_variantsByTpl.TryGetValue(tplId, out var list))

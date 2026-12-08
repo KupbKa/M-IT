@@ -275,6 +275,7 @@ namespace FastMenu
             var grid = SortingTableGrid;
             var dragged = CustomDragState.DraggedItem;
             if (dragged == null || grid == null || _gridContent == null ||
+                !FastMenuWidgets.IsPointerOverGridOrDescendant(_gridContent) ||
                 !RectTransformUtility.RectangleContainsScreenPoint(_gridContent, Input.mousePosition, null))
             {
                 if (_dropPreviewRt != null) _dropPreviewRt.gameObject.SetActive(false);

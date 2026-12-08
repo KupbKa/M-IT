@@ -69,8 +69,22 @@ namespace FastMenu
         public static void NotifyFloorItemPickedUp(Item? item, bool force)
         {
             if (item == null) return;
-            if (force || item.CurrentAddress == null || item.StackObjectsCount <= 0 ||
-                (_instance?._invController != null && (item.Owner == _instance._invController || item.IsChildOf(_instance._invController.Inventory.Equipment))))
+            bool ownedByPlayer = _instance?._invController != null &&
+                (item.Owner == _instance._invController || item.IsChildOf(_instance._invController.Inventory.Equipment));
+            bool stillOnGround = false;
+            if (!force && !ownedByPlayer)
+            {
+                var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                if (gw?.LootItems != null)
+                {
+                    for (int i = 0; i < gw.LootItems.Count; i++)
+                    {
+                        var li = gw.LootItems.GetByIndex(i);
+                        if (li != null && li.Item == item) { stillOnGround = true; break; }
+                    }
+                }
+            }
+            if (force || ownedByPlayer || (!stillOnGround && (item.CurrentAddress == null || item.StackObjectsCount <= 0)))
             {
                 _pickedUpFloorItemIds.Add(item.Id);
                 if (_instance != null)
@@ -265,68 +279,83 @@ namespace FastMenu
             return null;
         }
 
+        private static readonly HashSet<string> _rebuildingFloorLootIds = new();
+        internal static int Floor3DRebuildCount { get; private set; }
+
         public static void RefreshFloorItemVisuals(Item? rootItem)
         {
             if (rootItem == null) return;
-            if (!(rootItem is Weapon || rootItem is Headwear)) return;
+            if (!(rootItem is Weapon || rootItem is Headwear || rootItem is Mod)) return;
             CustomDragState.InvalidateItemIcon(rootItem);
             if (_instance != null)
             {
                 _instance._floorDirty = true;
                 _instance._dirty = true;
-                _instance.StartCoroutine(_instance.RebuildFloorLoot3DModelCoroutine(rootItem));
+                if (_rebuildingFloorLootIds.Add(rootItem.Id))
+                    _instance.StartCoroutine(_instance.RebuildFloorLoot3DModelCoroutine(rootItem));
             }
         }
 
         private System.Collections.IEnumerator RebuildFloorLoot3DModelCoroutine(Item rootItem)
         {
-            yield return null;
-            CustomDragState.InvalidateItemIcon(rootItem);
-            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-            var mp = gw?.MainPlayer;
-            if (gw?.LootItems == null || mp == null) yield break;
-
-            EFT.Interactive.LootItem? targetLi = null;
-            for (int i = 0; i < gw.LootItems.Count; i++)
-            {
-                var li = gw.LootItems.GetByIndex(i);
-                if (li != null && li.Item == rootItem)
-                {
-                    targetLi = li;
-                    break;
-                }
-            }
-            if (targetLi == null) yield break;
-
-            Vector3 pos = targetLi.transform.position;
-            Quaternion rot = targetLi.transform.rotation;
             try
             {
-                gw.DestroyLoot(targetLi);
+                yield return null;
+                CustomDragState.InvalidateItemIcon(rootItem);
+                var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+                var mp = gw?.MainPlayer;
+                if (gw?.LootItems == null || mp == null) yield break;
+
                 var setupMethod = HarmonyLib.AccessTools.Method(typeof(GameWorld), "SetupItem",
                     new[] { typeof(Item), typeof(IPlayer), typeof(Vector3), typeof(Quaternion) });
-                var rebuilt = setupMethod?.Invoke(gw, new object[] { rootItem, mp, pos, rot }) as EFT.Interactive.LootItem;
-                if (rebuilt != null)
+                if (setupMethod == null) yield break;
+
+                EFT.Interactive.LootItem? targetLi = null;
+                for (int i = 0; i < gw.LootItems.Count; i++)
                 {
-                    rebuilt.transform.SetPositionAndRotation(pos, rot);
-                    var rb = rebuilt.GetComponent<Rigidbody>();
-                    if (rb != null)
+                    var li = gw.LootItems.GetByIndex(i);
+                    if (li != null && li.Item == rootItem)
                     {
-                        rb.velocity = Vector3.zero;
-                        rb.angularVelocity = Vector3.zero;
-                        rb.isKinematic = true;
-                        rb.Sleep();
+                        targetLi = li;
+                        break;
                     }
-                    _floorItemMotion[rootItem.Id] = (pos, 10);
                 }
-                _revealedFloorItemIds.Add(rootItem.Id);
+                if (targetLi == null) yield break;
+
+                Vector3 pos = targetLi.transform.position;
+                Quaternion rot = targetLi.transform.rotation;
+                try
+                {
+                    gw.DestroyLoot(targetLi);
+                    Floor3DRebuildCount++;
+                    var rebuilt = setupMethod.Invoke(gw, new object[] { rootItem, mp, pos, rot }) as EFT.Interactive.LootItem;
+                    if (rebuilt != null)
+                    {
+                        _pickedUpFloorItemIds.Remove(rootItem.Id);
+                        rebuilt.transform.SetPositionAndRotation(pos, rot);
+                        var rb = rebuilt.GetComponent<Rigidbody>();
+                        if (rb != null)
+                        {
+                            rb.velocity = Vector3.zero;
+                            rb.angularVelocity = Vector3.zero;
+                            rb.isKinematic = true;
+                            rb.Sleep();
+                        }
+                        _floorItemMotion[rootItem.Id] = (pos, 10);
+                    }
+                    _revealedFloorItemIds.Add(rootItem.Id);
+                }
+                catch (Exception ex)
+                {
+                    FastMenuPlugin.Log.LogWarning($"[FloorVicinity] RebuildFloorLoot3DModel failed for {rootItem.LocalizedShortName()}: {ex.Message}");
+                }
+                _floorDirty = true;
+                _dirty = true;
             }
-            catch (Exception ex)
+            finally
             {
-                FastMenuPlugin.Log.LogWarning($"[FloorVicinity] RebuildFloorLoot3DModel failed for {rootItem.LocalizedShortName()}: {ex.Message}");
+                _rebuildingFloorLootIds.Remove(rootItem.Id);
             }
-            _floorDirty = true;
-            _dirty = true;
         }
 
         private static bool TryGetFloorVicinityReachable(Item? item, out bool reachable)
@@ -1269,6 +1298,7 @@ namespace FastMenu
             {
                 if (rt == null || prevRt == null) continue;
                 if (dragged == null ||
+                    !FastMenuWidgets.IsPointerOverGridOrDescendant(rt) ||
                     !RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, Input.mousePosition, null, out var lp) ||
                     lp.x < 0 || lp.x > grid.GridWidth * SubCell || lp.y > 0 || -lp.y > grid.GridHeight * SubCell)
                 {
@@ -1333,7 +1363,7 @@ namespace FastMenu
             PlayerPrefs.Save();
         }
 
-        private bool ThrowSingleItemToFloor(InventoryController invCtrl, Item it, Action<IResult>? onDone = null)
+        private bool ThrowSingleItemToFloor(InventoryController invCtrl, Item it, Action<IResult>? onDone = null, bool rebuildFloorVisuals = true)
         {
             if (invCtrl == null || it == null) return false;
             if (_activeFloorReachable.ContainsKey(it.Id)) return false;
@@ -1372,7 +1402,7 @@ namespace FastMenu
                                 }
                                 catch { }
                             }
-                            if (floorParent != null && floorParent != it)
+                            if (rebuildFloorVisuals && floorParent != null && floorParent != it)
                                 RefreshFloorItemVisuals(floorParent);
                             if (this != null)
                             {
@@ -1410,6 +1440,7 @@ namespace FastMenu
                 if (!hasSelectedAncestor) filtered.Add(it);
             }
 
+            var affectedFloorParents = new HashSet<Item>();
             foreach (var it in filtered)
             {
                 if (this == null || !gameObject.activeInHierarchy || invCtrl == null) break;
@@ -1417,10 +1448,16 @@ namespace FastMenu
                 if (CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invCtrl, it))
                     continue;
 
+                var floorParent = FindRootFloorItem(it);
                 var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
                 try
                 {
-                    if (!ThrowSingleItemToFloor(invCtrl, it, _ => tcs.TrySetResult(true)))
+                    if (!ThrowSingleItemToFloor(invCtrl, it, r =>
+                    {
+                        if (r != null && r.Succeed && floorParent != null && floorParent != it)
+                            affectedFloorParents.Add(floorParent);
+                        tcs.TrySetResult(true);
+                    }, rebuildFloorVisuals: false))
                         tcs.TrySetResult(false);
                 }
                 catch
@@ -1430,6 +1467,9 @@ namespace FastMenu
                 await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(1200));
                 await System.Threading.Tasks.Task.Yield();
             }
+
+            foreach (var fp in affectedFloorParents)
+                RefreshFloorItemVisuals(fp);
 
             CustomDragState.ClearSelection();
             if (this != null && gameObject.activeInHierarchy)
@@ -1999,6 +2039,11 @@ namespace FastMenu
             var rigPacked = FastMenuWidgets.PackContainerGrids(rig, SubCell, 380f, 4f, out float rigW, out float rigH);
             var bpPacked = FastMenuWidgets.PackContainerGrids(bp, SubCell, 380f, 4f, out float bpW, out float bpH);
             var secPacked = FastMenuWidgets.PackContainerGrids(sec, SubCell, 240f, 4f, out float secW, out float secH);
+            var bpSlotsCount = FastMenuWidgets.IsBackpackGunSlotModInstalled ? (bp?.Slots?.Count(s => s != null && !s.Locked) ?? 0) : 0;
+            bool bpSlotUnderEquip = bpSlotsCount == 1 && bpH >= 156f;
+            float bpSlotW = bpSlotUnderEquip ? 100f : 72f;
+            float bpSlotH = bpSlotUnderEquip ? Math.Min(186f, Math.Max(130f, bpH - 104f)) : 148f;
+            float bpSlotsW = (!bpSlotUnderEquip && bpSlotsCount > 0) ? (bpSlotsCount * (bpSlotW + 4f) + 4f) : 0f;
 
             float pocketsW, pocketsH;
             ComputePocketsBounds(pockets, includeSpecialSlots: true, out pocketsW, out pocketsH);
@@ -2012,8 +2057,9 @@ namespace FastMenu
             float secWinH = (secH > 0f ? 24f + secH : 24f) + 4f;
             float rigWinW = Math.Max(124f, (rigW > 0f ? 106f + rigW : 96f) + 12f);
             float rigWinH = Math.Max(100f, 4f + rigH) + 4f;
-            float bpWinW = Math.Max(124f, (bpW > 0f ? 106f + bpW : 96f) + 12f);
-            float bpWinH = Math.Max(100f, 4f + bpH) + 4f;
+            float bpWinW = Math.Max(124f, (bpW > 0f ? 106f + bpW + bpSlotsW : 96f + bpSlotsW) + 12f);
+            float bpMinH = bpSlotsCount > 0 ? (bpSlotUnderEquip ? (104f + bpSlotH) : bpSlotH) : 0f;
+            float bpWinH = Math.Max(100f, 4f + Math.Max(bpH, bpMinH)) + 4f;
 
             float curX = 12f;
             float gap = 8f;
@@ -2059,8 +2105,12 @@ namespace FastMenu
         private void BuildContainerLootPanel(CompoundItem loot)
         {
             var packed = FastMenuWidgets.PackContainerGrids(loot, SubCell, 520f, 4f, out float pw, out float ph);
-            float winW = Math.Clamp(Math.Max(160f, pw) + 20f, 180f, 580f);
-            float winH = Math.Clamp(Math.Max(48f, ph) + 40f, 88f, 520f);
+            var bpSlots = (FastMenuWidgets.IsBackpackGunSlotModInstalled && loot is Backpack && loot.Slots != null)
+                ? loot.Slots.Where(s => s != null && !s.Locked).ToList()
+                : null;
+            float slotsW = (bpSlots != null && bpSlots.Count > 0) ? (bpSlots.Count * (72f + 4f) + 6f) : 0f;
+            float winW = Math.Clamp(Math.Max(160f, pw + slotsW) + 20f, 180f, 700f);
+            float winH = Math.Clamp(Math.Max(48f, Math.Max(ph, slotsW > 0f ? 148f : 0f)) + 40f, 88f, 520f);
 
             _lootPanelGo = FastMenuWidgets.CreatePanel("InRaidContainerLoot", transform,
                 Vector2.zero, Vector2.zero,
@@ -2118,7 +2168,28 @@ namespace FastMenu
 
             foreach (var (grid, gx, gy, gw, gh) in packed)
                 RenderSubGrid(grid, hgrt, new Vector2(gx, -gy), gw, gh);
+            if (bpSlots != null && bpSlots.Count > 0)
+            {
+                float sx = pw > 0f ? pw + 6f : 0f;
+                foreach (var bpSlot in bpSlots)
+                {
+                    RenderContainerAttachmentSlot(hgrt, bpSlot, sx, 0f, 72f, 148f, loot);
+                    sx += 76f;
+                }
+            }
         }
+
+        private const string PrefAutoOpenEnemyContainers = "FastMenu_AutoOpenEnemyContainers";
+        private static bool AutoOpenEnemyContainers
+        {
+            get => PlayerPrefs.GetInt(PrefAutoOpenEnemyContainers, 0) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(PrefAutoOpenEnemyContainers, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+        }
+        private string? _autoOpenedEnemyId;
 
         private void BuildEnemyLootPanel(InventoryEquipment enemyEquip)
         {
@@ -2138,13 +2209,55 @@ namespace FastMenu
             float enemyWeapY = enemyGearY - (weapH + 28f) - gap;
 
             // 1. Enemy Gear + clickable Rig & Backpack slots (top-right corner)
-            var enemyGearBody = CreateInRaidSubWindow("EnemyGear", Loc.T("ЭКИПИРОВКА ВРАГА", "ENEMY GEAR"), new Vector2(enemyGearX, enemyGearY), gearW, gearH, includeControls: false);
+            var enemyGearBody = CreateInRaidSubWindow("EnemyGear", $"{Loc.Eft("GEAR", "СНАРЯЖЕНИЕ", "GEAR")} <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>", new Vector2(enemyGearX, enemyGearY), gearW, gearH, includeControls: false);
+            var enemyGearHeader = enemyGearBody.parent?.Find("Header");
+            if (enemyGearHeader != null)
+            {
+                bool autoOn = AutoOpenEnemyContainers;
+                Image? autoBg = null;
+                TextMeshProUGUI? autoTxt = null;
+                var autoBtn = FastMenuWidgets.CreateButton(enemyGearHeader, _font,
+                    Loc.T("АВТО", "AUTO"), 10f,
+                    autoOn ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                    autoOn ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim, () =>
+                    {
+                        bool next = !AutoOpenEnemyContainers;
+                        AutoOpenEnemyContainers = next;
+                        if (autoBg != null) autoBg.color = next ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                        if (autoTxt != null) autoTxt.color = next ? FastMenuWidgets.TextGold : FastMenuWidgets.TextDim;
+                        if (next && _lootItem is InventoryEquipment curEnemy)
+                        {
+                            if (curEnemy.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem is SearchableItem rigSi)
+                                OpenEnemyContainerAndSearch(EquipmentSlot.TacticalVest, rigSi);
+                            if (curEnemy.GetSlot(EquipmentSlot.Backpack)?.ContainedItem is SearchableItem bpSi)
+                                OpenEnemyContainerAndSearch(EquipmentSlot.Backpack, bpSi);
+                        }
+                    });
+                autoBg = autoBtn.GetComponent<Image>();
+                autoTxt = autoBtn.GetComponentInChildren<TextMeshProUGUI>();
+                var abRt = autoBtn.GetComponent<RectTransform>();
+                abRt.anchorMin = new Vector2(1f, 0.1f);
+                abRt.anchorMax = new Vector2(1f, 0.9f);
+                abRt.pivot = new Vector2(1f, 0.5f);
+                float rightOff = HideAllLockButtons ? -4f : -28f;
+                abRt.offsetMin = new Vector2(rightOff - 48f, 0f);
+                abRt.offsetMax = new Vector2(rightOff, 0f);
+            }
             BuildGearBlock(enemyGearBody, enemyEquip, 0f, showHp: false);
             CreateEquipSlot(enemyGearBody, enemyEquip, Loc.Eft("TACTICAL RIG", "РАЗГРУЗКА", "TACTICAL RIG"), EquipmentSlot.TacticalVest, 4f, -214f, 2, 2);
             CreateEquipSlot(enemyGearBody, enemyEquip, Loc.Eft("BACKPACK", "РЮКЗАК", "BACKPACK"), EquipmentSlot.Backpack, 114f, -214f, 2, 2);
 
+            if (AutoOpenEnemyContainers && _autoOpenedEnemyId != enemyEquip.Id)
+            {
+                _autoOpenedEnemyId = enemyEquip.Id;
+                if (enemyEquip.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem is SearchableItem rigSi && !CustomInspectWindow.IsContainerOpen(rigSi.Id))
+                    OpenEnemyContainerAndSearch(EquipmentSlot.TacticalVest, rigSi);
+                if (enemyEquip.GetSlot(EquipmentSlot.Backpack)?.ContainedItem is SearchableItem bpSi && !CustomInspectWindow.IsContainerOpen(bpSi.Id))
+                    OpenEnemyContainerAndSearch(EquipmentSlot.Backpack, bpSi);
+            }
+
             // 2. Enemy Weapons & Pockets (directly below Enemy Gear)
-            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", Loc.T("ОРУЖИЕ И КАРМАНЫ ВРАГА", "ENEMY WEAPONS & POCKETS"), new Vector2(enemyWeapX, enemyWeapY), weapW, weapH, includeControls: false);
+            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", $"{Loc.Eft("WEAPONS", "ОРУЖИЕ", "WEAPONS")} & {Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS")} <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>", new Vector2(enemyWeapX, enemyWeapY), weapW, weapH, includeControls: false);
             BuildPocketsBlock(enemyWeapBody, pockets, 0f, 0f, includeSpecialSlots: false);
             CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, weapY, 4, 2);
             CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, weapY, 2, 2);
@@ -2924,6 +3037,144 @@ namespace FastMenu
             {
                 RenderSubGrid(grid, parent, new Vector2(baseX + 106f + gx, -4f - gy), gw, gh, slotType, equip == _lootItem);
             }
+            if (FastMenuWidgets.IsBackpackGunSlotModInstalled && slotType == EquipmentSlot.Backpack)
+            {
+                var bpContainer = equip.GetSlot(EquipmentSlot.Backpack)?.ContainedItem as CompoundItem;
+                var bpSlots = bpContainer?.Slots?.Where(s => s != null && !s.Locked).ToList();
+                if (bpSlots != null && bpSlots.Count > 0)
+                {
+                    float packedMaxW = packed.Count > 0 ? packed.Max(p => p.X + p.W) : 0f;
+                    float packedMaxH = packed.Count > 0 ? packed.Max(p => p.Y + p.H) : 0f;
+                    bool bpSlotUnderEquip = bpSlots.Count == 1 && packedMaxH >= 156f;
+                    float w = bpSlotUnderEquip ? 100f : 72f;
+                    float h = bpSlotUnderEquip ? Math.Min(186f, Math.Max(130f, packedMaxH - 104f)) : 148f;
+                    float sx = baseX + 106f + (packedMaxW > 0f ? packedMaxW + 6f : 0f);
+                    foreach (var bpSlot in bpSlots)
+                    {
+                        float posX = bpSlotUnderEquip ? baseX : sx;
+                        float posY = bpSlotUnderEquip ? -108f : -4f;
+                        RenderContainerAttachmentSlot(parent, bpSlot, posX, posY, w, h, bpContainer);
+                        sx += w + 4f;
+                    }
+                }
+            }
+        }
+
+        private void RenderContainerAttachmentSlot(Transform parent, Slot slot, float x, float y, float w, float h, CompoundItem? ownerContainer)
+        {
+            var box = FastMenuWidgets.CreatePanel($"BpSlot_{slot.ID}", parent,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+            var brt = box.GetComponent<RectTransform>();
+            brt.pivot = new Vector2(0f, 1f);
+            brt.anchoredPosition = new Vector2(x, y);
+            brt.sizeDelta = new Vector2(w, h);
+
+            FastMenuWidgets.CreateText(box.transform, _font, FastMenuWidgets.GetSlotDisplayLabel(slot), 11f,
+                new Vector2(0.04f, 0.84f), new Vector2(0.96f, 0.99f),
+                TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
+
+            var itemHost = FastMenuWidgets.CreateRect("ItemHost", box.transform,
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.84f), Color.clear);
+            itemHost.GetComponent<Image>().raycastTarget = false;
+
+            float hostW = w * 0.90f;
+            float hostH = h * 0.80f;
+
+            int trackedIdx = _trackedSlots.Count;
+            _trackedSlots.Add((slot, slot.ContainedItem?.Id, GetItemIconSignature(slot.ContainedItem), null));
+
+            string compat = FastMenuWidgets.GetBackpackSlotCompatibilityText(slot);
+            if (!string.IsNullOrEmpty(compat))
+            {
+                var hover = box.AddComponent<BackpackSlotCompatHover>();
+                hover.CanvasRoot = transform;
+                hover.Font = _font;
+                hover.Slot = slot;
+                hover.CompatText = compat;
+            }
+
+            var sh = box.AddComponent<CustomSlotDragHighlight>();
+            sh.Slot = slot;
+            sh.InvController = _invController;
+            sh.TargetBg = box.GetComponent<Image>();
+            sh.TargetOutline = box.GetComponent<Outline>();
+            sh.NormalColor = FastMenuWidgets.SlotBg;
+            sh.NormalBorderColor = FastMenuWidgets.BorderOlive;
+
+            box.AddComponent<CustomDropZone>().OnDropAction = ped =>
+            {
+                var dragged = CustomDragState.DraggedItem;
+                if (dragged == null) return;
+                if (slot.ContainedItem == null)
+                {
+                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
+                    {
+                        FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                        RebuildAll();
+                    }
+                }
+                else if (slot.ContainedItem != dragged && dragged.CurrentAddress != null)
+                {
+                    var existing = slot.ContainedItem;
+                    if (!slot.Filters.CheckItemFilter(dragged))
+                    {
+                        if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                        {
+                            CustomDragState.InvalidateItemIcon(existing);
+                            RebuildAll();
+                            return;
+                        }
+                        if (existing is CompoundItem slotSub)
+                        {
+                            var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
+                            if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
+                            {
+                                CustomDragState.InvalidateItemIcon(existing);
+                                RebuildAll();
+                            }
+                        }
+                        return;
+                    }
+                    var swapRes = ItemManipulator.Swap(dragged, slot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
+                    if (swapRes.Succeeded)
+                    {
+                        CustomDragState.EndDrag();
+                        _ = _invController.TryRunNetworkTransaction(swapRes, null);
+                        FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                        RebuildAll();
+                    }
+                }
+            };
+
+            var contained = slot.ContainedItem;
+            if (contained != null)
+            {
+                if (IsItemUnknownInRaid(contained) && ownerContainer != null)
+                {
+                    var unkGo = FastMenuWidgets.CreateRect("Icon", itemHost.transform,
+                        Vector2.zero, Vector2.one, new Color(0.05f, 0.05f, 0.05f, 0.92f));
+                    unkGo.GetComponent<Image>().raycastTarget = false;
+                    FastMenuWidgets.CreateText(itemHost.transform, _font, "?", 16f,
+                        new Vector2(0.04f, 0.20f), new Vector2(0.96f, 0.90f),
+                        TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
+                    if (IsItemActivelySearching(contained.Id))
+                        AttachSearchProgressBar(itemHost.transform, contained);
+                    var btn = box.AddComponent<Button>();
+                    btn.transition = Selectable.Transition.None;
+                    btn.onClick.AddListener(() => PrioritizeSearchItem(contained, ownerContainer));
+                }
+                else
+                {
+                    var tileGo = SpawnTileItem(itemHost.transform, contained);
+                    FastMenuWidgets.ApplyVerticalButtUpIcon(tileGo.transform, contained, hostW, hostH);
+                    var iconImg = tileGo.GetComponent<CustomDraggableItem>()?.IconImage;
+                    _trackedSlots[trackedIdx] = (slot, contained.Id, GetItemIconSignature(contained), iconImg);
+                }
+            }
+            else
+            {
+                FastMenuWidgets.AttachBackpackSlotGhost(itemHost.transform, slot, hostW, hostH);
+            }
         }
 
         private void CreateEquipSlot(Transform parent, InventoryEquipment equip, string title, EquipmentSlot slotType,
@@ -2998,7 +3249,27 @@ namespace FastMenu
                 }
                 else if (slot.ContainedItem != dragged && dragged.CurrentAddress != null)
                 {
-                    var swapRes = ItemManipulator.Swap(dragged, slot.CreateItemAddress(), slot.ContainedItem, dragged.CurrentAddress, _invController, true);
+                    var existing = slot.ContainedItem;
+                    if (!slot.Filters.CheckItemFilter(dragged))
+                    {
+                        if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                        {
+                            CustomDragState.InvalidateItemIcon(existing);
+                            RebuildAll();
+                            return;
+                        }
+                        if (existing is CompoundItem slotSub)
+                        {
+                            var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
+                            if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
+                            {
+                                CustomDragState.InvalidateItemIcon(existing);
+                                RebuildAll();
+                            }
+                        }
+                        return;
+                    }
+                    var swapRes = ItemManipulator.Swap(dragged, slot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
                     if (swapRes.Succeeded)
                     {
                         CustomDragState.EndDrag();
@@ -4424,12 +4695,18 @@ namespace FastMenu
                     continue;
 
                 string qName = Loc.QuestName(q);
+                string qLocName = string.Equals(qLoc, "any", StringComparison.OrdinalIgnoreCase)
+                    ? Loc.QuestLocationName(qLoc)
+                    : CustomQuestsView.GetQuestZonesDisplay(q);
+                if (qLocName.Length > 48)
+                    qLocName = Loc.QuestLocationName(qLoc);
+                string qDisplay = !string.IsNullOrEmpty(qLocName) ? $"[{qLocName}] {qName}" : qName;
                 foreach (var cond in conds)
                 {
                     if (cond == null || q.IsConditionDone(cond)) continue;
                     double cur = q.ProgressCheckers != null && q.ProgressCheckers.TryGetValue(cond, out var chk) ? chk.CurrentValue : 0;
                     string cTitle = Loc.ConditionText(cond);
-                    entries.Add((q, $"[{qName}] [{cur:0.#}/{cond.value:0.#}] {cTitle}"));
+                    entries.Add((q, $"[{qDisplay}] [{cur:0.#}/{cond.value:0.#}] {cTitle}"));
                 }
             }
 
@@ -4826,7 +5103,7 @@ namespace FastMenu
             if (_activeTransitPoint != null && _activePoint == null)
             {
                 string tLoc = !string.IsNullOrEmpty(_activeTransitPoint.parameters?.location)
-                    ? $"{_activeTransitPoint.parameters.location} Name".Localized()
+                    ? Loc.Eft($"{_activeTransitPoint.parameters.location} Name")
                     : Loc.T("ПЕРЕХОД", "TRANSIT");
                 if (_isTransiting)
                 {
@@ -4846,7 +5123,9 @@ namespace FastMenu
                 return;
             }
 
-            string exitName = (_activePoint!.Settings?.Name ?? _activePoint.Description ?? Loc.Eft("Exit")).Localized();
+            string exitName = !string.IsNullOrEmpty(_activePoint!.Settings?.Name)
+                ? Loc.Eft(_activePoint.Settings.Name)
+                : (!string.IsNullOrEmpty(_activePoint.Description) ? Loc.Eft(_activePoint.Description) : Loc.Eft("Exit"));
             bool available = _activePoint.Status != EFT.Interactive.EExfiltrationStatus.NotPresent &&
                              !_activePoint.UnmetRequirements(_activePlayer).Any();
 
@@ -5348,7 +5627,9 @@ namespace FastMenu
             if (!InRaidPauseOverlay.IsOpen && Input.GetKeyDown(KeyCode.O))
                 InRaidMinimalHud.ToggleExtractsPanel();
 
-            if (!InRaidInventoryHUD.IsOpen && !InRaidPauseOverlay.IsOpen && Input.GetKeyDown(KeyCode.R) &&
+            var selGo = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+            bool typingInField = selGo != null && selGo.GetComponent<TMP_InputField>() != null;
+            if (!InRaidPauseOverlay.IsOpen && !typingInField && Input.GetKeyDown(KeyCode.R) &&
                 !InRaidMagLoader.IsLoading &&
                 (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
                 !Input.GetKey(KeyCode.W) && !Input.GetKey(KeyCode.A) && !Input.GetKey(KeyCode.S) && !Input.GetKey(KeyCode.D) &&
@@ -5380,6 +5661,7 @@ namespace FastMenu
             {
                 var dragged = CustomDragState.DraggedItem;
                 if (dragged == null ||
+                    !FastMenuWidgets.IsPointerOverGridOrDescendant(_transitGridRt) ||
                     !RectTransformUtility.ScreenPointToLocalPointInRectangle(_transitGridRt, Input.mousePosition, null, out var lp) ||
                     lp.x < 0 || lp.x > _transitGrid.GridWidth * _transitCell || lp.y > 0 || -lp.y > _transitGrid.GridHeight * _transitCell)
                 {
@@ -5658,6 +5940,9 @@ namespace FastMenu
         private Weapon? _autoQueueWeapon;
         private Item? _lastHeldItem;
         private bool _isUnloading;
+        private readonly Queue<Magazine> _unloadQueue = new();
+        private readonly Queue<Magazine> _loadQueue = new();
+        private string? _loadQueueAmmoTpl;
         private float _holsterWait;
         private float _holsterSafetyTimer;
         private float _timer;
@@ -5726,6 +6011,51 @@ namespace FastMenu
 
         private InRaidOverlayEditFrame? _editFrame;
 
+        private static Ammo? FindLooseEquipmentAmmoForMag(InventoryController invController, Magazine mag, string? tplId = null)
+        {
+            var equip = invController?.Inventory?.Equipment;
+            if (equip == null || mag == null) return null;
+            Ammo? best = null;
+            foreach (var it in equip.GetAllItems())
+            {
+                if (it is not Ammo am || am.StackObjectsCount <= 0 || am.Parent?.Container == null) continue;
+                if (am.Parent.Container.ParentItem is Magazine) continue;
+                if (CustomDragState.IsItemLockedOrInLockedContainer(am)) continue;
+                if (!string.IsNullOrEmpty(tplId) && am.StringTemplateId != tplId) continue;
+                if (!mag.CheckCompatibility(am)) continue;
+                if (best == null || am.StackObjectsCount > best.StackObjectsCount)
+                    best = am;
+            }
+            return best;
+        }
+
+        public static void StartLoadingQueue(InventoryController invController, IEnumerable<Magazine> mags, string ammoTplId)
+        {
+            if (invController == null || mags == null || string.IsNullOrEmpty(ammoTplId)) return;
+            if (IsLoading || IsHandsBusyForMagAction()) return;
+
+            var list = mags.Where(m => m != null && m.Count < m.MaxCount && m.Parent?.Container != null && ReferenceEquals(m.Owner, invController)).ToList();
+            if (list.Count == 0) return;
+
+            int firstIdx = -1;
+            Ammo? firstAmmo = null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                firstAmmo = FindLooseEquipmentAmmoForMag(invController, list[i], ammoTplId);
+                if (firstAmmo != null) { firstIdx = i; break; }
+            }
+            if (firstIdx < 0 || firstAmmo == null) return;
+
+            StartLoading(invController, firstAmmo, list[firstIdx]);
+            if (_instance != null)
+            {
+                _instance._loadQueue.Clear();
+                for (int i = firstIdx + 1; i < list.Count; i++)
+                    _instance._loadQueue.Enqueue(list[i]);
+                _instance._loadQueueAmmoTpl = ammoTplId;
+            }
+        }
+
         public static void StartLoading(InventoryController invController, Ammo ammo, Magazine mag, Weapon? queueWeapon = null)
         {
             if (IsLoading || IsHandsBusyForMagAction()) return;
@@ -5738,10 +6068,43 @@ namespace FastMenu
             _instance._ammo = ammo;
             _instance._mag = mag;
             _instance._isUnloading = false;
+            _instance._unloadQueue.Clear();
+            _instance._loadQueue.Clear();
+            _instance._loadQueueAmmoTpl = null;
             _instance._holsterWait = 0f;
             _instance._autoQueueWeapon = queueWeapon;
             _instance._timer = 0f;
             _instance.BeginHandsAndSpeedLimit();
+        }
+
+        public static void StartUnloadingQueue(InventoryController invController, IEnumerable<Magazine> mags)
+        {
+            if (invController == null || mags == null) return;
+            var list = mags.Where(m => m != null && m.Count > 0 && m.Parent?.Container != null).ToList();
+            if (list.Count == 0) return;
+            if (IsLoading || IsHandsBusyForMagAction()) return;
+
+            if (!FastMenuPlugin.EnableRaidMagLoadWhileWalking.Value)
+            {
+                _ = UnloadQueueInstantAsync(invController, list);
+                return;
+            }
+
+            EnsureInstance();
+            _instance!._unloadQueue.Clear();
+            for (int i = 1; i < list.Count; i++)
+                _instance._unloadQueue.Enqueue(list[i]);
+            StartUnloading(invController, list[0]);
+        }
+
+        private static async System.Threading.Tasks.Task UnloadQueueInstantAsync(InventoryController invController, List<Magazine> list)
+        {
+            foreach (var mag in list)
+            {
+                if (mag == null || mag.Count <= 0) continue;
+                try { await invController.UnloadMagazine(mag, false); } catch { }
+            }
+            InRaidInventoryHUD.MarkDirtyIfOpen();
         }
 
         public static void StartUnloading(InventoryController invController, Magazine mag)
@@ -5785,6 +6148,8 @@ namespace FastMenu
             if (equip == null) return;
 
             var (mag, ammo) = FindNextMagAndAmmoForWeapon(equip, wep);
+            if (mag == null || ammo == null)
+                (mag, ammo) = FindNextOtherWeaponMagAndAmmo(equip);
             if (mag == null || ammo == null) return;
             StartLoading(invCtrl, ammo, mag, queueWeapon: wep);
         }
@@ -5834,6 +6199,115 @@ namespace FastMenu
             return (null, null);
         }
 
+        private static (Magazine? Mag, Ammo? Ammo) FindNextOtherWeaponMagAndAmmo(InventoryEquipment equip)
+        {
+            if (equip == null) return (null, null);
+            var allMags = new List<Magazine>();
+            var allAmmo = new List<Ammo>();
+            foreach (var st in new[] { EquipmentSlot.TacticalVest, EquipmentSlot.Pockets, EquipmentSlot.Backpack })
+            {
+                if (equip.GetSlot(st)?.ContainedItem is not CompoundItem ci) continue;
+                foreach (var it in ci.GetAllItems())
+                {
+                    if (it is Magazine m && m.Count < m.MaxCount && m.Parent?.Container != null)
+                        allMags.Add(m);
+                    else if (it is Ammo a && a.StackObjectsCount > 0 && a.Parent?.Container != null && a.Parent.Container.ParentItem is not Magazine)
+                        allAmmo.Add(a);
+                }
+            }
+            if (allMags.Count == 0 || allAmmo.Count == 0) return (null, null);
+            foreach (var m in allMags.OrderBy(x => x.Count))
+            {
+                var compat = allAmmo.FirstOrDefault(a => m.CheckCompatibility(a));
+                if (compat != null) return (m, compat);
+            }
+            return (null, null);
+        }
+
+        private string FormatMagProgressText()
+        {
+            if (_mag == null) return "";
+            string magName = Loc.ItemShortName(_mag);
+            Item? ammoItem = _isUnloading
+                ? (_mag.FirstRealAmmo() as Item)
+                : (_ammo as Item);
+            string ammoName = ammoItem != null ? Loc.ItemName(ammoItem) : "";
+            return string.IsNullOrEmpty(ammoName)
+                ? $"{magName} ({_mag.Count}/{_mag.MaxCount})"
+                : $"{magName}  •  {ammoName} ({_mag.Count}/{_mag.MaxCount})";
+        }
+
+        private bool TryAdvanceUnloadQueue()
+        {
+            while (_unloadQueue.Count > 0)
+            {
+                var nextMag = _unloadQueue.Dequeue();
+                if (nextMag != null && nextMag.Count > 0 && nextMag.Parent != null)
+                {
+                    _mag = nextMag;
+                    _timer = 0f;
+                    if (_hudText != null)
+                        _hudText.text = FormatMagProgressText();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool TryAdvanceLoadQueue(Player? mp)
+        {
+            if (_mag != null && _mag.Count < _mag.MaxCount && _loadQueueAmmoTpl != null && _invController != null)
+            {
+                var sameMagNextAmmo = FindLooseEquipmentAmmoForMag(_invController, _mag, _loadQueueAmmoTpl);
+                if (sameMagNextAmmo != null)
+                {
+                    _ammo = sameMagNextAmmo;
+                    _timer = 0f;
+                    return true;
+                }
+            }
+            if (_loadQueue.Count > 0 && _loadQueueAmmoTpl != null && _invController != null)
+            {
+                while (_loadQueue.Count > 0)
+                {
+                    var nextQMag = _loadQueue.Dequeue();
+                    if (nextQMag == null || nextQMag.Count >= nextQMag.MaxCount || nextQMag.Parent?.Container == null)
+                        continue;
+                    var nextQAmmo = FindLooseEquipmentAmmoForMag(_invController, nextQMag, _loadQueueAmmoTpl);
+                    if (nextQAmmo != null)
+                    {
+                        _mag = nextQMag;
+                        _ammo = nextQAmmo;
+                        _timer = 0f;
+                        if (_hudText != null)
+                            _hudText.text = FormatMagProgressText();
+                        return true;
+                    }
+                }
+            }
+            if (_autoQueueWeapon != null && mp?.InventoryController?.Inventory?.Equipment != null)
+            {
+                var eq = mp.InventoryController.Inventory.Equipment;
+                var (nextMag, nextAmmo) = FindNextMagAndAmmoForWeapon(eq, _autoQueueWeapon);
+                if (nextMag != null && nextAmmo != null)
+                {
+                    _mag = nextMag;
+                    _ammo = nextAmmo;
+                    _timer = 0f;
+                    return true;
+                }
+                var (otherMag, otherAmmo) = FindNextOtherWeaponMagAndAmmo(eq);
+                if (otherMag != null && otherAmmo != null)
+                {
+                    _mag = otherMag;
+                    _ammo = otherAmmo;
+                    _timer = 0f;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static void StopLoading()
         {
             if (_instance == null) return;
@@ -5842,6 +6316,9 @@ namespace FastMenu
             _instance._ammo = null;
             _instance._mag = null;
             _instance._isUnloading = false;
+            _instance._unloadQueue.Clear();
+            _instance._loadQueue.Clear();
+            _instance._loadQueueAmmoTpl = null;
             _instance.EndHandsAndSpeedLimit();
             if (_instance._hudBarGo != null) _instance._hudBarGo.SetActive(false);
             if (hadActive) CustomDragState.OnRefreshRequested?.Invoke();
@@ -5953,11 +6430,7 @@ namespace FastMenu
                 _hudBarGo.SetActive(true);
                 if (_hudFillRt != null) _hudFillRt.anchorMax = new Vector2(0f, 1f);
                 if (_hudText != null)
-                {
-                    _hudText.text = _isUnloading
-                        ? Loc.T($"РАЗРЯДКА МАГАЗИНА: {_mag?.Count ?? 0}/{_mag?.MaxCount ?? 0}  (клик мыши — отмена)", $"UNLOADING MAG: {_mag?.Count ?? 0}/{_mag?.MaxCount ?? 0}  (click to cancel)")
-                        : Loc.T($"ЗАРЯДКА МАГАЗИНА: {_mag?.Count ?? 0}/{_mag?.MaxCount ?? 0}  (клик мыши — отмена)", $"LOADING MAG: {_mag?.Count ?? 0}/{_mag?.MaxCount ?? 0}  (click to cancel)");
-                }
+                    _hudText.text = FormatMagProgressText();
             }
         }
 
@@ -6190,6 +6663,7 @@ namespace FastMenu
             {
                 if (_mag.Count <= 0)
                 {
+                    if (TryAdvanceUnloadQueue()) return;
                     StopLoading();
                     return;
                 }
@@ -6198,17 +6672,7 @@ namespace FastMenu
             {
                 if (_mag.Count >= _mag.MaxCount || _ammo == null || _ammo.StackObjectsCount <= 0 || _ammo.Parent == null || _ammo.CurrentAddress == null)
                 {
-                    if (_autoQueueWeapon != null && mp.InventoryController?.Inventory?.Equipment != null)
-                    {
-                        var (nextMag, nextAmmo) = FindNextMagAndAmmoForWeapon(mp.InventoryController.Inventory.Equipment, _autoQueueWeapon);
-                        if (nextMag != null && nextAmmo != null)
-                        {
-                            _mag = nextMag;
-                            _ammo = nextAmmo;
-                            _timer = 0f;
-                            return;
-                        }
-                    }
+                    if (TryAdvanceLoadQueue(mp)) return;
                     StopLoading();
                     return;
                 }
@@ -6255,6 +6719,13 @@ namespace FastMenu
                 {
                     if (!TryUnloadOneRound())
                     {
+                        if (TryAdvanceUnloadQueue()) return;
+                        StopLoading();
+                        return;
+                    }
+                    if (_mag.Count <= 0)
+                    {
+                        if (TryAdvanceUnloadQueue()) return;
                         StopLoading();
                         return;
                     }
@@ -6276,23 +6747,14 @@ namespace FastMenu
                         if (beforeMagCount + 1 >= _mag.MaxCount || beforeAmmoCount - 1 <= 0 ||
                             _ammo == null || _ammo.Parent == null || _ammo.CurrentAddress == null)
                         {
-                            if (_autoQueueWeapon != null && mp.InventoryController?.Inventory?.Equipment != null)
-                            {
-                                var (nextMag, nextAmmo) = FindNextMagAndAmmoForWeapon(mp.InventoryController.Inventory.Equipment, _autoQueueWeapon);
-                                if (nextMag != null && nextAmmo != null)
-                                {
-                                    _mag = nextMag;
-                                    _ammo = nextAmmo;
-                                    _timer = 0f;
-                                    return;
-                                }
-                            }
+                            if (TryAdvanceLoadQueue(mp)) return;
                             StopLoading();
                             return;
                         }
                     }
                     else
                     {
+                        if (TryAdvanceLoadQueue(mp)) return;
                         StopLoading();
                         return;
                     }
@@ -6309,11 +6771,7 @@ namespace FastMenu
                     _hudFillRt.anchorMax = new Vector2(Mathf.Clamp01(prog), 1f);
                 }
                 if (_hudText != null)
-                {
-                    _hudText.text = _isUnloading
-                        ? Loc.T($"РАЗРЯДКА МАГАЗИНА: {_mag.Count}/{_mag.MaxCount}  (клик мыши — отмена)", $"UNLOADING MAG: {_mag.Count}/{_mag.MaxCount}  (click to cancel)")
-                        : Loc.T($"ЗАРЯДКА МАГАЗИНА: {_mag.Count}/{_mag.MaxCount}  (клик мыши — отмена)", $"LOADING MAG: {_mag.Count}/{_mag.MaxCount}  (click to cancel)");
-                }
+                    _hudText.text = FormatMagProgressText();
             }
         }
     }

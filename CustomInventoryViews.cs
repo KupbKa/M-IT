@@ -144,6 +144,7 @@ namespace FastMenu
         public static GameObject? GhostObj;
         public static Image? GhostImg;
         public static Action? OnRefreshRequested;
+        public static Action? OnEquipRefreshRequested;
         public static Action<Item>? OnItemMoved;
         public static Action? OnStashRefreshRequested;
         public static event Action? OnSelectionChanged;
@@ -578,6 +579,7 @@ namespace FastMenu
             for (int i = 0; i < comp.Slots.Length; i++)
             {
                 var slot = comp.Slots[i];
+                if (FastMenuWidgets.IsBackpackWeaponSlot(slot)) continue;
                 var child = slot?.ContainedItem;
                 if (child == null) continue;
                 string tpl = child.StringTemplateId;
@@ -616,6 +618,18 @@ namespace FastMenu
             _forcedIconPendingIds.Clear();
         }
 
+        public static bool TryGetCachedIcon(string key, out Sprite? sprite)
+        {
+            sprite = null;
+            return !string.IsNullOrEmpty(key) && IconCache.TryGetValue(key, out sprite) && sprite != null;
+        }
+
+        public static void SetCachedIcon(string key, Sprite sprite)
+        {
+            if (!string.IsNullOrEmpty(key) && sprite != null)
+                IconCache[key] = sprite;
+        }
+
         public static void InvalidateItemIcon(Item? item)
         {
             if (item == null) return;
@@ -631,14 +645,14 @@ namespace FastMenu
                 var forcedIcon = ItemViewFactory.LoadItemIcon(item, 1, true);
                 if (forcedIcon != null)
                 {
-                    var prevSprite = forcedIcon.Sprite;
                     forcedIcon.Changed.Bind(() =>
                     {
-                        if (forcedIcon.Sprite != null && !ReferenceEquals(forcedIcon.Sprite, prevSprite))
+                        if (forcedIcon.Sprite != null)
                         {
                             _forcedIconPendingIds.Remove(item.Id);
                             IconCache[GetIconCacheKey(item)] = forcedIcon.Sprite;
                             OnRefreshRequested?.Invoke();
+                            CustomInspectWindow.RefreshAllOpen();
                         }
                     });
                 }
@@ -838,10 +852,23 @@ namespace FastMenu
             }
         }
 
+        public static bool IsArmorPlateBlockedInRaid(InventoryController? invCtrl, Slot? slot, Item? item)
+        {
+            if (!IsActuallyInRaid || slot == null) return false;
+            bool isPlate = item is EFT.InventoryLogic.ArmorPlate || slot.ContainedItem is EFT.InventoryLogic.ArmorPlate ||
+                (!string.IsNullOrEmpty(slot.ID) && slot.ID.IndexOf("plate", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (!isPlate) return false;
+            var equip = invCtrl?.Inventory?.Equipment;
+            var parentItem = slot.ParentItem;
+            if (equip == null || parentItem == null) return false;
+            return parentItem.Parent?.Container is Slot eqSlot && eqSlot.ParentItem == equip;
+        }
+
         public static bool IsWeaponModBlockedInRaid(InventoryController? invCtrl, Slot? slot, Item? modItem)
         {
             if (!IsActuallyInRaid || slot == null) return false;
             if (slot.Locked) return true;
+            if (IsArmorPlateBlockedInRaid(invCtrl, slot, modItem)) return true;
             if (slot.ParentItem is not Weapon && slot.ParentItem is not Mod) return false;
             if (CanBypassInRaidModdingLock(invCtrl)) return false;
             return slot.Required || (modItem is Mod m && !m.RaidModdable);
@@ -919,6 +946,11 @@ namespace FastMenu
                 return false;
             }
 
+            bool srcInEquip = !IsActuallyInRaid && IsInEquipment(invController, dragged);
+            bool dstInEquip = !IsActuallyInRaid && IsAddrInEquipment(invController, targetAddr);
+            bool bpWeaponSlotTouched = FastMenuWidgets.IsBackpackGunSlotModInstalled &&
+                (FastMenuWidgets.IsItemOrSlotInBackpackWeapon(dragged, dragged.Parent?.Container as Slot) ||
+                 FastMenuWidgets.IsItemOrSlotInBackpackWeapon(targetAddr?.Container?.ParentItem, targetAddr?.Container as Slot));
             var res = ItemManipulator.Move(dragged, targetAddr, invController, true);
             if (simulate) return res.Succeeded;
             if (res.Succeeded)
@@ -937,7 +969,34 @@ namespace FastMenu
                     InRaidInventoryHUD.RefreshFloorItemVisuals(floorSrcRoot);
                 if (floorDstRoot != null && floorDstRoot != dragged && floorDstRoot != floorSrcRoot)
                     InRaidInventoryHUD.RefreshFloorItemVisuals(floorDstRoot);
-                if (!skipRefresh || wasFloorItem) OnRefreshRequested?.Invoke();
+                if (bpWeaponSlotTouched)
+                    FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
+                if (!skipRefresh || wasFloorItem)
+                {
+                    if (!IsActuallyInRaid && (OnEquipRefreshRequested != null || OnStashRefreshRequested != null))
+                    {
+                        if (srcInEquip && dstInEquip)
+                        {
+                            OnEquipRefreshRequested?.Invoke();
+                            CustomInspectWindow.RefreshAllOpen();
+                        }
+                        else if (!srcInEquip && !dstInEquip)
+                        {
+                            OnStashRefreshRequested?.Invoke();
+                            CustomInspectWindow.RefreshAllOpen();
+                        }
+                        else
+                        {
+                            OnStashRefreshRequested?.Invoke();
+                            OnEquipRefreshRequested?.Invoke();
+                            CustomInspectWindow.RefreshAllOpen();
+                        }
+                    }
+                    else
+                    {
+                        OnRefreshRequested?.Invoke();
+                    }
+                }
                 return true;
             }
             string errStr = res.Error?.ToString() ?? "";
@@ -1320,6 +1379,8 @@ namespace FastMenu
         {
             if (invController == null || dragged == null || targetItem == null || dragged == targetItem) return false;
             if (IsRaidLoadingLocked) return false;
+            if (IsActuallyInRaid && (InRaidInventoryHUD.IsKnownFloorVicinityItem(dragged) || InRaidInventoryHUD.IsKnownFloorVicinityItem(targetItem)))
+                return false;
             if (dragged.PinLockState == EItemPinLockState.Locked || targetItem.PinLockState == EItemPinLockState.Locked) return false;
             if (IsLockedOwnDogtag(invController, dragged) || IsLockedOwnDogtag(invController, targetItem)) return false;
 
@@ -1558,8 +1619,10 @@ namespace FastMenu
                 SuppressCharRefresh = false;
                 foreach (var fr in floorRoots)
                     InRaidInventoryHUD.RefreshFloorItemVisuals(fr);
+                if (container != null && !(container is Backpack)) InvalidateItemIcon(container);
                 ClearSelection();
                 OnRefreshRequested?.Invoke();
+                CustomInspectWindow.RefreshAllOpen();
             }
         }
 
@@ -1700,8 +1763,10 @@ namespace FastMenu
                 SuppressCharRefresh = false;
                 foreach (var fr in floorRoots)
                     InRaidInventoryHUD.RefreshFloorItemVisuals(fr);
+                if (grid?.ParentItem != null && !(grid.ParentItem is Backpack)) InvalidateItemIcon(grid.ParentItem);
                 ClearSelection();
                 OnRefreshRequested?.Invoke();
+                CustomInspectWindow.RefreshAllOpen();
             }
         }
 
@@ -2015,6 +2080,22 @@ namespace FastMenu
 
         private static readonly Dictionary<string, float> _lastQuickMoveTime = new();
 
+        public static bool IsCorpseUnlootableItem(InventoryController? invCtrl, Item? item)
+        {
+            if (item == null) return false;
+            if (IsLockedOwnDogtag(invCtrl, item)) return true;
+            if (!IsActuallyInRaid || invCtrl == null || item.Owner == invCtrl) return false;
+            if (item.GetItemComponent<UnlootableComponent>() != null) return true;
+            if (item.Parent?.Container is Slot pSlot)
+            {
+                if (pSlot.Locked) return true;
+                if (pSlot.ID == EquipmentSlot.ArmBand.ToString() ||
+                    pSlot.ID == EquipmentSlot.SecuredContainer.ToString())
+                    return true;
+            }
+            return false;
+        }
+
         public static bool IsLockedOwnDogtag(InventoryController? invController, Item? item)
         {
             if (item == null || invController?.Inventory?.Equipment == null) return false;
@@ -2177,8 +2258,11 @@ namespace FastMenu
                         return;
                 }
 
+                bool isEnemyCorpseItem = InRaidInventoryHUD.ActiveLootContainer is InventoryEquipment eqLoot &&
+                    item.IsChildOf(eqLoot);
                 var raidTopOpen = CustomInspectWindow.GetTopOpenContainer();
-                if (raidTopOpen != null && item != raidTopOpen && !raidTopOpen.IsChildOf(item) && !item.IsChildOf(raidTopOpen))
+                if (raidTopOpen != null && item != raidTopOpen && !raidTopOpen.IsChildOf(item) && !item.IsChildOf(raidTopOpen) &&
+                    (!isEnemyCorpseItem || raidTopOpen.IsChildOf(equip)))
                 {
                     if (TryMoveIntoContainerDirect(invController, item, raidTopOpen, skipRefresh: false))
                         return;
@@ -2881,7 +2965,7 @@ namespace FastMenu
                     return;
                 }
             }
-            if (CustomDragState.IsLockedOwnDogtag(InvController, Item)) return;
+            if (CustomDragState.IsCorpseUnlootableItem(InvController, Item)) return;
             if (CustomDragState.IsRaidLoadingLocked && CustomDragState.IsInEquipment(InvController, Item)) return;
             if (CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(InvController, Item))
                 return;
@@ -3189,7 +3273,8 @@ namespace FastMenu
                 FastMenuWidgets.UseRaidItem(Item, CanvasRoot, Font);
                 return;
             }
-            CustomInspectWindow.Open(Item, CanvasRoot, Font, InvController);
+            CustomInspectWindow.Open(Item, CanvasRoot, Font,
+                CustomDragState.IsCorpseUnlootableItem(InvController, Item) ? null : InvController);
         }
     }
 
@@ -3378,6 +3463,71 @@ namespace FastMenu
             var targetSet = new HashSet<Item>(_initialSelected);
 
             var corners = new Vector3[4];
+            var openOrder = CustomInspectWindow.GetOpenOrder();
+            var windowRects = new List<(CustomInspectWindow Win, Rect Rect)>(openOrder.Count);
+            foreach (var win in openOrder)
+            {
+                if (win == null || !win.gameObject.activeInHierarchy) continue;
+                if (win.transform is not RectTransform wrt) continue;
+                wrt.GetWorldCorners(corners);
+                float wMinX = float.MaxValue, wMaxX = float.MinValue, wMinY = float.MaxValue, wMaxY = float.MinValue;
+                for (int c = 0; c < 4; c++)
+                {
+                    Vector2 lp = overlayRt.InverseTransformPoint(corners[c]);
+                    if (lp.x < wMinX) wMinX = lp.x;
+                    if (lp.x > wMaxX) wMaxX = lp.x;
+                    if (lp.y < wMinY) wMinY = lp.y;
+                    if (lp.y > wMaxY) wMaxY = lp.y;
+                }
+                windowRects.Add((win, new Rect(wMinX, wMinY, wMaxX - wMinX, wMaxY - wMinY)));
+            }
+
+            bool IsIntersectionVisibleAbove(RectTransform tileRt, Rect overlap)
+            {
+                if (windowRects.Count == 0) return true;
+                var tileWin = tileRt.GetComponentInParent<CustomInspectWindow>();
+                int startIdx = 0;
+                if (tileWin != null)
+                {
+                    int found = -1;
+                    for (int i = 0; i < windowRects.Count; i++)
+                    {
+                        if (windowRects[i].Win == tileWin) { found = i; break; }
+                    }
+                    if (found < 0) return true;
+                    startIdx = found + 1;
+                }
+                if (startIdx >= windowRects.Count) return true;
+
+                float padX = Math.Min(2f, overlap.width * 0.15f);
+                float padY = Math.Min(2f, overlap.height * 0.15f);
+                float x0 = overlap.xMin + padX, x1 = overlap.xMax - padX;
+                float y0 = overlap.yMin + padY, y1 = overlap.yMax - padY;
+                if (x1 < x0) { x0 = overlap.center.x; x1 = x0; }
+                if (y1 < y0) { y0 = overlap.center.y; y1 = y0; }
+
+                for (int iy = 0; iy < 3; iy++)
+                {
+                    float py = iy == 0 ? y0 : (iy == 1 ? (y0 + y1) * 0.5f : y1);
+                    for (int ix = 0; ix < 3; ix++)
+                    {
+                        float px = ix == 0 ? x0 : (ix == 1 ? (x0 + x1) * 0.5f : x1);
+                        var pt = new Vector2(px, py);
+                        bool occluded = false;
+                        for (int wi = startIdx; wi < windowRects.Count; wi++)
+                        {
+                            if (windowRects[wi].Rect.Contains(pt))
+                            {
+                                occluded = true;
+                                break;
+                            }
+                        }
+                        if (!occluded) return true;
+                    }
+                }
+                return false;
+            }
+
             void CheckTileRect(RectTransform drt, Item it)
             {
                 drt.GetWorldCorners(corners);
@@ -3393,6 +3543,13 @@ namespace FastMenu
                 var itemRect = new Rect(iMinX, iMinY, iMaxX - iMinX, iMaxY - iMinY);
                 if (selRect.Overlaps(itemRect, true))
                 {
+                    float ox0 = Mathf.Max(selRect.xMin, itemRect.xMin);
+                    float ox1 = Mathf.Min(selRect.xMax, itemRect.xMax);
+                    float oy0 = Mathf.Max(selRect.yMin, itemRect.yMin);
+                    float oy1 = Mathf.Min(selRect.yMax, itemRect.yMax);
+                    var overlap = new Rect(ox0, oy0, Mathf.Max(0f, ox1 - ox0), Mathf.Max(0f, oy1 - oy0));
+                    if (!IsIntersectionVisibleAbove(drt, overlap)) return;
+
                     if (_isAdditiveBox && _initialSelected.Contains(it))
                         targetSet.Remove(it);
                     else
@@ -3404,7 +3561,7 @@ namespace FastMenu
             {
                 if (d == null || d.Item == null || !d.gameObject.activeInHierarchy) continue;
                 if (d.InvController == null) continue;
-                if (CustomDragState.IsLockedOwnDogtag(InvController ?? d.InvController, d.Item)) continue;
+                if (CustomDragState.IsCorpseUnlootableItem(InvController ?? d.InvController, d.Item)) continue;
                 if (d.transform is not RectTransform drt) continue;
                 if (d.GetComponentInParent<CustomQuestsView>() != null) continue;
                 CheckTileRect(drt, d.Item);
@@ -4290,7 +4447,8 @@ namespace FastMenu
                 return;
             }
 
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_gridContent, Input.mousePosition, null, out var localPt) ||
+            if (!FastMenuWidgets.IsPointerOverGridOrDescendant(_gridContent) ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(_gridContent, Input.mousePosition, null, out var localPt) ||
                 localPt.x < 0 || localPt.x > Cols * CellSize || localPt.y > 0 || -localPt.y > _gridContent.sizeDelta.y)
             {
                 _lastPrevItem = null;
@@ -4685,7 +4843,8 @@ namespace FastMenu
                 return;
             }
             float cs = GetCellSize != null ? GetCellSize() : 58f;
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(GridRt, Input.mousePosition, null, out var lp) ||
+            if (!FastMenuWidgets.IsPointerOverGridOrDescendant(GridRt) ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(GridRt, Input.mousePosition, null, out var lp) ||
                 lp.x < 0 || lp.x > Grid.GridWidth * cs || lp.y > 0 || -lp.y > Grid.GridHeight * cs)
             {
                 Hide();

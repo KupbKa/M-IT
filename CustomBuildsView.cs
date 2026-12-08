@@ -1748,22 +1748,38 @@ namespace FastMenu
             }
         }
 
+        private static string? _markerPrefsProfileId;
+
+        private static float GetDefaultMarkerSizeForResolution()
+        {
+            float h = Screen.height > 0 ? Screen.height : 1080f;
+            return Mathf.Clamp(Mathf.Round(20f * (h / 1080f)), 5f, 99f);
+        }
+
         private static void LoadBuildMarkerPrefs()
         {
-            if (_markerPrefsLoaded) return;
+            string pid = CustomDragState.EftSession?.Profile?.Id ?? "default";
+            if (_markerPrefsLoaded && _markerPrefsProfileId == pid) return;
             _markerPrefsLoaded = true;
-            _markerBaseSize = Mathf.Clamp(PlayerPrefs.GetFloat("FastMenu_BuildMarkerSizeV3", 15f), 5f, 50f);
-            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString("FastMenu_BuildSlotColor", ""), out var sc))
+            _markerPrefsProfileId = pid;
+
+            string sizeKey = $"FastMenu_BuildMarkerSizeV3_{pid}";
+            _markerBaseSize = PlayerPrefs.HasKey(sizeKey)
+                ? Mathf.Clamp(PlayerPrefs.GetFloat(sizeKey, GetDefaultMarkerSizeForResolution()), 5f, 99f)
+                : GetDefaultMarkerSizeForResolution();
+
+            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString($"FastMenu_BuildSlotColor_{pid}", ""), out var sc))
                 _slotMarkerColor = sc;
-            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString("FastMenu_BuildDragColor", ""), out var dc))
+            if (ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString($"FastMenu_BuildDragColor_{pid}", ""), out var dc))
                 _dragMarkerColor = dc;
         }
 
         private static void SaveBuildMarkerPrefs()
         {
-            PlayerPrefs.SetFloat("FastMenu_BuildMarkerSizeV3", _markerBaseSize);
-            PlayerPrefs.SetString("FastMenu_BuildSlotColor", ColorUtility.ToHtmlStringRGB(_slotMarkerColor));
-            PlayerPrefs.SetString("FastMenu_BuildDragColor", ColorUtility.ToHtmlStringRGB(_dragMarkerColor));
+            string pid = _markerPrefsProfileId ?? CustomDragState.EftSession?.Profile?.Id ?? "default";
+            PlayerPrefs.SetFloat($"FastMenu_BuildMarkerSizeV3_{pid}", _markerBaseSize);
+            PlayerPrefs.SetString($"FastMenu_BuildSlotColor_{pid}", ColorUtility.ToHtmlStringRGB(_slotMarkerColor));
+            PlayerPrefs.SetString($"FastMenu_BuildDragColor_{pid}", ColorUtility.ToHtmlStringRGB(_dragMarkerColor));
             PlayerPrefs.Save();
         }
 
@@ -2258,7 +2274,7 @@ namespace FastMenu
                                 bestSortRub = sortRub;
                                 bestTraderPrice = p;
                                 bestSym = GetCurrencySymbol(cTpl);
-                                bestTraderName = tr.LocalizedName;
+                                bestTraderName = Loc.TraderName(tr);
                             }
                         }
                     }
@@ -2512,13 +2528,13 @@ namespace FastMenu
                         string tpl = it.StringTemplateId;
                         if (!trUnlocked)
                         {
-                            lockedTraderReasons[tpl] = Loc.T($"закрыт торговец {tr.LocalizedName}", $"trader {tr.LocalizedName} locked");
+                            lockedTraderReasons[tpl] = Loc.T($"закрыт торговец {Loc.TraderName(tr)}", $"trader {Loc.TraderName(tr)} locked");
                             continue;
                         }
                         int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
                         if (reqLl > tr.LoyaltyLevel)
                         {
-                            lockedTraderReasons[tpl] = Loc.T($"{tr.LocalizedName} УР.{reqLl} (сейчас {tr.LoyaltyLevel})", $"{tr.LocalizedName} LL{reqLl} (current {tr.LoyaltyLevel})");
+                            lockedTraderReasons[tpl] = Loc.T($"{Loc.TraderName(tr)} УР.{reqLl} (сейчас {tr.LoyaltyLevel})", $"{Loc.TraderName(tr)} LL{reqLl} (current {tr.LoyaltyLevel})");
                             continue;
                         }
                         int stock = it.UnlimitedCount ? int.MaxValue : Math.Max(0, it.StackObjectsCount);
@@ -2527,8 +2543,8 @@ namespace FastMenu
                         if (availQty <= 0)
                         {
                             lockedTraderReasons[tpl] = remLimit <= 0
-                                ? Loc.T($"исчерпан лимит у {tr.LocalizedName}", $"limit reached at {tr.LocalizedName}")
-                                : Loc.T($"раскуплено у {tr.LocalizedName}", $"out of stock at {tr.LocalizedName}");
+                                ? Loc.T($"исчерпан лимит у {Loc.TraderName(tr)}", $"limit reached at {Loc.TraderName(tr)}")
+                                : Loc.T($"раскуплено у {Loc.TraderName(tr)}", $"out of stock at {Loc.TraderName(tr)}");
                             continue;
                         }
                         var scheme = assort.GetSchemeForItem(it);
@@ -2542,7 +2558,7 @@ namespace FastMenu
                             if (!canAffordBarter)
                             {
                                 if (!lockedTraderReasons.ContainsKey(tpl))
-                                    lockedTraderReasons[tpl] = Loc.T($"нужен бартер у {tr.LocalizedName}", $"barter required at {tr.LocalizedName}");
+                                    lockedTraderReasons[tpl] = Loc.T($"нужен бартер у {Loc.TraderName(tr)}", $"barter required at {Loc.TraderName(tr)}");
                                 continue;
                             }
                             if (!traderOffers.ContainsKey(tpl))

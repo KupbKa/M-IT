@@ -408,6 +408,12 @@ namespace FastMenu
                 {
                     var captured = q;
                     string qTitle = Loc.QuestName(q);
+                    string qLocName = GetQuestZonesDisplay(q);
+                    bool multiOrAny = string.Equals(q.Template?.LocationId, "any", StringComparison.OrdinalIgnoreCase)
+                                      || qLocName.Contains(',');
+                    string qBtnLoc = multiOrAny ? Loc.T("Любая", "Any") : qLocName;
+                    if (!string.IsNullOrEmpty(qBtnLoc))
+                        qTitle = $"{qTitle}  <color=#8E9299>[{qBtnLoc}]</color>";
                     if (string.IsNullOrEmpty(_selectedTraderId) && !string.IsNullOrEmpty(q.Template?.TraderId))
                     {
                         var trObj = _tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == q.Template.TraderId)
@@ -444,6 +450,15 @@ namespace FastMenu
                             }
                             SelectQuest(captured);
                         });
+                    var qTxt = btn.GetComponentInChildren<TextMeshProUGUI>();
+                    if (qTxt != null)
+                    {
+                        qTxt.alignment = TextAlignmentOptions.MidlineLeft;
+                        qTxt.enableWordWrapping = false;
+                        qTxt.overflowMode = TextOverflowModes.Ellipsis;
+                        qTxt.rectTransform.offsetMin = new Vector2(8f, 0f);
+                        qTxt.rectTransform.offsetMax = new Vector2(-6f, 0f);
+                    }
                     var qle = btn.gameObject.AddComponent<LayoutElement>();
                     qle.preferredHeight = 28f;
                     qle.minHeight = 28f;
@@ -550,6 +565,127 @@ namespace FastMenu
             if (LocationRuNames.TryGetValue(locId, out var ru)) sb.Append(ru).Append(' ');
         }
 
+        private static void TryAddLocationToken(string? raw, List<string> zones, HashSet<string> seen)
+        {
+            if (string.IsNullOrEmpty(raw)) return;
+            string low = raw.ToLowerInvariant();
+            string? mapped = null;
+            if (low.Contains("bigmap") || low.Contains("customs") || low.Contains("тамож")) mapped = "bigmap";
+            else if (low.Contains("woods") || low.Contains("лес")) mapped = "woods";
+            else if (low.Contains("shoreline") || low.Contains("берег")) mapped = "shoreline";
+            else if (low.Contains("interchange") || low.Contains("развяз")) mapped = "interchange";
+            else if (low.Contains("rezerv") || low.Contains("reserve") || low.Contains("резерв")) mapped = "RezervBase";
+            else if (low.Contains("lighthouse") || low.Contains("маяк")) mapped = "lighthouse";
+            else if (low.Contains("tarkovstreets") || low.Contains("streets") || low.Contains("улиц")) mapped = "TarkovStreets";
+            else if (low.Contains("factory") || low.Contains("завод")) mapped = "factory4_day";
+            else if (low.Contains("sandbox") || low.Contains("эпицентр") || low.Contains("ground zero")) mapped = "Sandbox";
+            else if (low.Contains("laboratory") || low.Contains("the lab") || low.Contains("лаборатор")) mapped = "laboratory";
+            if (mapped == null) return;
+            string disp = Loc.QuestLocationName(mapped);
+            if (!string.IsNullOrEmpty(disp) && seen.Add(disp))
+                zones.Add(disp);
+        }
+
+        private static readonly string[] AllPlayableLocationIds =
+        {
+            "bigmap", "woods", "shoreline", "interchange", "RezervBase",
+            "lighthouse", "TarkovStreets", "factory4_day", "Sandbox", "laboratory"
+        };
+
+        private static string GetAllPlayableMapsDisplay()
+        {
+            var names = new List<string>(AllPlayableLocationIds.Length);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var lid in AllPlayableLocationIds)
+            {
+                string n = Loc.QuestLocationName(lid);
+                if (!string.IsNullOrEmpty(n) && seen.Add(n))
+                    names.Add(n);
+            }
+            return string.Join(", ", names);
+        }
+
+        internal static string GetQuestZonesDisplay(Quest q)
+        {
+            string? locId = q?.Template?.LocationId;
+            if (!string.IsNullOrEmpty(locId) && !string.Equals(locId, "any", StringComparison.OrdinalIgnoreCase))
+                return Loc.QuestLocationName(locId);
+
+            var zones = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (q?.Conditions != null)
+            {
+                foreach (var condList in q.Conditions.Values)
+                {
+                    if (condList == null) continue;
+                    foreach (var cond in condList)
+                    {
+                        if (cond == null) continue;
+                        if (cond is EFT.Quests.ConditionLocation clDirect && clDirect.target != null)
+                        {
+                            foreach (var lid in clDirect.target)
+                            {
+                                string name = Loc.QuestLocationName(lid);
+                                if (!string.IsNullOrEmpty(name) && seen.Add(name)) zones.Add(name);
+                            }
+                        }
+                        else if (cond is EFT.Quests.ConditionTransitionLocation ctl && ctl.MapNames != null)
+                        {
+                            foreach (var lid in ctl.MapNames)
+                            {
+                                string name = Loc.QuestLocationName(lid);
+                                if (!string.IsNullOrEmpty(name) && seen.Add(name)) zones.Add(name);
+                            }
+                        }
+                        else if (cond is EFT.Quests.ConditionCounterCreator cc && cc.Conditions != null)
+                        {
+                            foreach (var sub in cc.Conditions)
+                            {
+                                if (sub is EFT.Quests.ConditionLocation cl && cl.target != null)
+                                {
+                                    foreach (var lid in cl.target)
+                                    {
+                                        string name = Loc.QuestLocationName(lid);
+                                        if (!string.IsNullOrEmpty(name) && seen.Add(name)) zones.Add(name);
+                                    }
+                                }
+                                else if (sub is EFT.Quests.ConditionInZone ciz && ciz.zoneIds != null)
+                                {
+                                    foreach (var zid in ciz.zoneIds) TryAddLocationToken(zid, zones, seen);
+                                }
+                            }
+                        }
+                        else if (cond is EFT.Quests.ConditionZone cz)
+                        {
+                            TryAddLocationToken(cz.zoneId, zones, seen);
+                        }
+                        else if (cond is EFT.Quests.ConditionPlaceBeacon cpb)
+                        {
+                            TryAddLocationToken(cpb.zoneId, zones, seen);
+                        }
+                        else if (cond is EFT.Quests.ConditionLeaveItemAtLocation clil)
+                        {
+                            TryAddLocationToken(clil.zoneId, zones, seen);
+                        }
+                        else if (cond is EFT.Quests.ConditionLaunchFlare clf)
+                        {
+                            TryAddLocationToken(clf.zoneID, zones, seen);
+                        }
+                        else if (cond is EFT.Quests.ConditionVisitPlace cvp)
+                        {
+                            TryAddLocationToken(cvp.target, zones, seen);
+                        }
+
+                        TryAddLocationToken(Loc.ConditionText(cond), zones, seen);
+                    }
+                }
+            }
+            if (q != null)
+                TryAddLocationToken(Loc.QuestDesc(q), zones, seen);
+            if (zones.Count > 0) return string.Join(", ", zones);
+            return GetAllPlayableMapsDisplay();
+        }
+
         private string BuildQuestSearchHaystack(Quest q)
         {
             string cacheKey = q.Id;
@@ -559,8 +695,18 @@ namespace FastMenu
             var sb = new System.Text.StringBuilder(256);
             sb.Append(q.Template?.Name).Append(' ');
             sb.Append(q.Template?.Name?.Localized()).Append(' ');
+            sb.Append(Loc.QuestName(q)).Append(' ');
             if (!string.IsNullOrEmpty(q.Template?.NameLocaleKey))
                 sb.Append(q.Template.NameLocaleKey.Localized()).Append(' ');
+            if (!string.IsNullOrEmpty(q.Template?.LocationId))
+                AppendLocationName(sb, q.Template.LocationId);
+            sb.Append(GetQuestZonesDisplay(q)).Append(' ');
+            if (!string.IsNullOrEmpty(q.Template?.TraderId))
+            {
+                var trObj = _tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == q.Template.TraderId)
+                            ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == q.Template.TraderId);
+                sb.Append(GetTraderDisplayName(trObj, q.Template.TraderId)).Append(' ');
+            }
 
             var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
             if (q.Conditions != null && q.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var conds) && conds != null)
@@ -571,6 +717,7 @@ namespace FastMenu
                     if (!string.IsNullOrEmpty(cond.FormattedDescription))
                         sb.Append(cond.FormattedDescription).Append(' ');
                     sb.Append(cond.id.ToString().Localized()).Append(' ');
+                    sb.Append(Loc.ConditionText(cond)).Append(' ');
 
                     if (cond is EFT.Quests.ConditionHandoverItem ho && ho.target != null)
                     {
@@ -948,7 +1095,19 @@ namespace FastMenu
                     ? $"\n<color=#E0A850>{Loc.T("Оперативное задание — закончится через:", "Operational task — expires in:")} {remShort} ({expLocal:dd.MM HH:mm})</color>"
                     : $"\n<color=#E05050>{Loc.T("Оперативное задание — время на выполнение истекло", "Operational task — expired")}</color>";
             }
-            _detailBody.text = $"<color=#9E9888>{Loc.T("Статус:", "Status:")}</color> {statusRu}{expLine}\n<color=#E0C060>{Loc.T("ЗАДАЧИ:", "TASKS:")}</color>";
+            string trName = "";
+            if (!string.IsNullOrEmpty(q.Template?.TraderId))
+            {
+                var trObj = _tradingSession?.DisplayableTraders?.FirstOrDefault(t => t != null && t.Id == q.Template.TraderId)
+                            ?? CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && t.Id == q.Template.TraderId);
+                trName = GetTraderDisplayName(trObj, q.Template.TraderId);
+            }
+            string zonesDisp = GetQuestZonesDisplay(q);
+            string infoMeta = (!string.IsNullOrEmpty(trName)
+                ? $"<color=#9E9888>{Loc.T("Торговец:", "Trader:")}</color> {trName}   |   "
+                : "") +
+                $"<color=#9E9888>{Loc.T("Локация:", "Location:")}</color> {zonesDisp}\n";
+            _detailBody.text = $"<color=#9E9888>{Loc.T("Статус:", "Status:")}</color> {statusRu}\n{infoMeta}{expLine.TrimStart('\n')}{(string.IsNullOrEmpty(expLine) ? "" : "\n")}<color=#E0C060>{Loc.T("ЗАДАЧИ:", "TASKS:")}</color>";
 
             for (int i = _conditionsContainer.childCount - 1; i >= 0; i--)
                 Destroy(_conditionsContainer.GetChild(i).gameObject);
@@ -1432,25 +1591,41 @@ namespace FastMenu
             if (_selectedQuest.QuestStatus != EQuestStatus.Started || _selectedQuest.Conditions == null) return;
             if (!_selectedQuest.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var condList) || condList == null) return;
 
-            foreach (var cond in condList.OfType<ConditionHandoverItem>())
-            {
-                if (_selectedQuest.IsConditionDone(cond)) continue;
-                if (!DoesItemMatchHandoverCondition(cond, dragged)) continue;
+            var items = (CustomDragState.DraggedGroup.Count > 1)
+                ? CustomDragState.DraggedGroup.Where(x => x != null).ToList()
+                : new List<Item> { dragged };
+            if (items.Count == 0) return;
 
-                CustomDragState.EndDrag();
-                var res = await _questController.HandoverItem(_selectedQuest, cond, new[] { dragged }, true);
-                if (res.Succeed)
+            CustomDragState.EndDrag();
+            int handedOver = 0;
+            string? lastErr = null;
+            foreach (var item in items)
+            {
+                if (_selectedQuest.QuestStatus != EQuestStatus.Started) break;
+                foreach (var cond in condList.OfType<ConditionHandoverItem>())
                 {
-                    FastMenuUI.MarkNavScanDirty();
-                    CustomDragState.OnRefreshRequested?.Invoke();
-                    Refresh();
-                    SelectQuest(_selectedQuest);
+                    if (_selectedQuest.IsConditionDone(cond)) continue;
+                    if (!DoesItemMatchHandoverCondition(cond, item)) continue;
+
+                    var res = await _questController.HandoverItem(_selectedQuest, cond, new[] { item }, true);
+                    if (res.Succeed)
+                        handedOver++;
+                    else
+                        lastErr = res.Error;
+                    break;
                 }
-                else
-                {
-                    FastMenuUI.ShowBottomRightToast(res.Error ?? Loc.T("Не удалось сдать предмет", "Failed to hand over item"));
-                }
-                return;
+            }
+
+            if (handedOver > 0)
+            {
+                FastMenuUI.MarkNavScanDirty();
+                CustomDragState.OnRefreshRequested?.Invoke();
+                Refresh();
+                SelectQuest(_selectedQuest);
+            }
+            else if (!string.IsNullOrEmpty(lastErr))
+            {
+                FastMenuUI.ShowBottomRightToast(lastErr);
             }
         }
 

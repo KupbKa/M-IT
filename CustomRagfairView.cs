@@ -699,6 +699,36 @@ namespace FastMenu
                                     qi--;
                                     continue;
                                 }
+                                if (FastMenuWidgets.IsBackpackGunSlotModInstalled && candCi is Backpack && candCi.Slots != null &&
+                                    candCi.Slots.Any(s => s != null && !s.Required && s.ContainedItem != null))
+                                {
+                                    bool stillBlocked = false;
+                                    foreach (var s in candCi.Slots)
+                                    {
+                                        if (s == null || s.Required || s.ContainedItem == null) continue;
+                                        if (invCtrl != null)
+                                        {
+                                            var mvOut = ItemManipulator.QuickFindAppropriatePlace(s.ContainedItem, invCtrl, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                                            if (mvOut.Succeeded)
+                                            {
+                                                await invCtrl.TryRunNetworkTransaction(mvOut, null);
+                                                await session.FlushOperationQueue();
+                                            }
+                                        }
+                                        if (s.ContainedItem != null)
+                                        {
+                                            stillBlocked = true;
+                                            break;
+                                        }
+                                    }
+                                    if (stillBlocked)
+                                    {
+                                        AutoSellQueueItemIds.RemoveAt(qi);
+                                        FastMenuWidgets.UnmarkForSale(candId);
+                                        qi--;
+                                        continue;
+                                    }
+                                }
                             }
                         }
 
@@ -2185,17 +2215,22 @@ namespace FastMenu
             var packed = FastMenuWidgets.PackItemsTight(offers, o => o.Item, cols, out int totalRows);
             _offersContent.sizeDelta = new Vector2(viewW, Math.Max(8, totalRows) * cell);
 
+            var stashCounts = BuildStashTemplateCounts();
             foreach (var p in packed)
             {
                 var captured = p.Entry;
                 bool isLocked = GetOfferLockReason(captured, out string lockReason);
                 bool isBarterOffer = IsBarterOffer(captured);
+                bool canAffordBarter = !isBarterOffer || CanAffordOffer(captured, stashCounts);
                 string barterLabel = p.W >= 2
                     ? $"\u21c4 {Loc.Eft("Barter").ToUpperInvariant()}"
                     : "\u21c4";
                 string cardLbl = isLocked
                     ? $"<color=#C8C8CC>{lockReason}</color>"
                     : (isBarterOffer ? barterLabel : FormatOfferPrice(captured));
+                Color? cardBottomCol = (!isLocked && isBarterOffer && !canAffordBarter)
+                    ? new Color(0.95f, 0.28f, 0.28f, 1f)
+                    : (Color?)null;
                 Color cardBorder = isLocked
                     ? new Color(0.45f, 0.45f, 0.48f, 0.85f)
                     : (isBarterOffer ? new Color(0.32f, 0.76f, 0.92f, 0.95f) : FastMenuWidgets.BorderOlive);
@@ -2209,7 +2244,7 @@ namespace FastMenu
                             return;
                         }
                         ShowBuyConfirm(captured);
-                    });
+                    }, cardBottomCol);
                 if (isLocked)
                 {
                     var icTr = tile.transform.Find("Icon");
@@ -2714,7 +2749,7 @@ namespace FastMenu
             }
         }
 
-        private static string FormatOfferPrice(EFT.UI.Ragfair.Offer? offer)
+        internal static string FormatOfferPrice(EFT.UI.Ragfair.Offer? offer)
         {
             GetOfferUnitPriceAndSymbol(offer, out long unitAmt, out string sym);
             return $"{unitAmt:N0} {sym}";
@@ -2724,6 +2759,35 @@ namespace FastMenu
             tplId == "5449016a4bdc2d6f028b456f"
             || tplId == "5696686a4bdc2da3298b456a"
             || tplId == "569668774bdc2da2298b4568";
+
+        private static Dictionary<string, int> BuildStashTemplateCounts()
+        {
+            var stashCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var stash = CustomDragState.InvController?.Inventory?.Stash;
+            if (stash == null) return stashCounts;
+            foreach (var st in stash.GetAllItems())
+            {
+                if (st == null || st == stash || st.Parent?.Container == null) continue;
+                if (CustomDragState.IsItemLockedOrInLockedContainer(st)) continue;
+                string tpl = st.StringTemplateId;
+                if (string.IsNullOrEmpty(tpl)) continue;
+                stashCounts[tpl] = (stashCounts.TryGetValue(tpl, out var cur) ? cur : 0) + Math.Max(1, st.StackObjectsCount);
+            }
+            return stashCounts;
+        }
+
+        private static bool CanAffordOffer(EFT.UI.Ragfair.Offer? offer, Dictionary<string, int> stashCounts)
+        {
+            if (offer?.Requirements == null || offer.Requirements.Length == 0) return true;
+            foreach (var req in offer.Requirements)
+            {
+                if (req == null || string.IsNullOrEmpty(req.TemplateId)) continue;
+                int needCnt = Math.Max(1, req.IntCount);
+                int haveCnt = stashCounts.TryGetValue(req.TemplateId, out var h) ? h : 0;
+                if (haveCnt < needCnt) return false;
+            }
+            return true;
+        }
 
         internal static bool IsBarterOffer(EFT.UI.Ragfair.Offer? offer)
         {
@@ -3102,6 +3166,8 @@ namespace FastMenu
                 }
                 string qty = Offer.UnlimitedCount ? "∞" : $"{Offer.CurrentItemCount:N0} {Loc.T("шт.", "pcs")}";
                 var sbTip = new System.Text.StringBuilder();
+                if (!isBarterOffer)
+                    sbTip.Append($"<color=#E0C060>{Loc.T("Цена:", "Price:")} {CustomRagfairView.FormatOfferPrice(Offer)}</color>\n");
                 sbTip.Append(Loc.T($"Продавец: {seller}  |  Выложено: {qty}", $"Seller: {seller}  |  Listed: {qty}"));
 
                 string? lockExtra = GetExtraLine?.Invoke();
@@ -3151,7 +3217,7 @@ namespace FastMenu
             {
                 extraLine = GetExtraLine();
             }
-            FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item, eventData.position, extraLine, singleUnitOffer: singleUnitOffer, isBarter: isBarterOffer);
+            FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item, eventData.position, extraLine, singleUnitOffer: singleUnitOffer, isBarter: isBarterOffer, hideRagfairPrice: true);
         }
 
         public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)

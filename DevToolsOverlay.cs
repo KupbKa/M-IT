@@ -578,15 +578,20 @@ namespace FastMenu
             rhlg.childForceExpandWidth = false;
             rhlg.childForceExpandHeight = true;
 
+            TextMeshProUGUI? rigModeBtnTxt = null;
             var rigModeBtn = FastMenuWidgets.CreateButton(rigRow.transform, _font,
                 $"Режим раскладки: {FastMenuWidgets.GetRigGridLayoutModeName()}", 12.5f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
                 {
+                    FastMenuWidgets.CycleRigGridLayoutMode();
                     string modeName = FastMenuWidgets.GetRigGridLayoutModeName();
+                    if (rigModeBtnTxt != null)
+                        rigModeBtnTxt.text = $"Режим раскладки: {modeName}";
                     CustomDragState.OnRefreshRequested?.Invoke();
                     CustomInspectWindow.RefreshAllOpen();
                     SetStatus($"Раскладка разгрузок: {modeName} (отступ {FastMenuWidgets.RigGridGapPx:0}px)");
                 });
+            rigModeBtnTxt = rigModeBtn.GetComponentInChildren<TextMeshProUGUI>();
             var rble = rigModeBtn.gameObject.AddComponent<LayoutElement>();
             rble.flexibleWidth = 1f;
 

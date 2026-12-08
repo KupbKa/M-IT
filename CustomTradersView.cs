@@ -30,7 +30,7 @@ namespace FastMenu
         {
             _isHovered = true;
             if (Item != null && CustomDragState.DraggedItem == null && CustomDragState.DraggedTraderItem == null)
-                FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item!, eventData.position, GetTooltipExtra?.Invoke(), hideWeightAndRagfair: true);
+                FastMenuWidgets.ShowTooltip(CanvasRoot, Font, Item!, eventData.position, GetTooltipExtra?.Invoke(), singleUnitOffer: false, isBarter: IsBarter, hideRagfairPrice: true);
         }
 
         public void OnPointerExit(PointerEventData eventData)
@@ -595,6 +595,7 @@ namespace FastMenu
             float cell = viewW / cols;
             if (_assortBgImg != null) _assortBgImg.pixelsPerUnitMultiplier = 64f / cell;
 
+            var seenOfferIds = new HashSet<string>();
             var entries = new List<(Item Item, Trader Owner, Assortment Assort)>();
             if (_showAllTraders)
             {
@@ -609,7 +610,7 @@ namespace FastMenu
                         foreach (var kv in grid.ItemCollection)
                         {
                             var it = kv.Key;
-                            if (it == null) continue;
+                            if (it == null || !seenOfferIds.Add(it.Id)) continue;
                             if (!it.UnlimitedCount && it.StackObjectsCount <= 0) continue;
                             if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent >= it.BuyRestrictionMax) continue;
                             int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
@@ -628,7 +629,7 @@ namespace FastMenu
                 foreach (var kv in grid.ItemCollection)
                 {
                     var it = kv.Key;
-                    if (it == null) continue;
+                    if (it == null || !seenOfferIds.Add(it.Id)) continue;
                     if (!it.UnlimitedCount && it.StackObjectsCount <= 0) continue;
                     if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent >= it.BuyRestrictionMax) continue;
                     if (_loyaltyFilter > 0 && assortment.LoyalLevelItems != null)
@@ -943,59 +944,48 @@ namespace FastMenu
         private string? BuildTraderTooltipExtra(BarterScheme? scheme, bool isBarter, int reqLl, Trader? owner, Item item)
         {
             var sb = new System.Text.StringBuilder();
-            string traderName = owner != null ? Loc.TraderName(owner) : Loc.Eft("Merchant");
-            sb.AppendLine($"{Loc.T("Продавец", "Seller")}: <color=#E0C060>{traderName}</color>");
+            if (!isBarter && scheme != null && scheme.Count > 0 && scheme[0].Count > 0)
+            {
+                long unitP = (long)Math.Round(scheme[0][0].count);
+                string cur = scheme[0][0]._tpl == "5696686a4bdc2da3298b456a" ? "$"
+                    : scheme[0][0]._tpl == "569668774bdc2da2298b4568" ? "€"
+                    : scheme[0][0]._tpl == "5d235b4d86f7742e017bc88a" ? "GP" : "₽";
+                sb.Append($"<color=#E0C060>{Loc.T("Цена:", "Price:")} {unitP:N0} {cur}</color>\n");
+            }
 
-            if (owner != null && reqLl > owner.LoyaltyLevel)
-                sb.AppendLine(Loc.T($"<color=#E05050>Требуется УР. {reqLl} лояльности (сейчас {owner.LoyaltyLevel})</color>", $"<color=#E05050>Requires Loyalty Level {reqLl} (current {owner.LoyaltyLevel})</color>"));
+            string seller = owner != null ? Loc.TraderName(owner) : Loc.Eft("Merchant");
+            if (reqLl > 0)
+                seller += $" ({Loc.T($"Ур. {reqLl}", $"LL{reqLl}")})";
 
             long stock = item.UnlimitedCount ? long.MaxValue : Math.Max(0, (long)item.StackObjectsCount);
-            long limit = item.BuyRestrictionMax > 0 ? Math.Max(0, (long)(item.BuyRestrictionMax - item.BuyRestrictionCurrent)) : long.MaxValue;
-            long maxAvailable = Math.Min(stock, limit);
+            string qty = item.UnlimitedCount ? "∞" : $"{stock:N0} {Loc.T("шт.", "pcs")}";
+            sb.Append(Loc.T($"Продавец: {seller}  |  Выложено: {qty}", $"Seller: {seller}  |  Listed: {qty}"));
+
+            if (owner != null && reqLl > owner.LoyaltyLevel)
+                sb.Append('\n').Append(Loc.T($"<color=#E05050>Требуется УР. {reqLl} лояльности (сейчас {owner.LoyaltyLevel})</color>", $"<color=#E05050>Requires Loyalty Level {reqLl} (current {owner.LoyaltyLevel})</color>"));
 
             if (scheme == null || scheme.Count == 0 || scheme[0].Count == 0)
-                return sb.ToString().TrimEnd();
+                return sb.ToString();
+
+            if (!isBarter)
+                return sb.ToString();
 
             var stash = _invController?.Inventory?.Stash;
             var stashItems = stash?.GetAllItems().Where(i => i != null && !CustomDragState.IsItemLockedOrInLockedContainer(i)).ToList() ?? new List<Item>();
-            var hb = Comfort.Common.Singleton<EFT.HandBook.Handbook>.Instance;
-            var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instance;
-
-            if (!isBarter)
-            {
-                long price = (long)Math.Round(scheme[0].Sum(r => r.count));
-                string cur = scheme[0][0]._tpl == "5696686a4bdc2da3298b456a" ? "$"
-                           : scheme[0][0]._tpl == "569668774bdc2da2298b4568" ? "€"
-                           : scheme[0][0]._tpl == GpCoinTplId ? "GP" : "₽";
-                long have = stashItems.Where(i => i.StringTemplateId == scheme[0][0]._tpl).Sum(i => (long)i.StackObjectsCount);
-                long canAfford = price > 0 ? (have / price) : maxAvailable;
-                long canBuy = Math.Min(maxAvailable, canAfford);
-                string stockTxt = item.UnlimitedCount ? "∞" : $"{stock:N0} {Loc.T("шт.", "pcs")}";
-                sb.AppendLine(Loc.T($"Цена: {price:N0} {cur}  |  В наличии: {stockTxt}", $"Price: {price:N0} {cur}  |  In stock: {stockTxt}"));
-                sb.AppendLine(Loc.T($"Можно купить: <color=#7CC850>{canBuy:N0} шт.</color>", $"Can buy: <color=#7CC850>{canBuy:N0} pcs</color>"));
-                if (have < price)
-                    sb.AppendLine(Loc.T($"<color=#E05050>Нельзя купить: не хватает {price - have:N0} {cur}</color>", $"<color=#E05050>Cannot buy: missing {price - have:N0} {cur}</color>"));
-                return sb.ToString().TrimEnd();
-            }
-
-            sb.AppendLine(Loc.T("<color=#E0C060>Бартер (требуются предметы):</color>", "<color=#E0C060>Barter (items required):</color>"));
-            var missingList = new List<string>();
             foreach (var req in scheme[0])
             {
                 int need = Math.Max(1, (int)Math.Ceiling(req.count));
                 int have = stashItems.Where(i => i.StringTemplateId == req._tpl).Sum(i => i.StackObjectsCount);
                 string name = Loc.TplShortName(req._tpl);
-                string col = have >= need ? "#7CC850" : "#E05050";
-                sb.AppendLine(Loc.T($"<color={col}>• {name} x{need} (в схроне: {have})</color>", $"<color={col}>• {name} x{need} (in stash: {have})</color>"));
-                if (have < need)
-                    missingList.Add($"{name} ({need - have} {Loc.T("шт.", "pcs")})");
+                if (have >= need)
+                    sb.Append($"\n<color=#FFFFFF>• {name}: {have}/{need}</color>");
+                else if (have <= 0)
+                    sb.Append($"\n<color=#FF5050>• {name}: 0/{need}</color>");
+                else
+                    sb.Append($"\n<color=#FFFFFF>• {name}: {have}</color> / <color=#FF5050>{need - have}</color> <color=#9E9888>[{need}]</color>");
             }
-            if (missingList.Count > 0)
-                sb.AppendLine(Loc.T($"<color=#E05050>Нельзя обменять — не хватает: {string.Join(", ", missingList)}</color>", $"<color=#E05050>Cannot barter — missing: {string.Join(", ", missingList)}</color>"));
-            else
-                sb.AppendLine(Loc.T("<color=#7CC850>Можно обменять!</color>", "<color=#7CC850>Ready to barter!</color>"));
 
-            return sb.ToString().TrimEnd();
+            return sb.ToString();
         }
 
         private GameObject? _qtyPopup;
@@ -1605,9 +1595,45 @@ namespace FastMenu
                             try { await targetTrader.RefreshAssortment(true, false); } catch { }
                         }
                         var tAssort = targetTrader.CurrentAssortment;
-                        if (tAssort == null || !tAssort.CanPrepareItemToSell(item)) continue;
-                        var tPrice = targetTrader.GetUserItemPrice(item);
-                        if (!tPrice.HasValue || tPrice.Value.Amount <= 0) continue;
+                        var tPrice = tAssort != null && tAssort.CanPrepareItemToSell(item) ? targetTrader.GetUserItemPrice(item) : null;
+                        if (tAssort == null || !tPrice.HasValue || tPrice.Value.Amount <= 0)
+                        {
+                            if (FastMenuWidgets.IsBackpackGunSlotModInstalled &&
+                                item.Parent?.Container is EFT.InventoryLogic.Slot parSlot &&
+                                FastMenuWidgets.IsBackpackWeaponSlot(parSlot))
+                            {
+                                var mvOut = ItemManipulator.QuickFindAppropriatePlace(item, invCtrl, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                                if (mvOut.Succeeded)
+                                {
+                                    await invCtrl.TryRunNetworkTransaction(mvOut, null);
+                                    if (CustomDragState.EftSession != null)
+                                        await CustomDragState.EftSession.FlushOperationQueue();
+                                }
+                            }
+                            continue;
+                        }
+                    }
+
+                    if (FastMenuWidgets.IsBackpackGunSlotModInstalled && item is Backpack sellBp && sellBp.Slots != null)
+                    {
+                        bool bpSlotBlocked = false;
+                        foreach (var s in sellBp.Slots)
+                        {
+                            if (s == null || s.Required || s.ContainedItem == null) continue;
+                            var mvOut = ItemManipulator.QuickFindAppropriatePlace(s.ContainedItem, invCtrl, new[] { stash }, ItemManipulator.EMoveItemOrder.PickUp, true);
+                            if (mvOut.Succeeded)
+                            {
+                                await invCtrl.TryRunNetworkTransaction(mvOut, null);
+                                if (CustomDragState.EftSession != null)
+                                    await CustomDragState.EftSession.FlushOperationQueue();
+                            }
+                            if (s.ContainedItem != null)
+                            {
+                                bpSlotBlocked = true;
+                                break;
+                            }
+                        }
+                        if (bpSlotBlocked) continue;
                     }
 
                     // If item is inside a Slot (weapon mod/mag) or StackSlot (ammo inside mag), detach to stash first

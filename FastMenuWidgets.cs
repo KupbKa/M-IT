@@ -535,31 +535,53 @@ namespace FastMenu
                 }
                 if (mag.Count < mag.MaxCount && ReferenceEquals(item.Owner, invController))
                 {
-                    var compatStacks = new Dictionary<string, Ammo>();
-                    void ScanContainerAmmo(CompoundItem? root)
+                    var compatList = new List<(Ammo Stack, int Tier)>();
+                    var seenAmmoIds = new HashSet<string>();
+                    void ScanAmmoSource(CompoundItem? root, int looseTier, int? magTier)
                     {
                         if (root == null) return;
                         foreach (var it in root.GetAllItems())
                         {
                             if (it is Ammo am && am.StackObjectsCount > 0 && am.Parent?.Container != null &&
                                 !CustomDragState.IsItemLockedOrInLockedContainer(am) &&
-                                mag.CheckCompatibility(am))
+                                mag.CheckCompatibility(am) &&
+                                seenAmmoIds.Add(am.Id))
                             {
-                                compatStacks[am.Id] = am;
+                                bool insideMag = am.Parent.Container.ParentItem is Magazine;
+                                if (insideMag)
+                                {
+                                    if (magTier.HasValue) compatList.Add((am, magTier.Value));
+                                }
+                                else
+                                {
+                                    compatList.Add((am, looseTier));
+                                }
                             }
                         }
                     }
-                    ScanContainerAmmo(invController.Inventory?.Equipment);
-                    if (!inRaid) ScanContainerAmmo(invController.Inventory?.Stash);
 
-                    var ammoGroups = compatStacks.Values
-                        .GroupBy(a => a.StringTemplateId)
+                    if (inRaid)
+                    {
+                        // В рейде: только свободные патроны из инвентаря игрока (не из других магазинов)
+                        ScanAmmoSource(invController.Inventory?.Equipment, 0, null);
+                    }
+                    else
+                    {
+                        // В меню: 1) свободные в схроне, 2) из магазинов в схроне, 3) свободные в инвентаре игрока (не из магазинов игрока)
+                        ScanAmmoSource(invController.Inventory?.Stash, 0, 1);
+                        ScanAmmoSource(invController.Inventory?.Equipment, 2, null);
+                    }
+
+                    var ammoGroups = compatList
+                        .GroupBy(x => x.Stack.StringTemplateId)
                         .Select(g => (
-                            Name: Loc.ItemShortName(g.First()),
-                            Total: g.Sum(a => a.StackObjectsCount),
-                            Stacks: g.OrderByDescending(a => a.StackObjectsCount).ToList()
+                            Name: Loc.ItemShortName(g.First().Stack),
+                            Total: g.Sum(x => x.Stack.StackObjectsCount),
+                            BestTier: g.Min(x => x.Tier),
+                            Stacks: g.OrderBy(x => x.Tier).ThenByDescending(x => x.Stack.StackObjectsCount).Select(x => x.Stack).ToList()
                         ))
-                        .OrderByDescending(g => g.Total)
+                        .OrderBy(g => g.BestTier)
+                        .ThenByDescending(g => g.Total)
                         .Take(6)
                         .ToList();
 
@@ -977,25 +999,34 @@ namespace FastMenu
                 int totalUnload = unloadMags.Count + unloadWeps.Count;
                 AddOption(Loc.T($"РАЗРЯДИТЬ ({totalUnload})", $"UNLOAD ({totalUnload})"), TextBeige, async () =>
                 {
-                    foreach (var mag in unloadMags)
+                    if (inRaid)
                     {
-                        if (inRaid) InRaidMagLoader.StartUnloading(invController, mag);
-                        else await invController.UnloadMagazine(mag, false);
-                    }
-                    foreach (var wep in unloadWeps)
-                    {
-                        var wm = wep.GetCurrentMagazine();
-                        if (wm != null && wm.Count > 0)
+                        var raidMags = new List<Magazine>(unloadMags);
+                        foreach (var wep in unloadWeps)
                         {
-                            if (inRaid) InRaidMagLoader.StartUnloading(invController, wm);
-                            else await invController.UnloadMagazine(wm, false);
+                            var wm = wep.GetCurrentMagazine();
+                            if (wm != null && wm.Count > 0 && !raidMags.Contains(wm))
+                                raidMags.Add(wm);
                         }
-                        if (!inRaid && wep.Chambers != null)
+                        if (raidMags.Count > 0)
+                            InRaidMagLoader.StartUnloadingQueue(invController, raidMags);
+                    }
+                    else
+                    {
+                        foreach (var mag in unloadMags)
+                            await invController.UnloadMagazine(mag, false);
+                        foreach (var wep in unloadWeps)
                         {
-                            foreach (var ch in wep.Chambers)
+                            var wm = wep.GetCurrentMagazine();
+                            if (wm != null && wm.Count > 0)
+                                await invController.UnloadMagazine(wm, false);
+                            if (wep.Chambers != null)
                             {
-                                if (ch?.ContainedItem != null)
-                                    CustomDragState.UnloadItemSmart(invController, ch.ContainedItem, wep);
+                                foreach (var ch in wep.Chambers)
+                                {
+                                    if (ch?.ContainedItem != null)
+                                        CustomDragState.UnloadItemSmart(invController, ch.ContainedItem, wep);
+                                }
                             }
                         }
                     }
@@ -1086,6 +1117,57 @@ namespace FastMenu
             // 7. Выбросить (только в рейде)
             if (inRaid)
             {
+                var loadableMags = items.OfType<Magazine>()
+                    .Where(m => m != null && m.Count < m.MaxCount && m.Parent?.Container != null &&
+                                ReferenceEquals(m.Owner, invController) &&
+                                !CustomDragState.IsItemLockedOrInLockedContainer(m))
+                    .ToList();
+                if (loadableMags.Count > 0 && invController.Inventory?.Equipment != null)
+                {
+                    var eqCompat = new Dictionary<string, Ammo>();
+                    foreach (var it in invController.Inventory.Equipment.GetAllItems())
+                    {
+                        if (it is Ammo am && am.StackObjectsCount > 0 && am.Parent?.Container != null &&
+                            am.Parent.Container.ParentItem is not Magazine &&
+                            !CustomDragState.IsItemLockedOrInLockedContainer(am) &&
+                            loadableMags.Any(m => m.CheckCompatibility(am)))
+                        {
+                            eqCompat[am.Id] = am;
+                        }
+                    }
+                    var multiAmmoGroups = eqCompat.Values
+                        .GroupBy(a => a.StringTemplateId)
+                        .Select(g => (
+                            TplId: g.Key,
+                            Name: Loc.ItemShortName(g.First()),
+                            Total: g.Sum(a => a.StackObjectsCount)
+                        ))
+                        .OrderByDescending(g => g.Total)
+                        .Take(4)
+                        .ToList();
+                    foreach (var ag in multiAmmoGroups)
+                    {
+                        string capTpl = ag.TplId;
+                        AddOption(Loc.T($"ЗАРЯДИТЬ ({loadableMags.Count}): {ag.Name} ({ag.Total})", $"LOAD ({loadableMags.Count}): {ag.Name} ({ag.Total})"), TextGold, () =>
+                        {
+                            InRaidMagLoader.StartLoadingQueue(invController, loadableMags, capTpl);
+                            CustomDragState.ClearSelection();
+                        });
+                    }
+                }
+
+                var unloadableMags = items.OfType<Magazine>()
+                    .Where(m => m != null && m.Count > 0 && m.Parent?.Container != null)
+                    .ToList();
+                if (unloadableMags.Count > 0)
+                {
+                    AddOption(Loc.T($"ДОСТАТЬ ПАТРОНЫ ({unloadableMags.Count})", $"UNLOAD AMMO ({unloadableMags.Count})"), TextBeige, () =>
+                    {
+                        InRaidMagLoader.StartUnloadingQueue(invController, unloadableMags);
+                        CustomDragState.ClearSelection();
+                    });
+                }
+
                 var throwable = items.Where(it => invController.CanThrow(it) && !CustomDragState.IsWeaponModItemBlockedToRemoveInRaid(invController, it)).ToList();
                 if (throwable.Count > 0)
                 {
@@ -1249,6 +1331,14 @@ namespace FastMenu
             return (ergo, rec, acc, vel);
         }
 
+        public static void UpdateActiveTooltipPosition(Vector2 screenPos)
+        {
+            if (_activeTooltip == null) return;
+            var rt = _activeTooltip.GetComponent<RectTransform>();
+            if (rt != null)
+                rt.position = screenPos + new Vector2(18f, -18f);
+        }
+
         public static void ShowSimpleTooltip(Transform canvasRoot, TMP_FontAsset? font, string title, string body, Vector2 screenPos)
         {
             HideTooltip();
@@ -1279,7 +1369,7 @@ namespace FastMenu
             tip.transform.SetAsLastSibling();
         }
 
-        public static void ShowTooltip(Transform canvasRoot, TMP_FontAsset? font, Item item, Vector2 screenPos, string? extraLine = null, bool hideWeightAndRagfair = false, bool singleUnitOffer = false, bool isBarter = false, float fontSize = 14f)
+        public static void ShowTooltip(Transform canvasRoot, TMP_FontAsset? font, Item item, Vector2 screenPos, string? extraLine = null, bool hideWeightAndRagfair = false, bool singleUnitOffer = false, bool isBarter = false, float fontSize = 14f, bool hideRagfairPrice = false)
         {
             HideTooltip();
             if (canvasRoot == null || item == null || CustomDragState.DraggedItem != null || CustomDragState.DraggedTraderItem != null || CustomDragState.DraggedBuildWeapon != null) return;
@@ -1317,7 +1407,7 @@ namespace FastMenu
                 body += $"\n<color=#9E9888>{extra}</color>";
                 if (isBarter)
                     body += Loc.T("\n<color=#38D0F0>⇄ Бартерный предмет (обмен)</color>", "\n<color=#38D0F0>⇄ Barter item</color>");
-                else if (RagfairPriceCache.TryGetPriceTagText(item, out string priceTag, singleUnitOffer: effSingleUnit))
+                else if (!hideRagfairPrice && RagfairPriceCache.TryGetPriceTagText(item, out string priceTag, singleUnitOffer: effSingleUnit))
                     body += $"\n{priceTag}";
             }
 
@@ -1651,7 +1741,7 @@ namespace FastMenu
 
 
         public static GameObject SpawnStashStyleTile(Transform gridContent, Item item, int gx, int gy, int w, int h,
-            float cellSize, TMP_FontAsset? font, string? bottomText, Color? borderColor = null, Action? onClick = null)
+            float cellSize, TMP_FontAsset? font, string? bottomText, Color? borderColor = null, Action? onClick = null, Color? bottomColor = null)
         {
             var tile = new GameObject($"Tile_{item.Id}", typeof(RectTransform), typeof(Image));
             tile.transform.SetParent(gridContent, false);
@@ -1716,8 +1806,10 @@ namespace FastMenu
                 if (!string.IsNullOrEmpty(bottomText))
                 {
                     var btTmp = CreateText(tile.transform, font, bottomText, 12f,
-                        new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.28f),
-                        TextAlignmentOptions.BottomRight, TextGold);
+                        new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.34f),
+                        TextAlignmentOptions.BottomRight, bottomColor ?? TextGold);
+                    btTmp.enableWordWrapping = false;
+                    btTmp.overflowMode = TextOverflowModes.Ellipsis;
                     ApplyItemTextShadow(btTmp, font);
                 }
             }
@@ -1768,8 +1860,10 @@ namespace FastMenu
                 if (!string.IsNullOrEmpty(resolvedBottom))
                 {
                     var rbTmp = CreateText(tile.transform, font, resolvedBottom, 12f,
-                        new Vector2(0.05f, 0.03f), new Vector2(0.95f, 0.28f),
-                        TextAlignmentOptions.BottomRight, TextGold);
+                        new Vector2(0.05f, 0.02f), new Vector2(0.95f, 0.34f),
+                        TextAlignmentOptions.BottomRight, bottomColor ?? TextGold);
+                    rbTmp.enableWordWrapping = false;
+                    rbTmp.overflowMode = TextOverflowModes.Ellipsis;
                     ApplyItemTextShadow(rbTmp, font);
                 }
             }
@@ -2652,7 +2746,7 @@ namespace FastMenu
                 if (string.IsNullOrEmpty(body)) return;
                 if (CustomDragState.DraggedItem != null || CustomDragState.DraggedTraderItem != null || CustomDragState.DraggedBuildWeapon != null) return;
                 var root = transform.root;
-                ShowRichTextTooltip(root, Font, body, 11.5f, 440f);
+                ShowRichTextTooltip(root, Font, body, 12f, 440f);
             }
 
             public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
@@ -3037,7 +3131,6 @@ namespace FastMenu
                 if (maxAmt <= 1)
                 {
                     float frac = Mathf.Clamp01(fd.HpPercent / maxRes);
-                    if (InRaidInventoryHUD.IsOpen) InRaidInventoryHUD.CloseHUD();
                     if (mp != null)
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     else
@@ -3050,7 +3143,6 @@ namespace FastMenu
                 if (canvasRoot == null)
                 {
                     float frac = Mathf.Clamp01(fd.HpPercent / maxRes);
-                    if (InRaidInventoryHUD.IsOpen) InRaidInventoryHUD.CloseHUD();
                     if (mp != null)
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     return;
@@ -3058,7 +3150,6 @@ namespace FastMenu
                 CustomTradersView.OpenQuantityPopup(canvasRoot, font, foodItem, maxAmt, 0, "", chosen =>
                 {
                     float frac = Mathf.Clamp01((float)chosen / maxRes);
-                    if (InRaidInventoryHUD.IsOpen) InRaidInventoryHUD.CloseHUD();
                     if (mp != null)
                         try { mp.SetInHands(foodItem, frac, 0, null); } catch { }
                     else
@@ -3094,8 +3185,16 @@ namespace FastMenu
         }
 
         public static float RigGridGapPx = 3f;
+        public static int RigGridLayoutMode = 0; // 0 = Авто, 1 = Единый (Оригинал), 2 = Квадрат (Мод)
 
-        public static string GetRigGridLayoutModeName() => "Авто (Оригинал=Единый / Мод=Квадрат)";
+        public static string GetRigGridLayoutModeName() => RigGridLayoutMode switch
+        {
+            1 => "Оригинал (Единый)",
+            2 => "Мод (Квадрат)",
+            _ => "Авто (Оригинал=Единый / Мод=Квадрат)"
+        };
+
+        public static void CycleRigGridLayoutMode() => RigGridLayoutMode = (RigGridLayoutMode + 1) % 3;
 
         public static void AttachCrispRectBorder(Transform parent, Color color, float thickness = 1f)
         {
@@ -3128,9 +3227,13 @@ namespace FastMenu
             if (container?.Grids == null || container.Grids.Length == 0)
                 return new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
 
-            float effectiveGap = Mathf.Max(0f, RigGridGapPx);
+            float scaleComp = Screen.height > 0 && Screen.height < 1080 ? (1080f / Screen.height) : 1f;
+            float effectiveGap = Mathf.Max(0f, RigGridGapPx) * scaleComp;
 
-            if (ModItemSourceLookup.TryGetModName(container, out _))
+            if (RigGridLayoutMode == 2)
+                return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, effectiveGap, out totalW, out totalH);
+
+            if (RigGridLayoutMode == 0 && ModItemSourceLookup.TryGetModName(container, out _))
                 return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, effectiveGap, out totalW, out totalH);
 
             string tplId = container.StringTemplateId;
@@ -4450,6 +4553,335 @@ namespace FastMenu
                 $"<color={salesCol}>{curSym} {FormatSalesCompact(next.MinSalesSum)} ({Loc.T("потр.", "req.")})</color>";
 
             return $"{nameLine}\n{curLine}\n{nextLine}";
+        }
+
+        private static bool? _isBackpackGunSlotModInstalled;
+        public static bool IsBackpackGunSlotModInstalled => _isBackpackGunSlotModInstalled ??=
+            BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.20fpsguy.backpackgunslot");
+
+        private static readonly (string Id, string RuName, string EnName)[] BackpackSlotWeaponClasses =
+        {
+            ("5447b5cf4bdc2d65278b4567", "пистолеты", "pistols"),
+            ("5447b5e04bdc2d62278b4567", "ПП", "SMGs"),
+            ("5447b6094bdc2dc3278b4567", "дробовики", "shotguns"),
+            ("5447b5fc4bdc2d87278b4567", "карабины", "carbines"),
+            ("5447b5f14bdc2d61278b4567", "штурмовые винтовки", "assault rifles"),
+            ("5447b6194bdc2d67278b4567", "марксманские винтовки", "marksman rifles"),
+            ("5447b6254bdc2dc3278b4568", "снайперские винтовки", "sniper rifles"),
+            ("5447bed64bdc2d97278b4568", "пулемёты", "machine guns"),
+            ("5447bedf4bdc2d87278b4568", "гранатомёты", "grenade launchers"),
+            ("5447bee84bdc2dc3278b4569", "спец. оружие", "special weapons"),
+            ("617f1ef5e8b54b0998387733", "револьверы", "revolvers"),
+            ("67446d4f04141c10630604e7", "РПГ", "rocket launchers"),
+            ("59fb023c86f7746d0d4b423c", "оружейные кейсы", "weapon cases"),
+        };
+
+        private static Sprite? _bpGhostSmg;
+        private static Sprite? _bpGhostShotgun;
+        private static Sprite? _bpGhostRifle;
+        private static Sprite? _bpGhostPistol;
+
+        public static bool IsBackpackWeaponSlot(Slot? slot) =>
+            slot != null &&
+            (string.Equals(slot.ID, "mod_backpack_weapon", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(slot.Name, "mod_backpack_weapon", StringComparison.OrdinalIgnoreCase));
+
+        public static bool IsItemOrSlotInBackpackWeapon(Item? item, Slot? slot = null)
+        {
+            if (!IsBackpackGunSlotModInstalled) return false;
+            var s = slot;
+            for (int depth = 0; s != null && depth < 16; depth++)
+            {
+                if (IsBackpackWeaponSlot(s)) return true;
+                var nextSlot = s.ParentItem?.Parent?.Container as Slot;
+                if (nextSlot == null || ReferenceEquals(nextSlot, s)) break;
+                s = nextSlot;
+            }
+            var it = item;
+            for (int depth = 0; it != null && depth < 16; depth++)
+            {
+                var container = it.Parent?.Container;
+                if (container is Slot ps && IsBackpackWeaponSlot(ps)) return true;
+                var next = container?.ParentItem;
+                if (next == null || ReferenceEquals(next, it)) break;
+                it = next;
+            }
+            return false;
+        }
+
+        internal static int Backpack3DNotifyCount { get; private set; }
+
+        public static void NotifyBackpackGunSlot3DChanged()
+        {
+            if (!IsBackpackGunSlotModInstalled) return;
+            Backpack3DNotifyCount++;
+            try
+            {
+                if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.20fpsguy.backpackgunslot", out var pi) && pi?.Instance != null)
+                {
+                    var featType = pi.Instance.GetType().Assembly.GetType("BackpackGunSlot.GunOnPack.Feature");
+                    var mgrField = featType?.GetField("Manager", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                    var mgr = mgrField?.GetValue(null);
+                    if (mgr == null) return;
+                    var mountsField = mgr.GetType().GetField("_mounts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    if (mountsField?.GetValue(mgr) is System.Collections.IList mounts)
+                    {
+                        for (int i = 0; i < mounts.Count; i++)
+                        {
+                            var m = mounts[i];
+                            if (m == null) continue;
+                            var mt = m.GetType();
+                            mt.GetField("PlacementDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.SetValue(m, true);
+                            mt.GetField("NextPoll", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.SetValue(m, 0f);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsPointerOverGridOrDescendant(Transform? gridRoot)
+        {
+            if (gridRoot == null) return false;
+            var myWin = gridRoot.GetComponentInParent<CustomInspectWindow>();
+            var openOrder = CustomInspectWindow.GetOpenOrder();
+            int mySib = myWin != null ? myWin.transform.GetSiblingIndex() : -1;
+            Vector2 mousePos = Input.mousePosition;
+            for (int i = 0; i < openOrder.Count; i++)
+            {
+                var w = openOrder[i];
+                if (w == null || w.gameObject == null || !w.gameObject.activeInHierarchy) continue;
+                if (ReferenceEquals(w, myWin)) continue;
+                if (myWin != null && w.transform.GetSiblingIndex() <= mySib) continue;
+                var wrt = w.GetComponent<RectTransform>();
+                if (wrt != null && RectTransformUtility.RectangleContainsScreenPoint(wrt, mousePos, null))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool _loadedResourcesSlots;
+        private static Sprite[]? _resourcesSlotSprites;
+
+        private static bool _searchedRifleGhostOnce;
+        private static bool _searchedPistolGhostOnce;
+
+        private static Sprite? FindSlotSpriteFallback(params string[] nameHints)
+        {
+            foreach (var hint in nameHints)
+            {
+                var sp = EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/Equipment/{hint}");
+                if (sp != null) return sp;
+            }
+            if (!_loadedResourcesSlots)
+            {
+                _loadedResourcesSlots = true;
+                try { _resourcesSlotSprites = Resources.LoadAll<Sprite>("Slots"); } catch { }
+            }
+            if (_resourcesSlotSprites != null)
+            {
+                foreach (var sp in _resourcesSlotSprites)
+                {
+                    if (sp == null || string.IsNullOrEmpty(sp.name)) continue;
+                    foreach (var hint in nameHints)
+                    {
+                        if (sp.name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0)
+                            return sp;
+                    }
+                }
+            }
+            foreach (var cp in Resources.FindObjectsOfTypeAll<EFT.UI.ContainersPanel>())
+            {
+                if (cp == null) continue;
+                foreach (var sv in cp.GetComponentsInChildren<EFT.UI.DragAndDrop.SlotView>(true))
+                {
+                    if (sv == null || string.IsNullOrEmpty(sv.name)) continue;
+                    foreach (var hint in nameHints)
+                    {
+                        if (sv.name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var backField = sv.GetType().GetField("_slotBackImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                                     ?? sv.GetType().GetField("SlotBackImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                        var img = backField?.GetValue(sv) as Image;
+                        if (img?.sprite != null) return img.sprite;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static Sprite? LoadBackpackGunSlotEmbeddedSprite(string resourceName)
+        {
+            try
+            {
+                if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.20fpsguy.backpackgunslot", out var pi) || pi?.Instance == null)
+                    return null;
+                using var stream = pi.Instance.GetType().Assembly.GetManifestResourceStream(resourceName);
+                if (stream == null) return null;
+                using var ms = new System.IO.MemoryStream();
+                stream.CopyTo(ms);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+                tex.LoadImage(ms.ToArray(), true);
+                return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+            }
+            catch { return null; }
+        }
+
+        public static string GetBackpackSlotCompatibilityText(Slot? slot)
+        {
+            if (slot?.Filters == null) return "";
+            var excluded = new HashSet<string>(
+                slot.Filters.Where(f => f?.ExcludedFilter != null).SelectMany(f => f.ExcludedFilter).Select(id => id.ToString()));
+            var allowed = new HashSet<string>(
+                slot.Filters.Where(f => f?.Filter != null).SelectMany(f => f.Filter).Select(id => id.ToString()).Where(id => !excluded.Contains(id)));
+            var names = BackpackSlotWeaponClasses
+                .Where(c => allowed.Contains(c.Id))
+                .Select(c => Loc.T(c.RuName, c.EnName))
+                .ToList();
+            if (names.Count == 0) return "";
+            return Loc.T("Подходит: ", "Fits: ") + string.Join(", ", names);
+        }
+
+        public static Sprite? GetBackpackSlotGhostSprite(Slot? slot, out bool rotateButtUp)
+        {
+            rotateButtUp = false;
+            if (slot?.Filters == null) return null;
+            const string pistols = "5447b5cf4bdc2d65278b4567";
+            const string smgs = "5447b5e04bdc2d62278b4567";
+            const string shotguns = "5447b6094bdc2dc3278b4567";
+            const string mts255 = "60db29ce99594040e04c4a27";
+            var pistolTpls = new HashSet<string>
+            {
+                "61a4c8884f95bc3b2c5dc96f",
+                "624c2e8614da335f1e034d8c",
+                "633ec7c2a6918cb895019c6c",
+            };
+
+            var excluded = new HashSet<string>(
+                slot.Filters.Where(f => f?.ExcludedFilter != null).SelectMany(f => f.ExcludedFilter).Select(id => id.ToString()));
+            var allowed = slot.Filters.Where(f => f?.Filter != null).SelectMany(f => f.Filter).Select(id => id.ToString())
+                .Where(id => !excluded.Contains(id))
+                .Select(id => pistolTpls.Contains(id) ? pistols : id == mts255 ? shotguns : id)
+                .ToList();
+
+            if (allowed.Count == 0 || allowed.Any(id => id != pistols && id != smgs && id != shotguns))
+            {
+                rotateButtUp = true;
+                if (!_searchedRifleGhostOnce)
+                {
+                    _searchedRifleGhostOnce = true;
+                    _bpGhostRifle = FindSlotSpriteFallback("FirstPrimaryWeapon", "PrimaryWeapon", "OnSling", "icon_slot_weapon", "weapon_slot", "Primary");
+                }
+                return _bpGhostRifle;
+            }
+            if (allowed.Contains(shotguns))
+            {
+                rotateButtUp = true;
+                _bpGhostShotgun ??= LoadBackpackGunSlotEmbeddedSprite("BackpackGunSlot.shotgun.png");
+                return _bpGhostShotgun;
+            }
+            if (allowed.Contains(smgs))
+            {
+                rotateButtUp = true;
+                _bpGhostSmg ??= LoadBackpackGunSlotEmbeddedSprite("BackpackGunSlot.smg.png");
+                return _bpGhostSmg;
+            }
+            if (!_searchedPistolGhostOnce)
+            {
+                _searchedPistolGhostOnce = true;
+                _bpGhostPistol = FindSlotSpriteFallback("Holster");
+            }
+            return _bpGhostPistol;
+        }
+
+        public static void AttachBackpackSlotGhost(Transform host, Slot? slot, float hostW, float hostH)
+        {
+            var sprite = GetBackpackSlotGhostSprite(slot, out bool rotateButtUp);
+            if (sprite == null) return;
+            var ghostGo = CreateRect("SlotGhost", host, Vector2.zero, Vector2.one, new Color(1f, 1f, 1f, 0.22f));
+            var img = ghostGo.GetComponent<Image>();
+            img.sprite = sprite;
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            var rt = ghostGo.GetComponent<RectTransform>();
+            if (rotateButtUp)
+            {
+                rt.anchorMin = new Vector2(0.5f, 0.5f);
+                rt.anchorMax = new Vector2(0.5f, 0.5f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.sizeDelta = new Vector2(Math.Max(16f, hostH - 10f), Math.Max(16f, hostW - 10f));
+                rt.localEulerAngles = new Vector3(0f, 0f, 90f);
+            }
+        }
+
+        public static void ApplyVerticalButtUpIcon(Transform itemGo, Item? item, float hostW, float hostH)
+        {
+            if (itemGo == null || item == null) return;
+            var sz = item.CalculateCellSize();
+            if (sz.X <= sz.Y) return;
+            var spriteTf = itemGo.Find("IconSprite");
+            if (spriteTf == null) return;
+            var rt = spriteTf.GetComponent<RectTransform>();
+            if (rt == null) return;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(Math.Max(16f, hostH), Math.Max(16f, hostW));
+            rt.localEulerAngles = new Vector3(0f, 0f, 90f);
+        }
+
+        public static string GetSlotDisplayLabel(Slot? slot)
+        {
+            if (slot == null) return "";
+            if (IsBackpackWeaponSlot(slot))
+                return Loc.T("НА РЮКЗАКЕ", "ON PACK");
+            if (!string.IsNullOrEmpty(slot.Name) && Loc.TryEftRaw(slot.Name, out var sn))
+                return sn;
+            if (!string.IsNullOrEmpty(slot.ID) && Loc.TryEftRaw(slot.ID, out var si))
+                return si;
+            if (!string.IsNullOrEmpty(slot.ID) && Loc.TryEftRaw(slot.ID.ToLowerInvariant(), out var sil))
+                return sil;
+            return !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : (slot.ID ?? "");
+        }
+    }
+
+    internal sealed class BackpackSlotCompatHover : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler, UnityEngine.EventSystems.IPointerExitHandler
+    {
+        public Transform? CanvasRoot;
+        public TMP_FontAsset? Font;
+        public Slot? Slot;
+        public string? CompatText;
+        private bool _hovered;
+
+        public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            if (CanvasRoot == null || Slot == null || Slot.ContainedItem != null || string.IsNullOrEmpty(CompatText)) return;
+            _hovered = true;
+            FastMenuWidgets.ShowSimpleTooltip(CanvasRoot, Font, FastMenuWidgets.GetSlotDisplayLabel(Slot), CompatText!, eventData.position);
+        }
+
+        private void Update()
+        {
+            if (!_hovered) return;
+            if (Slot == null || Slot.ContainedItem != null)
+            {
+                _hovered = false;
+                FastMenuWidgets.HideTooltip();
+                return;
+            }
+            FastMenuWidgets.UpdateActiveTooltipPosition(Input.mousePosition);
+        }
+
+        public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
+        {
+            _hovered = false;
+            FastMenuWidgets.HideTooltip();
+        }
+
+        private void OnDisable()
+        {
+            _hovered = false;
+            FastMenuWidgets.HideTooltip();
         }
     }
 }

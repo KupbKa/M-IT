@@ -362,6 +362,12 @@ namespace FastMenu
             }
             catch (Exception ex) { sb.AppendLine($"ERROR in safe simulations: {ex.Message}"); }
 
+            try
+            {
+                RunMenuMoveAnd3DTest(CustomDragState.InvController, sb);
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR in RunMenuMoveAnd3DTest: {ex}"); }
+
             Application.logMessageReceived -= OnLog;
             sb.AppendLine($"Runtime Errors/Exceptions during test: {capturedErrors.Count}");
             foreach (var err in capturedErrors.Take(15))
@@ -514,6 +520,12 @@ namespace FastMenu
             foreach (var cw in CustomInspectWindow.GetOpenWindows().ToList())
                 if (cw != null) UnityEngine.Object.Destroy(cw.gameObject);
 
+            try
+            {
+                RunRaidMoveAnd3DTest(mp, sb);
+            }
+            catch (Exception ex) { sb.AppendLine($"ERROR in RunRaidMoveAnd3DTest: {ex}"); }
+
             if (openedHere && InRaidInventoryHUD.IsOpen)
                 InRaidInventoryHUD.CloseHUD();
 
@@ -529,6 +541,304 @@ namespace FastMenu
             File.WriteAllText(Path.Combine(dir, "report.txt"), sb.ToString(), Encoding.UTF8);
             FastMenuPlugin.Log.LogInfo($"[SelfTest] Deep Raid test finished -> {dir} (errors={capturedErrors.Count})");
             IsRunning = false;
+        }
+
+        private static void RunMenuMoveAnd3DTest(InventoryController? invCtrl, StringBuilder sb)
+        {
+            sb.AppendLine("--- Menu Move & 3D Guard Test ---");
+            if (invCtrl?.Inventory?.Stash?.Grid == null || invCtrl.Inventory.Equipment == null)
+            {
+                sb.AppendLine("  SKIPPED: InventoryController/Stash/Equipment unavailable.");
+                return;
+            }
+            var stashGrid = invCtrl.Inventory.Stash.Grid;
+            var eq = invCtrl.Inventory.Equipment;
+            var bp = eq.GetSlot(EquipmentSlot.Backpack)?.ContainedItem as Backpack;
+            var bpGrid = bp?.Grids?.FirstOrDefault(g => g != null);
+            var rig = eq.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem as CompoundItem;
+            var targetGrid = bpGrid ?? rig?.Grids?.FirstOrDefault(g => g != null);
+
+            if (targetGrid != null)
+            {
+                var stashSnapshot = stashGrid.Items.Where(x => x != null).ToList();
+                var candidate = stashSnapshot.FirstOrDefault(it =>
+                    it.CurrentAddress is EFT.InventoryLogic.GridItemAddress &&
+                    targetGrid.FindFreeSpace(it) != null &&
+                    ItemManipulator.Move(it, targetGrid.CreateItemAddress(targetGrid.FindFreeSpace(it)!), invCtrl, true).Succeeded);
+                if (candidate != null)
+                {
+                    var origGridAddr = candidate.CurrentAddress as EFT.InventoryLogic.GridItemAddress;
+                    var restoreAddr = origGridAddr != null
+                        ? origGridAddr.Grid.CreateItemAddress(origGridAddr.LocationInGrid)
+                        : candidate.CurrentAddress!;
+                    var dstLoc = targetGrid.FindFreeSpace(candidate)!;
+                    int cBefore = CustomCharacterView.Char3DRebuildCount;
+                    int bBefore = FastMenuWidgets.Backpack3DNotifyCount;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool okIn = CustomDragState.TryMove(invCtrl, candidate, targetGrid.CreateItemAddress(dstLoc));
+                    sw.Stop();
+                    long msIn = sw.ElapsedMilliseconds;
+                    int cAfterIn = CustomCharacterView.Char3DRebuildCount;
+                    int bAfterIn = FastMenuWidgets.Backpack3DNotifyCount;
+
+                    bool okBack = false;
+                    long msBack = 0;
+                    if (okIn)
+                    {
+                        sw.Restart();
+                        okBack = CustomDragState.TryMove(invCtrl, candidate, restoreAddr);
+                        sw.Stop();
+                        msBack = sw.ElapsedMilliseconds;
+                    }
+                    int cAfterBack = CustomCharacterView.Char3DRebuildCount;
+                    int bAfterBack = FastMenuWidgets.Backpack3DNotifyCount;
+                    sb.AppendLine($"  GridMove('{Loc.ItemShortName(candidate)}' Stash<->{(bpGrid != null ? "BackpackGrid" : "RigGrid")}): " +
+                                  $"in={okIn}({msIn}ms), back={okBack}({msBack}ms), " +
+                                  $"Char3DDelta={cAfterBack - cBefore} (expect 0), Bp3DNotifyDelta={bAfterBack - bBefore} (expect 0)");
+                    if (cAfterIn != cBefore || cAfterBack != cBefore)
+                        sb.AppendLine("  FAIL: Char3D rebuilt unexpectedly on grid move!");
+                    if (bAfterIn != bBefore || bAfterBack != bBefore)
+                        sb.AppendLine("  FAIL: Backpack3DNotify fired unexpectedly on grid move!");
+
+                    // Stress loop: 20 rapid moves (with open inspect window) + 200 simulated drag-preview frames
+                    bool openedStressWin = false;
+                    try
+                    {
+                        var openHost = UnityEngine.Object.FindObjectOfType<FastMenuUI>()?.transform;
+                        if (openHost != null && targetGrid.ParentItem != null)
+                        {
+                            CustomInspectWindow.Open(targetGrid.ParentItem, openHost, null, invCtrl);
+                            openedStressWin = true;
+                        }
+                        int stressOk = 0;
+                        double sumMs = 0, maxMs = 0;
+                        int scBefore = CustomCharacterView.Char3DRebuildCount;
+                        for (int iter = 0; iter < 10; iter++)
+                        {
+                            var locIn = targetGrid.FindFreeSpace(candidate);
+                            if (locIn == null) break;
+                            sw.Restart();
+                            bool m1 = CustomDragState.TryMove(invCtrl, candidate, targetGrid.CreateItemAddress(locIn));
+                            sw.Stop();
+                            double t1 = sw.Elapsed.TotalMilliseconds;
+                            sumMs += t1; if (t1 > maxMs) maxMs = t1;
+                            if (!m1) break;
+                            stressOk++;
+
+                            sw.Restart();
+                            bool m2 = CustomDragState.TryMove(invCtrl, candidate, restoreAddr);
+                            sw.Stop();
+                            double t2 = sw.Elapsed.TotalMilliseconds;
+                            sumMs += t2; if (t2 > maxMs) maxMs = t2;
+                            if (!m2) break;
+                            stressOk++;
+                        }
+                        int scDelta = CustomCharacterView.Char3DRebuildCount - scBefore;
+                        var previewAddr = targetGrid.CreateItemAddress(dstLoc);
+                        sw.Restart();
+                        for (int f = 0; f < 200; f++)
+                            ItemManipulator.Move(candidate, previewAddr, invCtrl, true);
+                        sw.Stop();
+                        double simTotalMs = sw.Elapsed.TotalMilliseconds;
+                        sb.AppendLine($"  MenuStress(20 moves w/ Inspect): ok={stressOk}/20, Avg={(stressOk > 0 ? sumMs / stressOk : 0):F2}ms, Max={maxMs:F2}ms, Total={sumMs:F1}ms, Char3DDelta={scDelta}");
+                        sb.AppendLine($"  MenuDragPreviewSim(200 frames): Total={simTotalMs:F2}ms ({simTotalMs / 200.0:F3}ms/frame)");
+                    }
+                    finally
+                    {
+                        if (openedStressWin && targetGrid.ParentItem != null) CustomInspectWindow.CloseForItem(targetGrid.ParentItem);
+                    }
+                }
+                else
+                {
+                    sb.AppendLine("  GridMove: no movable item + free space pair found.");
+                }
+            }
+
+            if (FastMenuWidgets.IsBackpackGunSlotModInstalled && bp?.Slots != null)
+            {
+                var bpGunSlot = bp.Slots.FirstOrDefault(s => FastMenuWidgets.IsBackpackWeaponSlot(s));
+                if (bpGunSlot != null && bpGunSlot.ContainedItem == null)
+                {
+                    var gun = stashGrid.Items.Where(x => x != null).ToList().FirstOrDefault(it =>
+                        it is Weapon && it.CurrentAddress is EFT.InventoryLogic.GridItemAddress && bpGunSlot.CanAccept(it));
+                    if (gun != null)
+                    {
+                        var origGridAddr = gun.CurrentAddress as EFT.InventoryLogic.GridItemAddress;
+                        var restoreAddr = origGridAddr != null
+                            ? origGridAddr.Grid.CreateItemAddress(origGridAddr.LocationInGrid)
+                            : gun.CurrentAddress!;
+                        int cBefore = CustomCharacterView.Char3DRebuildCount;
+                        int bBefore = FastMenuWidgets.Backpack3DNotifyCount;
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        bool okIn = CustomDragState.TryMove(invCtrl, gun, bpGunSlot.CreateItemAddress());
+                        sw.Stop();
+                        long msIn = sw.ElapsedMilliseconds;
+                        bool okBack = false;
+                        long msBack = 0;
+                        if (okIn)
+                        {
+                            sw.Restart();
+                            okBack = CustomDragState.TryMove(invCtrl, gun, restoreAddr);
+                            sw.Stop();
+                            msBack = sw.ElapsedMilliseconds;
+                        }
+                        int cDelta = CustomCharacterView.Char3DRebuildCount - cBefore;
+                        int bDelta = FastMenuWidgets.Backpack3DNotifyCount - bBefore;
+                        sb.AppendLine($"  BpWeaponSlotMove('{Loc.ItemShortName(gun)}'): in={okIn}({msIn}ms), back={okBack}({msBack}ms), " +
+                                      $"Char3DDelta={cDelta} (expect >=1), Bp3DNotifyDelta={bDelta} (expect 2)");
+                    }
+                }
+            }
+        }
+
+        private static void RunRaidMoveAnd3DTest(Player mp, StringBuilder sb)
+        {
+            sb.AppendLine("--- Raid Move & 3D Guard Test ---");
+            var invCtrl = mp?.InventoryController;
+            var eq = invCtrl?.Inventory?.Equipment;
+            if (invCtrl == null || eq == null)
+            {
+                sb.AppendLine("  SKIPPED: Raid InventoryController unavailable.");
+                return;
+            }
+            var bp = eq.GetSlot(EquipmentSlot.Backpack)?.ContainedItem as Backpack;
+            var bpGrid = bp?.Grids?.FirstOrDefault(g => g != null);
+            var rig = eq.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem as CompoundItem;
+            var pockets = eq.GetSlot(EquipmentSlot.Pockets)?.ContainedItem as CompoundItem;
+            var srcGrids = new List<EFT.InventoryLogic.Grid>();
+            if (rig?.Grids != null) srcGrids.AddRange(rig.Grids.Where(g => g != null));
+            if (pockets?.Grids != null) srcGrids.AddRange(pockets.Grids.Where(g => g != null));
+
+            if (bpGrid != null && srcGrids.Count > 0)
+            {
+                Item? candidate = null;
+                foreach (var g in srcGrids)
+                {
+                    var gSnap = g.Items.Where(x => x != null).ToList();
+                    candidate = gSnap.FirstOrDefault(it =>
+                        it.CurrentAddress is EFT.InventoryLogic.GridItemAddress &&
+                        bpGrid.FindFreeSpace(it) != null &&
+                        ItemManipulator.Move(it, bpGrid.CreateItemAddress(bpGrid.FindFreeSpace(it)!), invCtrl, true).Succeeded);
+                    if (candidate != null) break;
+                }
+                if (candidate != null)
+                {
+                    var origGridAddr = candidate.CurrentAddress as EFT.InventoryLogic.GridItemAddress;
+                    var restoreAddr = origGridAddr != null
+                        ? origGridAddr.Grid.CreateItemAddress(origGridAddr.LocationInGrid)
+                        : candidate.CurrentAddress!;
+                    var dstLoc = bpGrid.FindFreeSpace(candidate)!;
+                    int fBefore = InRaidInventoryHUD.Floor3DRebuildCount;
+                    int bBefore = FastMenuWidgets.Backpack3DNotifyCount;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool okIn = CustomDragState.TryMove(invCtrl, candidate, bpGrid.CreateItemAddress(dstLoc));
+                    sw.Stop();
+                    long msIn = sw.ElapsedMilliseconds;
+                    bool okBack = false;
+                    long msBack = 0;
+                    if (okIn)
+                    {
+                        sw.Restart();
+                        okBack = CustomDragState.TryMove(invCtrl, candidate, restoreAddr);
+                        sw.Stop();
+                        msBack = sw.ElapsedMilliseconds;
+                    }
+                    int fDelta = InRaidInventoryHUD.Floor3DRebuildCount - fBefore;
+                    int bDelta = FastMenuWidgets.Backpack3DNotifyCount - bBefore;
+                    sb.AppendLine($"  RaidGridMove('{Loc.ItemShortName(candidate)}' Rig/Pockets<->BackpackGrid): " +
+                                  $"in={okIn}({msIn}ms), back={okBack}({msBack}ms), " +
+                                  $"Floor3DDelta={fDelta} (expect 0), Bp3DNotifyDelta={bDelta} (expect 0)");
+                    if (fDelta != 0 || bDelta != 0)
+                        sb.AppendLine("  FAIL: Unexpected 3D rebuild/notify on raid grid move!");
+
+                    // Raid stress loop: 20 rapid moves + 200 simulated drag-preview frames
+                    bool rOpenedWin = false;
+                    try
+                    {
+                        var hudHost = UnityEngine.Object.FindObjectOfType<InRaidInventoryHUD>()?.transform;
+                        if (hudHost != null && bp != null)
+                        {
+                            CustomInspectWindow.Open(bp, hudHost, null, invCtrl);
+                            rOpenedWin = true;
+                        }
+                        int rOk = 0;
+                        double rSumMs = 0, rMaxMs = 0;
+                        int rfBefore = InRaidInventoryHUD.Floor3DRebuildCount;
+                        int rbBefore = FastMenuWidgets.Backpack3DNotifyCount;
+                        for (int iter = 0; iter < 10; iter++)
+                        {
+                            var locIn = bpGrid.FindFreeSpace(candidate);
+                            if (locIn == null) break;
+                            sw.Restart();
+                            bool m1 = CustomDragState.TryMove(invCtrl, candidate, bpGrid.CreateItemAddress(locIn));
+                            sw.Stop();
+                            double t1 = sw.Elapsed.TotalMilliseconds;
+                            rSumMs += t1; if (t1 > rMaxMs) rMaxMs = t1;
+                            if (!m1) break;
+                            rOk++;
+
+                            sw.Restart();
+                            bool m2 = CustomDragState.TryMove(invCtrl, candidate, restoreAddr);
+                            sw.Stop();
+                            double t2 = sw.Elapsed.TotalMilliseconds;
+                            rSumMs += t2; if (t2 > rMaxMs) rMaxMs = t2;
+                            if (!m2) break;
+                            rOk++;
+                        }
+                        int rfDelta = InRaidInventoryHUD.Floor3DRebuildCount - rfBefore;
+                        int rbDelta = FastMenuWidgets.Backpack3DNotifyCount - rbBefore;
+                        var rPrevAddr = bpGrid.CreateItemAddress(dstLoc);
+                        sw.Restart();
+                        for (int f = 0; f < 200; f++)
+                            ItemManipulator.Move(candidate, rPrevAddr, invCtrl, true);
+                        sw.Stop();
+                        double rSimMs = sw.Elapsed.TotalMilliseconds;
+                        sb.AppendLine($"  RaidStress(20 moves w/ Inspect): ok={rOk}/20, Avg={(rOk > 0 ? rSumMs / rOk : 0):F2}ms, Max={rMaxMs:F2}ms, Total={rSumMs:F1}ms, Floor3DDelta={rfDelta}, Bp3DNotifyDelta={rbDelta}");
+                        sb.AppendLine($"  RaidDragPreviewSim(200 frames): Total={rSimMs:F2}ms ({rSimMs / 200.0:F3}ms/frame)");
+                    }
+                    finally
+                    {
+                        if (rOpenedWin && bp != null) CustomInspectWindow.CloseForItem(bp);
+                    }
+                }
+                else
+                {
+                    sb.AppendLine("  RaidGridMove: no movable item + free space pair found.");
+                }
+            }
+
+            if (FastMenuWidgets.IsBackpackGunSlotModInstalled && bp?.Slots != null)
+            {
+                var bpGunSlot = bp.Slots.FirstOrDefault(s => FastMenuWidgets.IsBackpackWeaponSlot(s));
+                if (bpGunSlot != null && bpGunSlot.ContainedItem == null)
+                {
+                    var gun = eq.GetSlot(EquipmentSlot.Holster)?.ContainedItem
+                              ?? eq.GetSlot(EquipmentSlot.SecondPrimaryWeapon)?.ContainedItem;
+                    if (gun != null && gun.CurrentAddress != null && bpGunSlot.CanAccept(gun))
+                    {
+                        var origAddr = gun.CurrentAddress;
+                        int fBefore = InRaidInventoryHUD.Floor3DRebuildCount;
+                        int bBefore = FastMenuWidgets.Backpack3DNotifyCount;
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        bool okIn = CustomDragState.TryMove(invCtrl, gun, bpGunSlot.CreateItemAddress());
+                        sw.Stop();
+                        long msIn = sw.ElapsedMilliseconds;
+                        bool okBack = false;
+                        long msBack = 0;
+                        if (okIn)
+                        {
+                            sw.Restart();
+                            okBack = CustomDragState.TryMove(invCtrl, gun, origAddr);
+                            sw.Stop();
+                            msBack = sw.ElapsedMilliseconds;
+                        }
+                        int fDelta = InRaidInventoryHUD.Floor3DRebuildCount - fBefore;
+                        int bDelta = FastMenuWidgets.Backpack3DNotifyCount - bBefore;
+                        sb.AppendLine($"  RaidBpWeaponSlotMove('{Loc.ItemShortName(gun)}'): in={okIn}({msIn}ms), back={okBack}({msBack}ms), " +
+                                      $"Floor3DDelta={fDelta} (expect 0), Bp3DNotifyDelta={bDelta} (expect 2)");
+                    }
+                }
+            }
         }
     }
 }

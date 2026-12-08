@@ -580,14 +580,105 @@ namespace FastMenu
                     "Developed using <color=#E0C060>Gemini 4 Hydrogen</color>, <color=#E0C060>Gemini 4 Argon</color>, and <color=#E0C060>Gemini 4 Carbon</color>."), 54f);
 
             AddSectionHeader(Loc.T("УЧАСТНИКИ И ТЕСТИРОВАНИЕ", "CREDITS & TESTING"));
-            AddInfoBlock(Loc.T("Создатель", "Creator"),
-                Loc.T(
-                    "Создатель мода: <color=#E0C060>KupbKa</color> (Кирилл Трофимов).",
-                    "Mod creator: <color=#E0C060>KupbKa</color> (Kirill Trofimov)."), 54f);
+            AddCreatorInfoBlock();
             AddInfoBlock(Loc.T("Идеи и тесты", "Ideas & Testing"),
                 Loc.T(
                     "Идеи и тестирование мода: <color=#E0C060>Zarublyu</color> (Евгений), <color=#E0C060>ZIKE</color> (Алексей), <color=#E0C060>Vindan</color> (Фёдор), <color=#E0C060>AlfaMIM</color> (Станислав), <color=#E0C060>Fallen777</color> (Станислав), <color=#E0C060>HandGrade</color>.",
                     "Ideas and testing: <color=#E0C060>Zarublyu</color> (Evgeniy), <color=#E0C060>ZIKE</color> (Alexey), <color=#E0C060>Vindan</color> (Fedor), <color=#E0C060>AlfaMIM</color> (Stanislav), <color=#E0C060>Fallen777</color> (Stanislav), <color=#E0C060>HandGrade</color>."), 72f);
+        }
+
+        private static Sprite? _boostyIconSprite;
+
+        private static Sprite? GetBoostyIconSprite()
+        {
+            if (_boostyIconSprite != null) return _boostyIconSprite;
+            try
+            {
+                var asm = typeof(CustomSettingsView).Assembly;
+                string? resName = asm.GetManifestResourceNames()
+                    .FirstOrDefault(n => n.EndsWith("boosty.png", StringComparison.OrdinalIgnoreCase));
+                if (resName == null) return null;
+                using var stream = asm.GetManifestResourceStream(resName);
+                if (stream == null) return null;
+                using var ms = new System.IO.MemoryStream();
+                stream.CopyTo(ms);
+                byte[] bytes = ms.ToArray();
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                if (ImageConversion.LoadImage(tex, bytes, false))
+                    _boostyIconSprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+                else
+                    Destroy(tex);
+            }
+            catch { }
+            return _boostyIconSprite;
+        }
+
+        private void AddCreatorInfoBlock()
+        {
+            const string boostyUrl = "https://boosty.to/kupbka/donate?forPost=12818293";
+            string title = Loc.T("Создатель", "Creator");
+            string body = Loc.T(
+                "Создатель мода: <color=#E0C060>KupbKa</color> (Кирилл Трофимов).",
+                "Mod creator: <color=#E0C060>KupbKa</color> (Kirill Trofimov).");
+
+            var row = FastMenuWidgets.CreatePanel("InfoBlock", _listContent, Vector2.zero, Vector2.one,
+                FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+            var rle = row.AddComponent<LayoutElement>();
+            rle.preferredHeight = 54f;
+            rle.minHeight = 54f;
+
+            FastMenuWidgets.CreateText(row.transform, _font, title, 12f,
+                new Vector2(0.02f, 0.54f), new Vector2(0.98f, 0.94f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            var bodyTxt = FastMenuWidgets.CreateText(row.transform, _font, body, 12f,
+                new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.54f),
+                TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+            bodyTxt.ForceMeshUpdate();
+            float textWidth = bodyTxt.preferredWidth;
+
+            var btnGo = new GameObject("BoostyLinkBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            btnGo.transform.SetParent(row.transform, false);
+            var brt = btnGo.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.02f, 0.30f);
+            brt.anchorMax = new Vector2(0.02f, 0.30f);
+            brt.pivot = new Vector2(0f, 0.5f);
+            brt.anchoredPosition = new Vector2(textWidth + 10f, 0f);
+            brt.sizeDelta = new Vector2(190f, 24f);
+
+            var btnBg = btnGo.GetComponent<Image>();
+            btnBg.color = new Color(0.14f, 0.13f, 0.10f, 0.85f);
+
+            var iconGo = new GameObject("BoostyIcon", typeof(RectTransform), typeof(Image));
+            iconGo.transform.SetParent(btnGo.transform, false);
+            var irt = iconGo.GetComponent<RectTransform>();
+            irt.anchorMin = new Vector2(0f, 0.5f);
+            irt.anchorMax = new Vector2(0f, 0.5f);
+            irt.pivot = new Vector2(0f, 0.5f);
+            irt.anchoredPosition = new Vector2(4f, 0f);
+            irt.sizeDelta = new Vector2(18f, 18f);
+            var iimg = iconGo.GetComponent<Image>();
+            iimg.sprite = GetBoostyIconSprite();
+            iimg.preserveAspect = true;
+            iimg.color = Color.white;
+            iimg.raycastTarget = false;
+
+            var lblTxt = FastMenuWidgets.CreateText(btnGo.transform, _font,
+                Loc.T("Поддержать на Boosty", "Support on Boosty"), 11f,
+                Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+            var lrt = lblTxt.rectTransform;
+            lrt.offsetMin = new Vector2(26f, 0f);
+            lrt.offsetMax = new Vector2(-4f, 0f);
+            lblTxt.raycastTarget = false;
+
+            var btn = btnGo.GetComponent<Button>();
+            btn.targetGraphic = btnBg;
+            var colors = btn.colors;
+            colors.normalColor = new Color(0.14f, 0.13f, 0.10f, 0.85f);
+            colors.highlightedColor = new Color(0.24f, 0.21f, 0.14f, 1f);
+            colors.pressedColor = new Color(0.10f, 0.09f, 0.07f, 1f);
+            btn.colors = colors;
+            btn.onClick.AddListener(() => Application.OpenURL(boostyUrl));
         }
 
         private void AddInfoBlock(string title, string body, float height)
