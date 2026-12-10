@@ -153,6 +153,17 @@ namespace FastMenu
         public void RebuildActiveTab()
         {
             if (_contentHost == null) return;
+            if (_clothingModelHost != null)
+            {
+                for (int i = _clothingModelHost.childCount - 1; i >= 0; i--)
+                {
+                    var ch = _clothingModelHost.GetChild(i).gameObject;
+                    if (ch == null) continue;
+                    ch.GetComponent<CharPreview3DRotator>()?.DisposeImmediate();
+                    DestroyImmediate(ch);
+                }
+                _clothingModelHost = null;
+            }
             for (int i = _contentHost.childCount - 1; i >= 0; i--)
                 Destroy(_contentHost.GetChild(i).gameObject);
 
@@ -445,7 +456,7 @@ namespace FastMenu
                 TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
 
             FastMenuWidgets.CreateText(summaryCard.transform, _font,
-                $"Обычные - {commonUnlocked}\nРедкие - {rareUnlocked}\nЛегендарные - {legendaryUnlocked}", 9.5f,
+                $"{Loc.Eft("Achievements/Tab/CommonRarity")} - {commonUnlocked}\n{Loc.Eft("Achievements/Tab/RareRarity")} - {rareUnlocked}\n{Loc.Eft("Achievements/Tab/LegendaryRarity")} - {legendaryUnlocked}", 9.5f,
                 new Vector2(0.79f, 0.12f), new Vector2(0.98f, 0.94f),
                 TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextDim);
 
@@ -778,7 +789,8 @@ namespace FastMenu
                     var vle = vRow.AddComponent<LayoutElement>();
                     vle.preferredHeight = 28f;
                     vle.minHeight = 28f;
-                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}   {rs.VictimLines[i]}", 12f,
+                    string vLine = Loc.IsRu ? rs.VictimLines[i] : Loc.TransliterateToLatin(rs.VictimLines[i]);
+                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}   {vLine}", 12f,
                         new Vector2(0.015f, 0f), new Vector2(0.985f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
                 }
@@ -875,7 +887,8 @@ namespace FastMenu
                     var vle = vRow.AddComponent<LayoutElement>();
                     vle.preferredHeight = 20f;
                     vle.minHeight = 20f;
-                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}  {rs.VictimLines[i]}", 12f,
+                    string vLine = Loc.IsRu ? rs.VictimLines[i] : Loc.TransliterateToLatin(rs.VictimLines[i]);
+                    FastMenuWidgets.CreateText(vRow.transform, font, $"#{i + 1}  {vLine}", 12f,
                         new Vector2(0.015f, 0f), new Vector2(0.985f, 1f),
                         TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
                 }

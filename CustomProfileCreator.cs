@@ -70,9 +70,7 @@ namespace FastMenu
         {
             _session = session;
             _tcs = tcs;
-            _font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>()
-                .FirstOrDefault(f => f != null && f.name.IndexOf("Bender", StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null);
+            _font = FastMenuWidgets.GetTarkovFont();
 
             BuildUI();
             LoadCustomizationsAsync();

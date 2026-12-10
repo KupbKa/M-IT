@@ -348,33 +348,40 @@ namespace FastMenu
             return direct != null && direct.MaxDurability - direct.Durability > 0.05f;
         }
 
-        private sealed class ContextMenuBlockerHandler : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler
+        private sealed class ContextMenuBlockerHandler : MonoBehaviour
         {
-            public void OnPointerDown(UnityEngine.EventSystems.PointerEventData eventData)
-            {
-                gameObject.SetActive(false);
-                CloseContextMenu();
+            private int _createdFrame;
 
-                if (eventData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right &&
-                    UnityEngine.EventSystems.EventSystem.current != null)
+            private void Awake()
+            {
+                _createdFrame = Time.frameCount;
+            }
+
+            private void Update()
+            {
+                if (Time.frameCount <= _createdFrame) return;
+                if (!Input.GetMouseButtonDown(0) && !Input.GetMouseButtonDown(1) && !Input.GetMouseButtonDown(2)) return;
+
+                Vector2 mousePos = Input.mousePosition;
+                for (int i = 0; i < transform.childCount; i++)
                 {
-                    var results = new List<UnityEngine.EventSystems.RaycastResult>();
-                    UnityEngine.EventSystems.EventSystem.current.RaycastAll(eventData, results);
-                    foreach (var r in results)
+                    if (transform.GetChild(i) is RectTransform childRt &&
+                        childRt.gameObject.activeInHierarchy &&
+                        RectTransformUtility.RectangleContainsScreenPoint(childRt, mousePos, null))
                     {
-                        if (r.gameObject == null) continue;
-                        var handled = UnityEngine.EventSystems.ExecuteEvents.ExecuteHierarchy(
-                            r.gameObject, eventData, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
-                        if (handled != null) break;
+                        return;
                     }
                 }
+                CloseContextMenu();
             }
         }
 
         public static GameObject CreateContextMenuBlocker(Transform canvasRoot)
         {
             CloseContextMenu();
-            var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, new Color(0f, 0f, 0f, 0.01f));
+            var blocker = CreateRect("ContextMenuBlocker", canvasRoot, Vector2.zero, Vector2.one, Color.clear);
+            var img = blocker.GetComponent<Image>();
+            if (img != null) img.raycastTarget = false;
             blocker.AddComponent<ContextMenuBlockerHandler>();
             _activeContextMenu = blocker;
             return blocker;
@@ -1942,6 +1949,35 @@ namespace FastMenu
             OnJunkMarksChanged?.Invoke();
         }
 
+        public static void HandleSellHotkeyF()
+        {
+            var selected = CustomDragState.GetValidSelectedItems();
+            if (selected.Count > 0)
+            {
+                var set = EnsureMarkedForSaleLoaded();
+                var markable = selected.Where(it => it != null && it is not Money && !string.IsNullOrEmpty(it.Id)).ToList();
+                if (markable.Count == 0) return;
+
+                bool allMarked = markable.All(it => set.Contains(it.Id));
+                if (allMarked)
+                {
+                    foreach (var it in markable) set.Remove(it.Id);
+                }
+                else
+                {
+                    foreach (var it in markable) set.Add(it.Id);
+                }
+                SaveMarkedForSale();
+                FastMenuUI.RefreshSellJunkBadgeNow();
+                OnJunkMarksChanged?.Invoke();
+                return;
+            }
+
+            var hovered = CustomDragState.HoveredItem;
+            if (hovered != null)
+                ToggleMarkForSale(hovered.Id, hovered);
+        }
+
         public static void UnmarkForSale(string? itemId)
         {
             if (string.IsNullOrEmpty(itemId)) return;
@@ -2117,30 +2153,30 @@ namespace FastMenu
                     if (tName.IndexOf("Existence", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                     (string Code, string NameRu, Color Color, bool IsBuff) mapped;
                     if (tName.IndexOf("HeavyBleeding", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ТК", "Тяж. кровотечение", new Color(0.90f, 0.16f, 0.16f, 1f), false);
+                        mapped = (Loc.T("ТК", "HB"), Loc.Eft("HeavyBleeding"), new Color(0.90f, 0.16f, 0.16f, 1f), false);
                     else if (tName.IndexOf("LightBleeding", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ЛК", "Лёгк. кровотечение", new Color(0.95f, 0.44f, 0.22f, 1f), false);
+                        mapped = (Loc.T("ЛК", "LB"), Loc.Eft("LightBleeding"), new Color(0.95f, 0.44f, 0.22f, 1f), false);
                     else if (tName.IndexOf("Fracture", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("П", "Перелом", new Color(0.95f, 0.72f, 0.18f, 1f), false);
+                        mapped = (Loc.T("П", "FR"), Loc.Eft("BrokenBone"), new Color(0.95f, 0.72f, 0.18f, 1f), false);
                     else if (tName.IndexOf("SevereMusclePain", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("СБ", "Сильная боль в мышцах", new Color(0.88f, 0.42f, 0.24f, 1f), false);
+                        mapped = (Loc.T("СБ", "SP"), Loc.T("Сильная боль в мышцах", "Severe muscle pain"), new Color(0.88f, 0.42f, 0.24f, 1f), false);
                     else if (tName.IndexOf("MildMusclePain", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              tName.IndexOf("MusclePain", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("МБ", "Боль в мышцах", new Color(0.88f, 0.60f, 0.25f, 1f), false);
+                        mapped = (Loc.T("МБ", "MP"), Loc.T("Боль в мышцах", "Mild muscle pain"), new Color(0.88f, 0.60f, 0.25f, 1f), false);
                     else if (tName.IndexOf("PainKiller", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОБ", "Обезболивающее", new Color(0.96f, 0.82f, 0.18f, 1f), true);
+                        mapped = (Loc.T("ОБ", "PK"), Loc.Eft("Painkiller"), new Color(0.96f, 0.82f, 0.18f, 1f), true);
                     else if (tName.IndexOf("Pain", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("Б", "Боль", new Color(0.88f, 0.52f, 0.20f, 1f), false);
+                        mapped = (Loc.T("Б", "PN"), Loc.T("Боль", "Pain"), new Color(0.88f, 0.52f, 0.20f, 1f), false);
                     else if (tName.IndexOf("Tremor", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("Т", "Тремор", new Color(0.84f, 0.58f, 0.25f, 1f), false);
+                        mapped = (Loc.T("Т", "TR"), Loc.Eft("Tremor"), new Color(0.84f, 0.58f, 0.25f, 1f), false);
                     else if (tName.IndexOf("TunnelVision", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ТЗ", "Туннельное зрение", new Color(0.84f, 0.36f, 0.36f, 1f), false);
+                        mapped = (Loc.T("ТЗ", "TV"), Loc.Eft("tunnelvision"), new Color(0.84f, 0.36f, 0.36f, 1f), false);
                     else if (tName.IndexOf("Contusion", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("К", "Контузия", new Color(0.70f, 0.50f, 0.90f, 1f), false);
+                        mapped = (Loc.T("К", "CN"), Loc.Eft("Contusion"), new Color(0.70f, 0.50f, 0.90f, 1f), false);
                     else if (tName.IndexOf("Wound", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("Р", "Свежая рана", new Color(0.80f, 0.42f, 0.32f, 1f), false);
+                        mapped = (Loc.T("Р", "FW"), Loc.T("Свежая рана", "Fresh wound"), new Color(0.80f, 0.42f, 0.32f, 1f), false);
                     else if (tName.IndexOf("StimulatorDebuff", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ДС", "Дебафф стимулятора", new Color(0.90f, 0.42f, 0.28f, 1f), false);
+                        mapped = (Loc.T("ДС", "SD"), Loc.T("Дебафф стимулятора", "Stimulator debuff"), new Color(0.90f, 0.42f, 0.28f, 1f), false);
                     else if (tName.IndexOf("Stimulator", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              tName.IndexOf("Buff", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              tName.IndexOf("Regen", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -2152,43 +2188,43 @@ namespace FastMenu
                              tName.IndexOf("MedEffect", StringComparison.OrdinalIgnoreCase) >= 0)
                         mapped = (Loc.T("БФ", "BF"), Loc.T("Положительный эффект", "Positive effect"), new Color(0.96f, 0.82f, 0.18f, 1f), true);
                     else if (tName.IndexOf("LethalIntoxication", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("СО", "Смертельное отравление", new Color(0.75f, 0.22f, 0.65f, 1f), false);
+                        mapped = (Loc.T("СО", "LI"), Loc.T("Смертельное отравление", "Lethal intoxication"), new Color(0.75f, 0.22f, 0.65f, 1f), false);
                     else if (tName.IndexOf("Intoxication", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОТ", "Отравление", new Color(0.55f, 0.78f, 0.25f, 1f), false);
+                        mapped = (Loc.T("ОТ", "TX"), Loc.Eft("Intoxication"), new Color(0.55f, 0.78f, 0.25f, 1f), false);
                     else if (tName.IndexOf("RadExposure", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("РД", "Радиация", new Color(0.65f, 0.85f, 0.20f, 1f), false);
+                        mapped = (Loc.T("РД", "RD"), Loc.T("Радиация", "Radiation"), new Color(0.65f, 0.85f, 0.20f, 1f), false);
                     else if (tName.IndexOf("OverEncumbered", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ПГ", "Сильный перегруз", new Color(0.88f, 0.32f, 0.24f, 1f), false);
+                        mapped = (Loc.T("ПГ", "OE"), Loc.T("Сильный перегруз", "Overweight"), new Color(0.88f, 0.32f, 0.24f, 1f), false);
                     else if (tName.IndexOf("Encumbered", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ПР", "Перегруз", new Color(0.88f, 0.58f, 0.24f, 1f), false);
+                        mapped = (Loc.T("ПР", "EN"), Loc.T("Перегруз", "Encumbered"), new Color(0.88f, 0.58f, 0.24f, 1f), false);
                     else if (tName.IndexOf("Frostbite", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОМ", "Обморожение", new Color(0.45f, 0.78f, 0.95f, 1f), false);
+                        mapped = (Loc.T("ОМ", "FB"), Loc.T("Обморожение", "Frostbite"), new Color(0.45f, 0.78f, 0.95f, 1f), false);
                     else if (tName.IndexOf("Flash", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОС", "Ослепление", new Color(0.92f, 0.88f, 0.50f, 1f), false);
+                        mapped = (Loc.T("ОС", "FL"), Loc.T("Ослепление", "Flashed"), new Color(0.92f, 0.88f, 0.50f, 1f), false);
                     else if (tName.IndexOf("Stun", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОГ", "Оглушение", new Color(0.76f, 0.58f, 0.88f, 1f), false);
+                        mapped = (Loc.T("ОГ", "ST"), Loc.T("Оглушение", "Stunned"), new Color(0.76f, 0.58f, 0.88f, 1f), false);
                     else if (tName.IndexOf("Disorientation", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ДЗ", "Дезориентация", new Color(0.76f, 0.58f, 0.88f, 1f), false);
+                        mapped = (Loc.T("ДЗ", "DS"), Loc.T("Дезориентация", "Disorientation"), new Color(0.76f, 0.58f, 0.88f, 1f), false);
                     else if (tName.IndexOf("BodyTemperature", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ТМ", "Температура тела", new Color(0.86f, 0.55f, 0.30f, 1f), false);
+                        mapped = (Loc.T("ТМ", "BT"), Loc.T("Температура тела", "Body temperature"), new Color(0.86f, 0.55f, 0.30f, 1f), false);
                     else if (tName.IndexOf("ChronicStaminaFatigue", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("УС", "Хроническая усталость", new Color(0.86f, 0.52f, 0.25f, 1f), false);
+                        mapped = (Loc.T("УС", "CF"), Loc.T("Хроническая усталость", "Chronic fatigue"), new Color(0.86f, 0.52f, 0.25f, 1f), false);
                     else if (tName.IndexOf("ZombieInfection", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ЗИ", "Заражение", new Color(0.55f, 0.82f, 0.25f, 1f), false);
+                        mapped = (Loc.T("ЗИ", "ZI"), Loc.T("Заражение", "Infection"), new Color(0.55f, 0.82f, 0.25f, 1f), false);
                     else if (tName.IndexOf("LowEdgeHealth", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("КЗ", "Критическое состояние", new Color(0.90f, 0.16f, 0.16f, 1f), false);
+                        mapped = (Loc.T("КЗ", "LH"), Loc.T("Критическое состояние", "Critical health"), new Color(0.90f, 0.16f, 0.16f, 1f), false);
                     else if (tName.IndexOf("MisfireEffect", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОЧ", "Осечка", new Color(0.88f, 0.52f, 0.20f, 1f), false);
+                        mapped = (Loc.T("ОЧ", "MF"), Loc.T("Осечка", "Misfire"), new Color(0.88f, 0.52f, 0.20f, 1f), false);
                     else if (tName.IndexOf("PanicEffect", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ПН", "Паника", new Color(0.88f, 0.42f, 0.25f, 1f), false);
+                        mapped = (Loc.T("ПН", "PN"), Loc.T("Паника", "Panic"), new Color(0.88f, 0.42f, 0.25f, 1f), false);
                     else if (tName.IndexOf("SandingScreen", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ПШ", "Запыление экрана", new Color(0.82f, 0.68f, 0.36f, 1f), false);
+                        mapped = (Loc.T("ПШ", "SS"), Loc.T("Запыление экрана", "Sand on screen"), new Color(0.82f, 0.68f, 0.36f, 1f), false);
                     else if (tName.IndexOf("StaminaZeroEffect", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ВС", "Истощение стамины", new Color(0.86f, 0.52f, 0.25f, 1f), false);
+                        mapped = (Loc.T("ВС", "SZ"), Loc.T("Истощение стамины", "Stamina exhausted"), new Color(0.86f, 0.52f, 0.25f, 1f), false);
                     else if (tName.IndexOf("Dehydration", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ОЗ", "Обезвоживание", new Color(0.90f, 0.52f, 0.18f, 1f), false);
+                        mapped = (Loc.T("ОЗ", "DH"), Loc.Eft("Dehydration"), new Color(0.90f, 0.52f, 0.18f, 1f), false);
                     else if (tName.IndexOf("Exhaustion", StringComparison.OrdinalIgnoreCase) >= 0)
-                        mapped = ("ИС", "Истощение", new Color(0.90f, 0.52f, 0.18f, 1f), false);
+                        mapped = (Loc.T("ИС", "EX"), Loc.Eft("Exhaustion"), new Color(0.90f, 0.52f, 0.18f, 1f), false);
                     else
                         mapped = (tName.Length >= 2 ? tName.Substring(0, 2) : tName, tName, new Color(0.90f, 0.32f, 0.32f, 1f), false);
 
@@ -2201,6 +2237,7 @@ namespace FastMenu
         }
 
         private static EFT.UI.StaticIcons? _cachedStaticIcons;
+        private static EFT.UI.DragAndDrop.ContainedGridsView? _cachedContainedGridsTemplate;
 
         public static Sprite? GetEftEffectSprite(string? effectTypeName)
         {
@@ -3255,12 +3292,16 @@ namespace FastMenu
                         }
                     }
                     if (template == null)
-                        template = Resources.FindObjectsOfTypeAll<EFT.UI.DragAndDrop.ContainedGridsView>().FirstOrDefault();
+                        template = _cachedContainedGridsTemplate ??= Resources.FindObjectsOfTypeAll<EFT.UI.DragAndDrop.ContainedGridsView>().FirstOrDefault();
 
                     var cgv = template != null ? EFT.UI.DragAndDrop.ContainedGridsView.CreateGrids(container, template) : null;
                     if (cgv != null)
                     {
+                        var canvasParent = EFT.UI.ItemUiContext.Instance != null ? EFT.UI.ItemUiContext.Instance.transform : null;
+                        if (canvasParent != null)
+                            cgv.transform.SetParent(canvasParent, false);
                         cgv.gameObject.SetActive(true);
+                        Canvas.ForceUpdateCanvases();
                         var cgvRt = cgv.GetComponent<RectTransform>();
                         if (cgvRt != null) UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(cgvRt);
 
@@ -3271,7 +3312,7 @@ namespace FastMenu
                         {
                             var rts = new RectTransform[gvs.Length];
                             float minX = float.MaxValue, maxY = float.MinValue;
-                            float detectedCell = 63f;
+                            float detectedCell = 0f;
                             for (int i = 0; i < gvs.Length; i++)
                             {
                                 rts[i] = gvs[i].GetComponent<RectTransform>();
@@ -3281,7 +3322,10 @@ namespace FastMenu
                                     if (b.min.x < minX) minX = b.min.x;
                                     if (b.max.y > maxY) maxY = b.max.y;
                                     if (container.Grids[i].GridWidth > 0 && b.size.x > 10f)
-                                        detectedCell = b.size.x / container.Grids[i].GridWidth;
+                                    {
+                                        float cW = b.size.x / container.Grids[i].GridWidth;
+                                        if (detectedCell <= 0f || cW < detectedCell) detectedCell = cW;
+                                    }
                                 }
                             }
                             if (detectedCell < 10f) detectedCell = 63f;
@@ -3291,12 +3335,14 @@ namespace FastMenu
                             {
                                 if (rts[i] == null) continue;
                                 var b = RectTransformUtility.CalculateRelativeRectTransformBounds(cgv.transform, rts[i]);
-                                float cx = (b.min.x - minX) / detectedCell;
-                                float cy = (maxY - b.max.y) / detectedCell;
+                                float cx = Mathf.Max(0f, (b.min.x - minX) / detectedCell);
+                                float cy = Mathf.Max(0f, (maxY - b.max.y) / detectedCell);
                                 cached.Add((i, cx, cy));
                             }
                             if (cached.Count == container.Grids.Length && cached.Any(c => c.Item2 > 0.05f || c.Item3 > 0.05f))
                                 _origGridLayoutCache[tplId] = cached;
+                            else
+                                FastMenuPlugin.Log.LogInfo($"[FastMenu] PackContainerGrids({container.LocalizedShortName()}): cgv bounds zero (gvs={gvs.Length})");
                         }
                         UnityEngine.Object.Destroy(cgv.gameObject);
                     }
@@ -3310,63 +3356,51 @@ namespace FastMenu
             if (!string.IsNullOrEmpty(tplId) && _origGridLayoutCache.TryGetValue(tplId, out var origLayout) && origLayout.Count == container.Grids.Length)
             {
                 var res = new List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)>();
-                // Group original BSG grids by visual row (cy), sort left-to-right, and apply uniform effectiveGap
-                var rows = new List<List<(int idx, float cx, float cy)>>();
                 foreach (var entry in origLayout.OrderBy(e => e.CellY).ThenBy(e => e.CellX))
                 {
-                    var targetRow = rows.FirstOrDefault(r => Math.Abs(r[0].cy - entry.CellY) < 0.35f);
-                    if (targetRow == null)
+                    var g = container.Grids[entry.Index];
+                    if (g == null) continue;
+                    float col = Mathf.Abs(entry.CellX - Mathf.Round(entry.CellX)) < 0.25f
+                        ? Mathf.Round(entry.CellX)
+                        : Mathf.Round(entry.CellX * 2f) * 0.5f;
+                    float row = Mathf.Abs(entry.CellY - Mathf.Round(entry.CellY)) < 0.25f
+                        ? Mathf.Round(entry.CellY)
+                        : Mathf.Round(entry.CellY * 2f) * 0.5f;
+                    float x = Mathf.Round(col * (cellSize + effectiveGap));
+                    float y = Mathf.Round(row * (cellSize + effectiveGap));
+                    float w = Math.Max(1, g.GridWidth) * cellSize;
+                    float h = Math.Max(1, g.GridHeight) * cellSize;
+
+                    // Resolve any minor overlap directly in BSG's layout instead of falling back to square packing
+                    for (int guard = 0; guard < 12; guard++)
                     {
-                        targetRow = new List<(int, float, float)>();
-                        rows.Add(targetRow);
+                        bool hit = false;
+                        for (int i = 0; i < res.Count; i++)
+                        {
+                            var prev = res[i];
+                            bool ox = x < prev.X + prev.W - 1f && x + w - 1f > prev.X;
+                            bool oy = y < prev.Y + prev.H - 1f && y + h - 1f > prev.Y;
+                            if (ox && oy)
+                            {
+                                float pushRight = prev.X + prev.W + effectiveGap - x;
+                                float pushDown = prev.Y + prev.H + effectiveGap - y;
+                                if (pushDown <= pushRight)
+                                    y = prev.Y + prev.H + effectiveGap;
+                                else
+                                    x = prev.X + prev.W + effectiveGap;
+                                hit = true;
+                                break;
+                            }
+                        }
+                        if (!hit) break;
                     }
-                    targetRow.Add((entry.Index, entry.CellX, entry.CellY));
+
+                    res.Add((g, x, y, w, h));
+                    totalW = Math.Max(totalW, x + w);
+                    totalH = Math.Max(totalH, y + h);
                 }
 
-                float curY = 0f;
-                var rowEntries = new List<(List<(EFT.InventoryLogic.Grid Grid, float X, float Y, float W, float H)> Items, float RowW)>();
-                float maxRowW = 0f;
-                foreach (var r in rows)
-                {
-                    r.Sort((a, b) => a.cx.CompareTo(b.cx));
-                    float curX = 0f;
-                    float rowH = 0f;
-                    var itemsInRow = new List<(EFT.InventoryLogic.Grid, float, float, float, float)>();
-                    foreach (var (idx, _, _) in r)
-                    {
-                        var g = container.Grids[idx];
-                        if (g == null) continue;
-                        float w = Math.Max(1, g.GridWidth) * cellSize;
-                        float h = Math.Max(1, g.GridHeight) * cellSize;
-                        itemsInRow.Add((g, curX, curY, w, h));
-                        curX += w + effectiveGap;
-                        rowH = Math.Max(rowH, h);
-                    }
-                    float rowW = itemsInRow.Count > 0 ? curX - effectiveGap : 0f;
-                    maxRowW = Math.Max(maxRowW, rowW);
-                    rowEntries.Add((itemsInRow, rowW));
-                    totalH = Math.Max(totalH, curY + rowH);
-                    curY += rowH + effectiveGap;
-                }
-                totalW = maxRowW;
-                foreach (var (itemsInRow, rowW) in rowEntries)
-                {
-                    float offsetX = Mathf.Round((maxRowW - rowW) * 0.5f);
-                    foreach (var it in itemsInRow)
-                        res.Add((it.Grid, it.X + offsetX, it.Y, it.W, it.H));
-                }
-
-                bool anyOverlap = false;
-                for (int i = 0; i < res.Count && !anyOverlap; i++)
-                {
-                    for (int j = i + 1; j < res.Count; j++)
-                    {
-                        bool ox = res[i].X < res[j].X + res[j].W - 1f && res[i].X + res[i].W - 1f > res[j].X;
-                        bool oy = res[i].Y < res[j].Y + res[j].H - 1f && res[i].Y + res[i].H - 1f > res[j].Y;
-                        if (ox && oy) { anyOverlap = true; break; }
-                    }
-                }
-                if (res.Count > 0 && !anyOverlap) return res;
+                if (res.Count > 0) return res;
             }
 
             return PackSubGridsSquare(container.Grids, cellSize, maxAllowedWidth, effectiveGap, out totalW, out totalH);
@@ -3824,13 +3858,61 @@ namespace FastMenu
             CamTransform.LookAt(RigRoot.transform.position + new Vector3(LookTarget.x, targetY, LookTarget.z));
         }
 
+        private bool _disposed;
+
+        public void DisposeImmediate()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { Cts?.Cancel(); Cts?.Dispose(); } catch { }
+            Cts = null;
+            if (ModelLoader != null)
+            {
+                try
+                {
+                    if (ModelLoader.ModelPlayerPoser != null)
+                        DestroyImmediate(ModelLoader.ModelPlayerPoser.gameObject);
+                    ModelLoader.Clear();
+                }
+                catch { }
+                ModelLoader = null;
+            }
+            if (LoaderGo != null)
+            {
+                DestroyImmediate(LoaderGo);
+                LoaderGo = null;
+            }
+            if (RigRoot != null)
+            {
+                DestroyImmediate(RigRoot);
+                RigRoot = null;
+            }
+            if (Rt != null)
+            {
+                Rt.Release();
+                DestroyImmediate(Rt);
+                Rt = null;
+            }
+            if (RootPanel != null && ReferenceEquals(FastMenuWidgets._activeFullscreen3D, RootPanel))
+                FastMenuWidgets._activeFullscreen3D = null;
+        }
+
         private void OnDestroy()
         {
+            if (_disposed) return;
+            _disposed = true;
             try { Cts?.Cancel(); Cts?.Dispose(); } catch { }
             if (ModelLoader != null)
             {
-                try { ModelLoader.Clear(); } catch { }
+                try
+                {
+                    if (ModelLoader.ModelPlayerPoser != null)
+                        Destroy(ModelLoader.ModelPlayerPoser.gameObject);
+                    ModelLoader.Clear();
+                }
+                catch { }
             }
+            if (LoaderGo != null) Destroy(LoaderGo);
             if (RigRoot != null) Destroy(RigRoot);
             if (Rt != null)
             {
@@ -3923,8 +4005,16 @@ namespace FastMenu
             for (int i = parent.childCount - 1; i >= 0; i--)
             {
                 var ch = parent.GetChild(i).gameObject;
-                if (ch != null && ch.name == "Char3DRaw")
+                if (ch == null) continue;
+                if (ch.name == "Char3DRaw")
+                {
+                    ch.GetComponent<CharPreview3DRotator>()?.DisposeImmediate();
                     UnityEngine.Object.DestroyImmediate(ch);
+                }
+                else if (ch.name == "LoaderChar3D")
+                {
+                    UnityEngine.Object.DestroyImmediate(ch);
+                }
             }
 
             GameObject rawGo = new GameObject("Char3DRaw", typeof(RectTransform), typeof(RawImage));
@@ -4005,19 +4095,30 @@ namespace FastMenu
                 var eq = customEquipment ?? invController?.Inventory?.Equipment ?? profile.Inventory?.Equipment;
                 var visual = profile.GetVisualEquipmentState(false);
                 if (eq != null)
-                    visual = new EFT.PlayerVisualRepresentation(visual.Info, visual.Customization, eq);
+                {
+                    var clonedEq = eq.CloneItem() as EFT.InventoryLogic.InventoryEquipment ?? eq;
+                    visual = new EFT.PlayerVisualRepresentation(visual.Info, visual.Customization, clonedEq);
+                }
                 bool hasWeaponEquipped =
                     eq?.GetSlot(EFT.InventoryLogic.EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem != null;
 
+                await System.Threading.Tasks.Task.Yield();
+                if (ct.IsCancellationRequested || rot == null || rigRoot == null) return;
                 int layer = wpLayer >= 0 ? wpLayer : 0;
                 var filter = EFT.ThirdPersonCustomizationFilter.Default;
-                await loader.Load(visual, hasWeaponEquipped ? null : invController, 0f, filter, null, ct,
+                await loader.Load(visual, null, 0f, filter, null, ct,
                     Vector3.zero, rigRoot.transform, layer, true, null, false);
                 if (ct.IsCancellationRequested || rot == null || rigRoot == null)
                 {
-                    try { loader.Clear(); } catch { }
-                    if (loader.ModelPlayerPoser != null)
-                        UnityEngine.Object.Destroy(loader.ModelPlayerPoser.gameObject);
+                    try
+                    {
+                        if (loader.ModelPlayerPoser != null)
+                            UnityEngine.Object.DestroyImmediate(loader.ModelPlayerPoser.gameObject);
+                        loader.Clear();
+                    }
+                    catch { }
+                    if (rigRoot != null)
+                        UnityEngine.Object.DestroyImmediate(rigRoot);
                     return;
                 }
 
@@ -4555,91 +4656,6 @@ namespace FastMenu
             return $"{nameLine}\n{curLine}\n{nextLine}";
         }
 
-        private static bool? _isBackpackGunSlotModInstalled;
-        public static bool IsBackpackGunSlotModInstalled => _isBackpackGunSlotModInstalled ??=
-            BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.20fpsguy.backpackgunslot");
-
-        private static readonly (string Id, string RuName, string EnName)[] BackpackSlotWeaponClasses =
-        {
-            ("5447b5cf4bdc2d65278b4567", "пистолеты", "pistols"),
-            ("5447b5e04bdc2d62278b4567", "ПП", "SMGs"),
-            ("5447b6094bdc2dc3278b4567", "дробовики", "shotguns"),
-            ("5447b5fc4bdc2d87278b4567", "карабины", "carbines"),
-            ("5447b5f14bdc2d61278b4567", "штурмовые винтовки", "assault rifles"),
-            ("5447b6194bdc2d67278b4567", "марксманские винтовки", "marksman rifles"),
-            ("5447b6254bdc2dc3278b4568", "снайперские винтовки", "sniper rifles"),
-            ("5447bed64bdc2d97278b4568", "пулемёты", "machine guns"),
-            ("5447bedf4bdc2d87278b4568", "гранатомёты", "grenade launchers"),
-            ("5447bee84bdc2dc3278b4569", "спец. оружие", "special weapons"),
-            ("617f1ef5e8b54b0998387733", "револьверы", "revolvers"),
-            ("67446d4f04141c10630604e7", "РПГ", "rocket launchers"),
-            ("59fb023c86f7746d0d4b423c", "оружейные кейсы", "weapon cases"),
-        };
-
-        private static Sprite? _bpGhostSmg;
-        private static Sprite? _bpGhostShotgun;
-        private static Sprite? _bpGhostRifle;
-        private static Sprite? _bpGhostPistol;
-
-        public static bool IsBackpackWeaponSlot(Slot? slot) =>
-            slot != null &&
-            (string.Equals(slot.ID, "mod_backpack_weapon", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(slot.Name, "mod_backpack_weapon", StringComparison.OrdinalIgnoreCase));
-
-        public static bool IsItemOrSlotInBackpackWeapon(Item? item, Slot? slot = null)
-        {
-            if (!IsBackpackGunSlotModInstalled) return false;
-            var s = slot;
-            for (int depth = 0; s != null && depth < 16; depth++)
-            {
-                if (IsBackpackWeaponSlot(s)) return true;
-                var nextSlot = s.ParentItem?.Parent?.Container as Slot;
-                if (nextSlot == null || ReferenceEquals(nextSlot, s)) break;
-                s = nextSlot;
-            }
-            var it = item;
-            for (int depth = 0; it != null && depth < 16; depth++)
-            {
-                var container = it.Parent?.Container;
-                if (container is Slot ps && IsBackpackWeaponSlot(ps)) return true;
-                var next = container?.ParentItem;
-                if (next == null || ReferenceEquals(next, it)) break;
-                it = next;
-            }
-            return false;
-        }
-
-        internal static int Backpack3DNotifyCount { get; private set; }
-
-        public static void NotifyBackpackGunSlot3DChanged()
-        {
-            if (!IsBackpackGunSlotModInstalled) return;
-            Backpack3DNotifyCount++;
-            try
-            {
-                if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.20fpsguy.backpackgunslot", out var pi) && pi?.Instance != null)
-                {
-                    var featType = pi.Instance.GetType().Assembly.GetType("BackpackGunSlot.GunOnPack.Feature");
-                    var mgrField = featType?.GetField("Manager", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-                    var mgr = mgrField?.GetValue(null);
-                    if (mgr == null) return;
-                    var mountsField = mgr.GetType().GetField("_mounts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                    if (mountsField?.GetValue(mgr) is System.Collections.IList mounts)
-                    {
-                        for (int i = 0; i < mounts.Count; i++)
-                        {
-                            var m = mounts[i];
-                            if (m == null) continue;
-                            var mt = m.GetType();
-                            mt.GetField("PlacementDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.SetValue(m, true);
-                            mt.GetField("NextPoll", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.SetValue(m, 0f);
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
-
         public static bool IsPointerOverGridOrDescendant(Transform? gridRoot)
         {
             if (gridRoot == null) return false;
@@ -4660,176 +4676,6 @@ namespace FastMenu
             return true;
         }
 
-        private static bool _loadedResourcesSlots;
-        private static Sprite[]? _resourcesSlotSprites;
-
-        private static bool _searchedRifleGhostOnce;
-        private static bool _searchedPistolGhostOnce;
-
-        private static Sprite? FindSlotSpriteFallback(params string[] nameHints)
-        {
-            foreach (var hint in nameHints)
-            {
-                var sp = EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/Equipment/{hint}");
-                if (sp != null) return sp;
-            }
-            if (!_loadedResourcesSlots)
-            {
-                _loadedResourcesSlots = true;
-                try { _resourcesSlotSprites = Resources.LoadAll<Sprite>("Slots"); } catch { }
-            }
-            if (_resourcesSlotSprites != null)
-            {
-                foreach (var sp in _resourcesSlotSprites)
-                {
-                    if (sp == null || string.IsNullOrEmpty(sp.name)) continue;
-                    foreach (var hint in nameHints)
-                    {
-                        if (sp.name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0)
-                            return sp;
-                    }
-                }
-            }
-            foreach (var cp in Resources.FindObjectsOfTypeAll<EFT.UI.ContainersPanel>())
-            {
-                if (cp == null) continue;
-                foreach (var sv in cp.GetComponentsInChildren<EFT.UI.DragAndDrop.SlotView>(true))
-                {
-                    if (sv == null || string.IsNullOrEmpty(sv.name)) continue;
-                    foreach (var hint in nameHints)
-                    {
-                        if (sv.name.IndexOf(hint, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        var backField = sv.GetType().GetField("_slotBackImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
-                                     ?? sv.GetType().GetField("SlotBackImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-                        var img = backField?.GetValue(sv) as Image;
-                        if (img?.sprite != null) return img.sprite;
-                    }
-                }
-            }
-            return null;
-        }
-
-        private static Sprite? LoadBackpackGunSlotEmbeddedSprite(string resourceName)
-        {
-            try
-            {
-                if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("com.20fpsguy.backpackgunslot", out var pi) || pi?.Instance == null)
-                    return null;
-                using var stream = pi.Instance.GetType().Assembly.GetManifestResourceStream(resourceName);
-                if (stream == null) return null;
-                using var ms = new System.IO.MemoryStream();
-                stream.CopyTo(ms);
-                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-                tex.LoadImage(ms.ToArray(), true);
-                return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-            }
-            catch { return null; }
-        }
-
-        public static string GetBackpackSlotCompatibilityText(Slot? slot)
-        {
-            if (slot?.Filters == null) return "";
-            var excluded = new HashSet<string>(
-                slot.Filters.Where(f => f?.ExcludedFilter != null).SelectMany(f => f.ExcludedFilter).Select(id => id.ToString()));
-            var allowed = new HashSet<string>(
-                slot.Filters.Where(f => f?.Filter != null).SelectMany(f => f.Filter).Select(id => id.ToString()).Where(id => !excluded.Contains(id)));
-            var names = BackpackSlotWeaponClasses
-                .Where(c => allowed.Contains(c.Id))
-                .Select(c => Loc.T(c.RuName, c.EnName))
-                .ToList();
-            if (names.Count == 0) return "";
-            return Loc.T("Подходит: ", "Fits: ") + string.Join(", ", names);
-        }
-
-        public static Sprite? GetBackpackSlotGhostSprite(Slot? slot, out bool rotateButtUp)
-        {
-            rotateButtUp = false;
-            if (slot?.Filters == null) return null;
-            const string pistols = "5447b5cf4bdc2d65278b4567";
-            const string smgs = "5447b5e04bdc2d62278b4567";
-            const string shotguns = "5447b6094bdc2dc3278b4567";
-            const string mts255 = "60db29ce99594040e04c4a27";
-            var pistolTpls = new HashSet<string>
-            {
-                "61a4c8884f95bc3b2c5dc96f",
-                "624c2e8614da335f1e034d8c",
-                "633ec7c2a6918cb895019c6c",
-            };
-
-            var excluded = new HashSet<string>(
-                slot.Filters.Where(f => f?.ExcludedFilter != null).SelectMany(f => f.ExcludedFilter).Select(id => id.ToString()));
-            var allowed = slot.Filters.Where(f => f?.Filter != null).SelectMany(f => f.Filter).Select(id => id.ToString())
-                .Where(id => !excluded.Contains(id))
-                .Select(id => pistolTpls.Contains(id) ? pistols : id == mts255 ? shotguns : id)
-                .ToList();
-
-            if (allowed.Count == 0 || allowed.Any(id => id != pistols && id != smgs && id != shotguns))
-            {
-                rotateButtUp = true;
-                if (!_searchedRifleGhostOnce)
-                {
-                    _searchedRifleGhostOnce = true;
-                    _bpGhostRifle = FindSlotSpriteFallback("FirstPrimaryWeapon", "PrimaryWeapon", "OnSling", "icon_slot_weapon", "weapon_slot", "Primary");
-                }
-                return _bpGhostRifle;
-            }
-            if (allowed.Contains(shotguns))
-            {
-                rotateButtUp = true;
-                _bpGhostShotgun ??= LoadBackpackGunSlotEmbeddedSprite("BackpackGunSlot.shotgun.png");
-                return _bpGhostShotgun;
-            }
-            if (allowed.Contains(smgs))
-            {
-                rotateButtUp = true;
-                _bpGhostSmg ??= LoadBackpackGunSlotEmbeddedSprite("BackpackGunSlot.smg.png");
-                return _bpGhostSmg;
-            }
-            if (!_searchedPistolGhostOnce)
-            {
-                _searchedPistolGhostOnce = true;
-                _bpGhostPistol = FindSlotSpriteFallback("Holster");
-            }
-            return _bpGhostPistol;
-        }
-
-        public static void AttachBackpackSlotGhost(Transform host, Slot? slot, float hostW, float hostH)
-        {
-            var sprite = GetBackpackSlotGhostSprite(slot, out bool rotateButtUp);
-            if (sprite == null) return;
-            var ghostGo = CreateRect("SlotGhost", host, Vector2.zero, Vector2.one, new Color(1f, 1f, 1f, 0.22f));
-            var img = ghostGo.GetComponent<Image>();
-            img.sprite = sprite;
-            img.preserveAspect = true;
-            img.raycastTarget = false;
-            var rt = ghostGo.GetComponent<RectTransform>();
-            if (rotateButtUp)
-            {
-                rt.anchorMin = new Vector2(0.5f, 0.5f);
-                rt.anchorMax = new Vector2(0.5f, 0.5f);
-                rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(Math.Max(16f, hostH - 10f), Math.Max(16f, hostW - 10f));
-                rt.localEulerAngles = new Vector3(0f, 0f, 90f);
-            }
-        }
-
-        public static void ApplyVerticalButtUpIcon(Transform itemGo, Item? item, float hostW, float hostH)
-        {
-            if (itemGo == null || item == null) return;
-            var sz = item.CalculateCellSize();
-            if (sz.X <= sz.Y) return;
-            var spriteTf = itemGo.Find("IconSprite");
-            if (spriteTf == null) return;
-            var rt = spriteTf.GetComponent<RectTransform>();
-            if (rt == null) return;
-            rt.anchorMin = new Vector2(0.5f, 0.5f);
-            rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = Vector2.zero;
-            rt.sizeDelta = new Vector2(Math.Max(16f, hostH), Math.Max(16f, hostW));
-            rt.localEulerAngles = new Vector3(0f, 0f, 90f);
-        }
-
         public static string GetSlotDisplayLabel(Slot? slot)
         {
             if (slot == null) return "";
@@ -4842,46 +4688,6 @@ namespace FastMenu
             if (!string.IsNullOrEmpty(slot.ID) && Loc.TryEftRaw(slot.ID.ToLowerInvariant(), out var sil))
                 return sil;
             return !string.IsNullOrEmpty(slot.Name) ? Loc.Key(slot.Name) : (slot.ID ?? "");
-        }
-    }
-
-    internal sealed class BackpackSlotCompatHover : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler, UnityEngine.EventSystems.IPointerExitHandler
-    {
-        public Transform? CanvasRoot;
-        public TMP_FontAsset? Font;
-        public Slot? Slot;
-        public string? CompatText;
-        private bool _hovered;
-
-        public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
-        {
-            if (CanvasRoot == null || Slot == null || Slot.ContainedItem != null || string.IsNullOrEmpty(CompatText)) return;
-            _hovered = true;
-            FastMenuWidgets.ShowSimpleTooltip(CanvasRoot, Font, FastMenuWidgets.GetSlotDisplayLabel(Slot), CompatText!, eventData.position);
-        }
-
-        private void Update()
-        {
-            if (!_hovered) return;
-            if (Slot == null || Slot.ContainedItem != null)
-            {
-                _hovered = false;
-                FastMenuWidgets.HideTooltip();
-                return;
-            }
-            FastMenuWidgets.UpdateActiveTooltipPosition(Input.mousePosition);
-        }
-
-        public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
-        {
-            _hovered = false;
-            FastMenuWidgets.HideTooltip();
-        }
-
-        private void OnDisable()
-        {
-            _hovered = false;
-            FastMenuWidgets.HideTooltip();
         }
     }
 }

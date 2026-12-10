@@ -208,8 +208,11 @@ namespace FastMenu
             CustomDragState.OnRefreshRequested?.Invoke();
         }
 
+        public static CustomTradersView? ActiveInstance { get; private set; }
+
         public void Init(ITradingSession session, InventoryController invController, Transform canvasRoot, TMP_FontAsset? font)
         {
+            ActiveInstance = this;
             _session = session;
             _invController = invController;
             _canvasRoot = canvasRoot;
@@ -990,7 +993,21 @@ namespace FastMenu
 
         private GameObject? _qtyPopup;
 
-        private async void BuyTraderItemAtCell(Item item, int targetX, int targetY, ItemRotation rot, bool confirmedBarter = false, int quantity = -1)
+        internal void DevSelectTrader(Trader trader) => SelectTrader(trader);
+        internal System.Threading.Tasks.Task DevBuyItemAsync(Item item, int targetX, int targetY, int quantity = -1) =>
+            BuyTraderItemAtCellAsync(item, targetX, targetY, ItemRotation.Horizontal, confirmedBarter: true, quantity: quantity);
+        internal void DevQuickSellItem(Item item) => QuickSellItem(item);
+        internal void DevSellDraggedItem(Item item)
+        {
+            CustomDragState.DraggedItem = item;
+            CustomDragState.DraggedGroup.Clear();
+            SellDraggedPlayerItem();
+        }
+
+        private void BuyTraderItemAtCell(Item item, int targetX, int targetY, ItemRotation rot, bool confirmedBarter = false, int quantity = -1) =>
+            _ = BuyTraderItemAtCellAsync(item, targetX, targetY, rot, confirmedBarter, quantity);
+
+        private async System.Threading.Tasks.Task BuyTraderItemAtCellAsync(Item item, int targetX, int targetY, ItemRotation rot, bool confirmedBarter = false, int quantity = -1)
         {
             var owner = _itemOwnerTrader.TryGetValue(item.Id, out var t) ? t : _selectedTrader;
             var assortment = owner?.CurrentAssortment;

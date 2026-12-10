@@ -26,10 +26,8 @@ namespace FastMenu
         {
             get
             {
-                int raw = PlayerPrefs.GetInt(PrefKey, 0);
-                return Enum.IsDefined(typeof(ModLanguageMode), raw)
-                    ? (ModLanguageMode)raw
-                    : ModLanguageMode.Auto;
+                int raw = PlayerPrefs.GetInt(PrefKey, (int)ModLanguageMode.En);
+                return raw == (int)ModLanguageMode.Ru ? ModLanguageMode.Ru : ModLanguageMode.En;
             }
             set
             {
@@ -44,10 +42,8 @@ namespace FastMenu
             {
                 if (!_cachedMode.HasValue)
                 {
-                    int raw = PlayerPrefs.GetInt(PrefKey, 0);
-                    _cachedMode = Enum.IsDefined(typeof(ModLanguageMode), raw)
-                        ? (ModLanguageMode)raw
-                        : ModLanguageMode.Auto;
+                    int raw = PlayerPrefs.GetInt(PrefKey, (int)ModLanguageMode.En);
+                    _cachedMode = raw == (int)ModLanguageMode.Ru ? ModLanguageMode.Ru : ModLanguageMode.En;
                 }
                 return _cachedMode.Value;
             }
@@ -94,32 +90,7 @@ namespace FastMenu
 
         public static bool IsRuAtStartup()
         {
-            if (Mode == ModLanguageMode.Ru) return true;
-            if (Mode == ModLanguageMode.En) return false;
-            try
-            {
-                string? c = LocalizationManager.Instance?.Culture;
-                if (!string.IsNullOrEmpty(c))
-                    return c.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
-            }
-            catch { }
-            try
-            {
-                string gameIni = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "Battlestate Games", "Escape from Tarkov", "Settings", "Game.ini");
-                if (File.Exists(gameIni))
-                {
-                    string json = File.ReadAllText(gameIni);
-                    var jo = Newtonsoft.Json.Linq.JObject.Parse(json);
-                    string? lang = jo["Language"]?.ToString();
-                    if (!string.IsNullOrEmpty(lang))
-                        return lang.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
-                }
-            }
-            catch { }
-            return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
-                .Equals("ru", StringComparison.OrdinalIgnoreCase);
+            return Mode == ModLanguageMode.Ru;
         }
 
         public static string TargetCulture => IsRu ? "ru" : "en";
@@ -149,11 +120,17 @@ namespace FastMenu
         public static bool TryTranslateViaDiskLocale(string? textInGameCulture, out string translated)
         {
             translated = "";
-            if (string.IsNullOrEmpty(textInGameCulture) || MatchesGameCulture) return false;
+            if (string.IsNullOrEmpty(textInGameCulture)) return false;
             var rev = GetDiskReverseLocale(GameCulture);
-            if (rev == null || !rev.TryGetValue(textInGameCulture, out var key)) return false;
+            string? key = null;
+            if (rev == null || !rev.TryGetValue(textInGameCulture, out key))
+            {
+                if (!IsRu)
+                    GetDiskReverseLocale("ru")?.TryGetValue(textInGameCulture, out key);
+            }
+            if (string.IsNullOrEmpty(key)) return false;
             var target = GetDiskLocale(TargetCulture);
-            if (target != null && target.TryGetValue(key, out var val) && !string.IsNullOrEmpty(val))
+            if (target != null && target.TryGetValue(key!, out var val) && !string.IsNullOrEmpty(val))
             {
                 translated = val;
                 return true;
@@ -169,6 +146,13 @@ namespace FastMenu
             {
                 string fileName = $"{culture}.json";
                 var candidates = new List<string>();
+                string gameRoot = BepInEx.Paths.GameRootPath;
+                if (!string.IsNullOrEmpty(gameRoot))
+                {
+                    candidates.Add(Path.Combine(gameRoot, "SPT_Runtime", "SPT_Data", "database", "locales", "global", fileName));
+                    candidates.Add(Path.Combine(gameRoot, "SPT_Data", "database", "locales", "global", fileName));
+                    candidates.Add(Path.Combine(gameRoot, "SPT_Data", "Server", "database", "locales", "global", fileName));
+                }
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 for (int i = 0; i < 4 && !string.IsNullOrEmpty(baseDir); i++)
                 {
@@ -181,15 +165,30 @@ namespace FastMenu
                 {
                     if (!File.Exists(path)) continue;
                     string json = File.ReadAllText(path);
-                    var dict = JsonConvert.DeserializeObject<Dictionary<string, string>>(json);
-                    if (dict != null && dict.Count > 0)
+                    var jo = Newtonsoft.Json.Linq.JObject.Parse(json);
+                    var ciDict = new Dictionary<string, string>(jo.Count, StringComparer.OrdinalIgnoreCase);
+                    foreach (var prop in jo.Properties())
                     {
-                        _diskLocales[culture] = dict;
-                        return dict;
+                        if (prop.Value != null && prop.Value.Type == Newtonsoft.Json.Linq.JTokenType.String)
+                        {
+                            string? val = (string?)prop.Value;
+                            if (!string.IsNullOrEmpty(val))
+                                ciDict[prop.Name] = val;
+                        }
+                    }
+                    if (ciDict.Count > 0)
+                    {
+                        _diskLocales[culture] = ciDict;
+                        FastMenuPlugin.Log.LogInfo($"[Loc] Loaded disk locale '{culture}' ({ciDict.Count} keys) from {path}");
+                        return ciDict;
                     }
                 }
+                FastMenuPlugin.Log.LogWarning($"[Loc] Disk locale '{fileName}' not found (gameRoot='{gameRoot}', baseDir='{AppDomain.CurrentDomain.BaseDirectory}')");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[Loc] GetDiskLocale('{culture}') failed: {ex}");
+            }
             return null;
         }
 
@@ -198,12 +197,21 @@ namespace FastMenu
             value = "";
             if (string.IsNullOrEmpty(key)) return false;
             string culture = TargetCulture;
-            try
+
+            var disk = GetDiskLocale(culture);
+            if (disk != null && disk.TryGetValue(key, out var dv) &&
+                !string.IsNullOrEmpty(dv))
             {
-                var lm = LocalizationManager.Instance;
-                if (lm != null)
+                value = dv;
+                return true;
+            }
+
+            if (MatchesGameCulture)
+            {
+                try
                 {
-                    if (MatchesGameCulture && lm.HasValidLocalization(key))
+                    var lm = LocalizationManager.Instance;
+                    if (lm != null && lm.HasValidLocalization(key))
                     {
                         string v = lm.LocalizedValue(key);
                         if (!string.IsNullOrEmpty(v) && !string.Equals(v, key, StringComparison.Ordinal))
@@ -212,26 +220,22 @@ namespace FastMenu
                             return true;
                         }
                     }
-                    if (lm.ContainsCulture(culture) && lm.TryGetLocalization(key, culture, out string v2) &&
-                        !string.IsNullOrEmpty(v2))
-                    {
-                        value = v2;
-                        return true;
-                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                var lm = LocalizationManager.Instance;
+                if (lm != null && lm.ContainsCulture(culture) && lm.TryGetLocalization(key, culture, out string v2) &&
+                    !string.IsNullOrEmpty(v2))
+                {
+                    value = v2;
+                    return true;
                 }
             }
             catch { }
 
-            if (!MatchesGameCulture)
-            {
-                var disk = GetDiskLocale(culture);
-                if (disk != null && disk.TryGetValue(key, out var dv) &&
-                    !string.IsNullOrEmpty(dv))
-                {
-                    value = dv;
-                    return true;
-                }
-            }
             return false;
         }
 
@@ -246,6 +250,42 @@ namespace FastMenu
             if (TryEftRaw(key, out var val))
                 return val;
             return IsRu ? fallbackRu : fallbackEn;
+        }
+
+        public static string TransliterateToLatin(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            bool hasCyr = false;
+            for (int i = 0; i < text!.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') { hasCyr = true; break; }
+            }
+            if (!hasCyr) return text;
+
+            var sb = new System.Text.StringBuilder(text.Length + 8);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                string? rep = c switch
+                {
+                    'А' => "A", 'а' => "a", 'Б' => "B", 'б' => "b", 'В' => "V", 'в' => "v",
+                    'Г' => "G", 'г' => "g", 'Д' => "D", 'д' => "d", 'Е' => "E", 'е' => "e",
+                    'Ё' => "Yo", 'ё' => "yo", 'Ж' => "Zh", 'ж' => "zh", 'З' => "Z", 'з' => "z",
+                    'И' => "I", 'и' => "i", 'Й' => "Y", 'й' => "y", 'К' => "K", 'к' => "k",
+                    'Л' => "L", 'л' => "l", 'М' => "M", 'м' => "m", 'Н' => "N", 'н' => "n",
+                    'О' => "O", 'о' => "o", 'П' => "P", 'п' => "p", 'Р' => "R", 'р' => "r",
+                    'С' => "S", 'с' => "s", 'Т' => "T", 'т' => "t", 'У' => "U", 'у' => "u",
+                    'Ф' => "F", 'ф' => "f", 'Х' => "Kh", 'х' => "kh", 'Ц' => "Ts", 'ц' => "ts",
+                    'Ч' => "Ch", 'ч' => "ch", 'Ш' => "Sh", 'ш' => "sh", 'Щ' => "Shch", 'щ' => "shch",
+                    'Ъ' => "", 'ъ' => "", 'Ы' => "Y", 'ы' => "y", 'Ь' => "", 'ь' => "",
+                    'Э' => "E", 'э' => "e", 'Ю' => "Yu", 'ю' => "yu", 'Я' => "Ya", 'я' => "ya",
+                    _ => null
+                };
+                if (rep != null) sb.Append(rep);
+                else sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         public static string Key(string? key)
@@ -264,7 +304,6 @@ namespace FastMenu
         public static string ItemName(Item? item)
         {
             if (item == null) return "";
-            if (MatchesGameCulture) return item.LocalizedName();
             if (!string.IsNullOrEmpty(item.StringTemplateId) && TryEftRaw($"{item.StringTemplateId} Name", out var n))
                 return n;
             if (!string.IsNullOrEmpty(item.Name) && TryEftRaw(item.Name, out var n2))
@@ -275,7 +314,6 @@ namespace FastMenu
         public static string ItemShortName(Item? item)
         {
             if (item == null) return "";
-            if (MatchesGameCulture) return item.LocalizedShortName();
             if (!string.IsNullOrEmpty(item.StringTemplateId) && TryEftRaw($"{item.StringTemplateId} ShortName", out var n))
                 return n;
             if (!string.IsNullOrEmpty(item.ShortName) && TryEftRaw(item.ShortName, out var n2))
@@ -286,7 +324,6 @@ namespace FastMenu
         public static string ItemDesc(Item? item)
         {
             if (item == null) return "";
-            if (MatchesGameCulture) return item.Description?.Localized() ?? "";
             if (!string.IsNullOrEmpty(item.StringTemplateId) && TryEftRaw($"{item.StringTemplateId} Description", out var d))
                 return d;
             if (!string.IsNullOrEmpty(item.Description) && TryEftRaw(item.Description, out var d2))
@@ -311,7 +348,7 @@ namespace FastMenu
         public static string TraderName(EFT.Trading.Trader? trader, string fallbackId = "")
         {
             string id = trader?.Id ?? fallbackId;
-            if (!MatchesGameCulture && !string.IsNullOrEmpty(id))
+            if (!string.IsNullOrEmpty(id))
             {
                 if (TryEftRaw($"{id} Nickname", out var nick)) return nick;
                 string? rawNick = trader?.Settings?.Nickname;
@@ -339,48 +376,39 @@ namespace FastMenu
         public static string QuestName(Quest? q)
         {
             if (q == null) return "";
-            if (!MatchesGameCulture)
-            {
-                if (!string.IsNullOrEmpty(q.Template?.NameLocaleKey) && TryEftRaw(q.Template.NameLocaleKey, out var n1))
-                    return n1;
-                if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} name", out var n2))
-                    return n2;
-                if (!string.IsNullOrEmpty(q.Template?.Name) && TryTranslateViaDiskLocale(q.Template.Name, out var n3))
-                    return n3;
-            }
+            if (!string.IsNullOrEmpty(q.Template?.NameLocaleKey) && TryEftRaw(q.Template.NameLocaleKey, out var n1))
+                return n1;
+            if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} name", out var n2))
+                return n2;
+            if (!MatchesGameCulture && !string.IsNullOrEmpty(q.Template?.Name) && TryTranslateViaDiskLocale(q.Template.Name, out var n3))
+                return n3;
             return q.Template?.Name?.Localized() ?? q.Id;
         }
 
         public static string QuestDesc(Quest? q)
         {
             if (q == null) return "";
-            if (!MatchesGameCulture)
-            {
-                if (!string.IsNullOrEmpty(q.Template?.Description) && TryEftRaw(q.Template.Description, out var d1))
-                    return d1;
-                if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} description", out var d2))
-                    return d2;
-                if (!string.IsNullOrEmpty(q.Description) && TryTranslateViaDiskLocale(q.Description, out var d3))
-                    return d3;
-            }
+            if (!string.IsNullOrEmpty(q.Template?.Description) && TryEftRaw(q.Template.Description, out var d1))
+                return d1;
+            if (!string.IsNullOrEmpty(q.Id) && TryEftRaw($"{q.Id} description", out var d2))
+                return d2;
+            if (!MatchesGameCulture && !string.IsNullOrEmpty(q.Description) && TryTranslateViaDiskLocale(q.Description, out var d3))
+                return d3;
             return q.Description ?? "";
         }
 
         public static string LocationName(JsonType.LocationSettings.Location? loc)
         {
             if (loc == null) return "";
-            if (!MatchesGameCulture)
+            if (!string.IsNullOrEmpty(loc.Id))
             {
-                if (!string.IsNullOrEmpty(loc.Id))
-                {
-                    if (TryEftRaw(loc.Id, out var n1)) return n1;
-                    if (TryEftRaw($"{loc.Id} Name", out var n2)) return n2;
-                }
-                if (!string.IsNullOrEmpty(loc._Id) && TryEftRaw($"{loc._Id} Name", out var n3)) return n3;
-                if (!string.IsNullOrEmpty(loc.Name) && TryEftRaw(loc.Name, out var n4)) return n4;
-                if (string.Equals(loc.Id, "laboratory", StringComparison.OrdinalIgnoreCase))
-                    return IsRu ? "Лаборатория" : "The Lab";
+                if (TryEftRaw(loc.Id, out var n1)) return n1;
+                if (TryEftRaw($"{loc.Id} Name", out var n2)) return n2;
             }
+            if (!string.IsNullOrEmpty(loc._Id) && TryEftRaw($"{loc._Id} Name", out var n3)) return n3;
+            if (!string.IsNullOrEmpty(loc.Name) && TryEftRaw(loc.Name, out var n4)) return n4;
+            if (string.Equals(loc.Id, "laboratory", StringComparison.OrdinalIgnoreCase))
+                return TryEftRaw("Laboratory", out var lab) ? lab : (IsRu ? "Лаборатория" : "The Lab");
             return string.IsNullOrEmpty(loc.LocalizedName) ? loc.Name : loc.LocalizedName;
         }
 

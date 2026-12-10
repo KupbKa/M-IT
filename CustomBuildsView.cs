@@ -119,8 +119,11 @@ namespace FastMenu
             Refresh();
         }
 
+        public static CustomBuildsView? ActiveInstance { get; private set; }
+
         public void Init(WeaponBuildsStorage? storage, TMP_FontAsset? font)
         {
+            ActiveInstance = this;
             _storage = storage;
             _font = font;
             CustomDragState.OnFullscreen3DClosed = () =>
@@ -1156,13 +1159,45 @@ namespace FastMenu
             var parts = slotPath!.Split('/');
             Transform cur = root;
             Transform? lastFound = null;
+
+            static Transform? FindShallowestMatch(Transform start, string part, bool allowBaseFallback = false)
+            {
+                string? basePart = allowBaseFallback ? System.Text.RegularExpressions.Regex.Replace(part, @"_\d+$", "") : null;
+                var queue = new Queue<Transform>();
+                var bfsOrder = new List<Transform>();
+                for (int i = 0; i < start.childCount; i++)
+                    queue.Enqueue(start.GetChild(i));
+                while (queue.Count > 0)
+                {
+                    var t = queue.Dequeue();
+                    if (t == null) continue;
+                    bfsOrder.Add(t);
+                    for (int i = 0; i < t.childCount; i++)
+                        queue.Enqueue(t.GetChild(i));
+                }
+
+                for (int i = 0; i < bfsOrder.Count; i++)
+                    if (string.Equals(bfsOrder[i].name, part, StringComparison.OrdinalIgnoreCase))
+                        return bfsOrder[i];
+                for (int i = 0; i < bfsOrder.Count; i++)
+                    if (bfsOrder[i].name.EndsWith("_" + part, StringComparison.OrdinalIgnoreCase))
+                        return bfsOrder[i];
+                for (int i = 0; i < bfsOrder.Count; i++)
+                    if (bfsOrder[i].name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return bfsOrder[i];
+                if (!string.IsNullOrEmpty(basePart) && !string.Equals(basePart, part, StringComparison.OrdinalIgnoreCase))
+                {
+                    for (int i = 0; i < bfsOrder.Count; i++)
+                        if (bfsOrder[i].name.IndexOf(basePart, StringComparison.OrdinalIgnoreCase) >= 0)
+                            return bfsOrder[i];
+                }
+                return null;
+            }
+
             foreach (var part in parts)
             {
-                var match = cur.GetComponentsInChildren<Transform>(true)
-                    .FirstOrDefault(t => t != null && t != cur &&
-                        (string.Equals(t.name, part, StringComparison.OrdinalIgnoreCase) ||
-                         t.name.EndsWith("_" + part, StringComparison.OrdinalIgnoreCase) ||
-                         t.name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0));
+                if (string.IsNullOrEmpty(part)) continue;
+                var match = FindShallowestMatch(cur, part);
                 if (match != null)
                 {
                     lastFound = match;
@@ -1172,14 +1207,7 @@ namespace FastMenu
             if (lastFound == null)
             {
                 string lastPart = parts[parts.Length - 1];
-                string basePart = System.Text.RegularExpressions.Regex.Replace(lastPart, @"_\d+$", "");
-                var fallback = root.GetComponentsInChildren<Transform>(true)
-                    .FirstOrDefault(t => t != null && t != root &&
-                        (string.Equals(t.name, lastPart, StringComparison.OrdinalIgnoreCase) ||
-                         t.name.EndsWith("_" + lastPart, StringComparison.OrdinalIgnoreCase) ||
-                         t.name.IndexOf(lastPart, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         (!string.IsNullOrEmpty(basePart) && t.name.IndexOf(basePart, StringComparison.OrdinalIgnoreCase) >= 0)));
-                if (fallback != null) return fallback;
+                return FindShallowestMatch(root, lastPart, allowBaseFallback: true);
             }
             return lastFound;
         }
@@ -1562,10 +1590,12 @@ namespace FastMenu
                 var bone = FindBoneTransformBySlotPath(posObj, slotPath);
                 if (bone != null)
                 {
+                    var rawRect = _previewRawRt.rect;
+                    if (rawRect.height > 10f)
+                        _weaponPreview.WeaponPreviewCamera.aspect = rawRect.width / rawRect.height;
                     var vp = _weaponPreview.WeaponPreviewCamera.WorldToViewportPoint(bone.position);
                     if (vp.z > 0.01f)
                     {
-                        var rawRect = _previewRawRt.rect;
                         Vector3 localInRaw = new Vector3((vp.x - 0.5f) * rawRect.width, (vp.y - 0.5f) * rawRect.height, 0f);
                         Vector3 worldPt = _previewRawRt.TransformPoint(localInRaw);
                         Vector3 localInOverlay = _classicOverlayRt.InverseTransformPoint(worldPt);
@@ -1661,6 +1691,7 @@ namespace FastMenu
                     {
                         var rawRect = _previewRawRt.rect;
                         var cam = _weaponPreview.WeaponPreviewCamera;
+                        if (rawRect.height > 10f) cam.aspect = rawRect.width / rawRect.height;
                         float bestDist = 56f;
                         for (int i = 0; i < _guidedSlots.Count; i++)
                         {
@@ -1750,11 +1781,7 @@ namespace FastMenu
 
         private static string? _markerPrefsProfileId;
 
-        private static float GetDefaultMarkerSizeForResolution()
-        {
-            float h = Screen.height > 0 ? Screen.height : 1080f;
-            return Mathf.Clamp(Mathf.Round(20f * (h / 1080f)), 5f, 99f);
-        }
+        private static float GetDefaultMarkerSizeForResolution() => 15f;
 
         private static void LoadBuildMarkerPrefs()
         {
@@ -1763,7 +1790,7 @@ namespace FastMenu
             _markerPrefsLoaded = true;
             _markerPrefsProfileId = pid;
 
-            string sizeKey = $"FastMenu_BuildMarkerSizeV3_{pid}";
+            string sizeKey = $"FastMenu_BuildMarkerSizeV4_{pid}";
             _markerBaseSize = PlayerPrefs.HasKey(sizeKey)
                 ? Mathf.Clamp(PlayerPrefs.GetFloat(sizeKey, GetDefaultMarkerSizeForResolution()), 5f, 99f)
                 : GetDefaultMarkerSizeForResolution();
@@ -1777,7 +1804,7 @@ namespace FastMenu
         private static void SaveBuildMarkerPrefs()
         {
             string pid = _markerPrefsProfileId ?? CustomDragState.EftSession?.Profile?.Id ?? "default";
-            PlayerPrefs.SetFloat($"FastMenu_BuildMarkerSizeV3_{pid}", _markerBaseSize);
+            PlayerPrefs.SetFloat($"FastMenu_BuildMarkerSizeV4_{pid}", _markerBaseSize);
             PlayerPrefs.SetString($"FastMenu_BuildSlotColor_{pid}", ColorUtility.ToHtmlStringRGB(_slotMarkerColor));
             PlayerPrefs.SetString($"FastMenu_BuildDragColor_{pid}", ColorUtility.ToHtmlStringRGB(_dragMarkerColor));
             PlayerPrefs.Save();
@@ -1943,6 +1970,7 @@ namespace FastMenu
 
             var rawRect = _previewRawRt.rect;
             var cam = _weaponPreview.WeaponPreviewCamera;
+            if (rawRect.height > 10f) cam.aspect = rawRect.width / rawRect.height;
             UpdateCustomizerBlueDots(posObj, cam, rawRect, mouseLocal, mouseInPreview, rotating);
 
             if (_showSlotLines || _hoverSlotRoot == null || _guidedSlots.Count == 0)
@@ -3559,6 +3587,167 @@ namespace FastMenu
                 try { _weaponPreview.Hide(); } catch { }
                 Destroy(_weaponPreview.gameObject);
                 _weaponPreview = null;
+            }
+        }
+
+        internal bool DevSwapHandguardAndScopeAndBuy(out string summary)
+        {
+            summary = "";
+            if (_editingWeapon == null)
+            {
+                summary = "editingWeapon is null";
+                return false;
+            }
+            var factory = Comfort.Common.Singleton<ItemFactory>.Instantiated ? Comfort.Common.Singleton<ItemFactory>.Instance : null;
+            if (factory == null)
+            {
+                summary = "ItemFactory not instantiated";
+                return false;
+            }
+
+            string localSummary = "";
+            try
+            {
+                // Собираем только те шаблоны деталей, которые реально можно купить у доступных торговцев или взять из схрона
+                var buyableTpls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var tSess = CustomDragState.TradingSession;
+                if (tSess?.Traders != null)
+                {
+                    foreach (var tr in tSess.Traders)
+                    {
+                        if (tr == null || tr.Info == null || !tr.Info.Available) continue;
+                        var assort = tr.CurrentAssortment;
+                        var trGrid = (tr.TraderController?.RootItem as CompoundItem)?.Grids?.FirstOrDefault();
+                        if (assort == null || trGrid == null) continue;
+                        foreach (var it in trGrid.ItemCollection.Keys)
+                        {
+                            if (it == null) continue;
+                            if (!it.UnlimitedCount && it.StackObjectsCount <= 0) continue;
+                            int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
+                            if (reqLl > tr.LoyaltyLevel) continue;
+                            var sc = assort.GetSchemeForItem(it);
+                            if (sc == null || sc.Count != 1 || sc[0].Count != 1) continue;
+                            if (sc[0][0]?._tpl == "5449016a4bdc2d6f028b456f")
+                                buyableTpls.Add(it.StringTemplateId);
+                        }
+                    }
+                }
+                var stashGrid = CustomDragState.InvController?.Inventory?.Stash?.Grid;
+                if (stashGrid != null)
+                {
+                    foreach (var stIt in stashGrid.Items)
+                        if (stIt != null) buyableTpls.Add(stIt.StringTemplateId);
+                }
+
+                bool IsSightTemplate(ItemTemplate tpl)
+                {
+                    if (tpl == null) return false;
+                    string tn = tpl.GetType().Name;
+                    return tn.Contains("Sight", StringComparison.OrdinalIgnoreCase) ||
+                           tn.Contains("Scope", StringComparison.OrdinalIgnoreCase) ||
+                           tn.Contains("Collimator", StringComparison.OrdinalIgnoreCase) ||
+                           tn.Contains("Optic", StringComparison.OrdinalIgnoreCase);
+                }
+
+                bool TryInstallScope()
+                {
+                    var scopeSlots = _editingWeapon.AllSlots.Where(s =>
+                        s != null && s.ContainedItem == null &&
+                        (s.ID.IndexOf("scope", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         s.ID.IndexOf("mount", StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                    foreach (var scopeSlot in scopeSlots)
+                    {
+                        foreach (var tplId in buyableTpls)
+                        {
+                            if (!factory.ItemTemplates.TryGetValue(tplId, out var tpl) || !IsSightTemplate(tpl)) continue;
+                            Item? scopeItem = null;
+                            try { scopeItem = factory.CreateItem(MongoID.Generate(), tpl._id, null); } catch { }
+                            if (scopeItem == null) continue;
+                            if (scopeSlot.CanAccept(scopeItem))
+                            {
+                                scopeSlot.AddWithoutRestrictions(scopeItem);
+                                localSummary += $"Scope={scopeItem.LocalizedShortName()}; ";
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
+
+                // 1. Приоритетно пытаемся поставить любой доступный прицел в существующий слот прицела
+                bool hasScope = TryInstallScope();
+
+                // 2. Если слота прицела нет — меняем цевьё/крышку/крепление на доступное к покупке, куда встанет прицел
+                if (!hasScope)
+                {
+                    var mountSlots = _editingWeapon.AllSlots.Where(s =>
+                        s != null && (s.ID.IndexOf("handguard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                      s.ID.IndexOf("mount", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                      s.ID.IndexOf("reciever", StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                    foreach (var mSlot in mountSlots)
+                    {
+                        string prevTpl = mSlot.ContainedItem?.StringTemplateId ?? "";
+                        foreach (var tplId in buyableTpls)
+                        {
+                            if (tplId == prevTpl) continue;
+                            if (!factory.ItemTemplates.TryGetValue(tplId, out var tpl) || tpl == null) continue;
+                            if (tpl is not CompoundItemTemplate cit || cit.Slots == null) continue;
+                            if (!cit.Slots.Any(sl => sl != null && sl.ID != null && sl.ID.IndexOf("scope", StringComparison.OrdinalIgnoreCase) >= 0))
+                                continue;
+                            Item? cand = null;
+                            try { cand = factory.CreateItem(MongoID.Generate(), tpl._id, null); } catch { }
+                            if (cand == null || !mSlot.CanAccept(cand)) continue;
+                            var prev = mSlot.ContainedItem;
+                            if (prev != null) mSlot.RemoveItemWithoutRestrictions();
+                            mSlot.AddWithoutRestrictions(cand);
+                            if (TryInstallScope())
+                            {
+                                localSummary += $"Mount={cand.LocalizedShortName()}; ";
+                                hasScope = true;
+                                break;
+                            }
+                            mSlot.RemoveItemWithoutRestrictions();
+                            if (prev != null) mSlot.AddWithoutRestrictions(prev);
+                        }
+                        if (hasScope) break;
+                    }
+                }
+
+                // 3. Также пробуем поменять 1 совместимую доступную деталь (рукоятку/приклад/дульник)
+                var swapSlot = _editingWeapon.AllSlots.FirstOrDefault(s =>
+                    s != null && (s.ID == "mod_pistol_grip" || s.ID == "mod_stock" || s.ID == "mod_muzzle"));
+                if (swapSlot != null)
+                {
+                    string prevTpl = swapSlot.ContainedItem?.StringTemplateId ?? "";
+                    foreach (var tplId in buyableTpls)
+                    {
+                        if (tplId == prevTpl) continue;
+                        if (!factory.ItemTemplates.TryGetValue(tplId, out var tpl) || tpl == null) continue;
+                        Item? cand = null;
+                        try { cand = factory.CreateItem(MongoID.Generate(), tpl._id, null); } catch { }
+                        if (cand == null || !swapSlot.CanAccept(cand)) continue;
+                        var prev = swapSlot.ContainedItem;
+                        if (prev != null) swapSlot.RemoveItemWithoutRestrictions();
+                        swapSlot.AddWithoutRestrictions(cand);
+                        if (ValidateWeaponBuildPurchase(_editingWeapon, out _, out _, out _, out _))
+                        {
+                            localSummary += $"Mod={cand.LocalizedShortName()}; ";
+                            break;
+                        }
+                        swapSlot.RemoveItemWithoutRestrictions();
+                        if (prev != null) swapSlot.AddWithoutRestrictions(prev);
+                    }
+                }
+
+                summary = localSummary;
+                _weaponPreview?.SetupItemPreview(_editingWeapon, null, null, null, true, null, true);
+                _buyBuildBtn?.onClick.Invoke();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                summary = ex.Message;
+                return false;
             }
         }
 

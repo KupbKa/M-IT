@@ -61,8 +61,11 @@ namespace FastMenu
             }
         }
 
+        public static CustomMessagesView? ActiveInstance { get; private set; }
+
         public void Init(SocialNetwork? social, InventoryController? invController, TMP_FontAsset? font)
         {
+            ActiveInstance = this;
             _social = social;
             _invController = invController;
             _font = font;
@@ -422,8 +425,16 @@ namespace FastMenu
             var allMsgs = new List<(ChatShared.UpdatableChatDialogue Dlg, string Sender, ChatShared.DialogueChatMessage Msg)>();
             foreach (var dlg in _social.Dialogues.Where(d => d != null))
             {
-                string dTitle = "";
-                try { dTitle = _social.GetDialogueHeaderByType(dlg); } catch { }
+                var matchedTr = CustomDragState.EftSession?.Traders?.FirstOrDefault(t => t != null && string.Equals(t.Id, dlg._id, StringComparison.OrdinalIgnoreCase));
+                string dTitle = matchedTr != null ? Loc.TraderName(matchedTr, dlg._id) : "";
+                if (string.IsNullOrEmpty(dTitle) && !string.IsNullOrEmpty(dlg._id) && Loc.TryEftRaw($"{dlg._id} Nickname", out var dNick))
+                    dTitle = dNick;
+                if (string.IsNullOrEmpty(dTitle))
+                {
+                    try { dTitle = _social.GetDialogueHeaderByType(dlg); } catch { }
+                    if (!string.IsNullOrEmpty(dTitle) && Loc.TryTranslateViaDiskLocale(dTitle, out var trHeader))
+                        dTitle = trHeader;
+                }
                 if (string.IsNullOrEmpty(dTitle)) dTitle = dlg.Name ?? dlg._id;
                 if (dlg.ChatMessages != null)
                 {
@@ -925,6 +936,34 @@ namespace FastMenu
             nrt.offsetMax = Vector2.zero;
         }
 
+        internal void DevMarkAllRead() => MarkAllMessagesRead();
+        internal System.Threading.Tasks.Task DevClaimAllAttachmentsAsync() => OnClaimAllDialoguesClickedAsync();
+        internal List<Item> DevGetCurrentAttachments() => _currentAttachmentItems.ToList();
+        internal void DevSelectAllTraders() => SelectAllTradersView();
+        internal async System.Threading.Tasks.Task DevUpdateAndSelectAllTradersAsync()
+        {
+            if (_social != null)
+            {
+                var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                try { _social.UpdateDialogueList(() => tcs.TrySetResult(true)); } catch { tcs.TrySetResult(false); }
+                await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(1500));
+            }
+            SelectAllTradersView();
+            await System.Threading.Tasks.Task.Delay(400);
+        }
+        internal async System.Threading.Tasks.Task<bool> DevClaimSingleAttachmentAsync(Item item, int targetX = -1, int targetY = -1)
+        {
+            if (_invController?.Inventory?.Stash == null || item == null) return false;
+            bool ok = await ClaimAttachmentItemAsync(_invController, item, targetX, targetY);
+            if (ok)
+            {
+                CustomDragState.OnRefreshRequested?.Invoke();
+                Refresh();
+                if (_showAllTraders) SelectAllTradersView();
+            }
+            return ok;
+        }
+
         private void MarkAllMessagesRead()
         {
             if (_social?.Dialogues == null) return;
@@ -961,10 +1000,15 @@ namespace FastMenu
             if (_chatHeader != null)
                 _chatHeader.text = Loc.T($"Отмечено прочитанными: {added}", $"Marked as read: {added}");
             Refresh();
-            if (!_showAllTraders && _selectedDialogue != null) SelectDialogue(_selectedDialogue, _selectedTitle);
+            if (_showAllTraders)
+                SelectAllTradersView();
+            else if (_selectedDialogue != null)
+                SelectDialogue(_selectedDialogue, _selectedTitle);
         }
 
-        private async void OnClaimAllDialoguesClicked()
+        private void OnClaimAllDialoguesClicked() => _ = OnClaimAllDialoguesClickedAsync();
+
+        private async System.Threading.Tasks.Task OnClaimAllDialoguesClickedAsync()
         {
             if (_invController?.Inventory?.Stash == null || _currentAttachmentItems.Count == 0) return;
             int moved = 0;
@@ -1208,19 +1252,16 @@ namespace FastMenu
         {
             if (msg == null) return "";
             string? raw = null;
-            if (!Loc.MatchesGameCulture)
-            {
-                if (!string.IsNullOrEmpty(msg.templateId) && Loc.TryEftRaw(msg.templateId, out var tTxt))
-                    raw = tTxt;
-                else if (msg.systemData != null && !string.IsNullOrEmpty(msg.systemData.soldItem) &&
-                         Loc.TryEftRaw("5bdabfb886f7743e152e867e 0", out var soldTpl))
-                    raw = soldTpl;
-            }
+            if (!string.IsNullOrEmpty(msg.templateId) && Loc.TryEftRaw(msg.templateId, out var tTxt))
+                raw = tTxt;
+            else if (msg.systemData != null && !string.IsNullOrEmpty(msg.systemData.soldItem) &&
+                     Loc.TryEftRaw("5bdabfb886f7743e152e867e 0", out var soldTpl))
+                raw = soldTpl;
             if (raw != null && msg.systemData != null)
             {
                 var sd = msg.systemData;
                 string soldName = !string.IsNullOrEmpty(sd.soldItem) ? Loc.TplName(sd.soldItem) : "";
-                string locName = !string.IsNullOrEmpty(sd.location) ? Loc.Key(sd.location) : "";
+                string locName = !string.IsNullOrEmpty(sd.location) ? Loc.QuestLocationName(sd.location) : "";
                 raw = raw.Replace("{soldItem}", soldName)
                          .Replace("{itemCount}", sd.itemCount.ToString())
                          .Replace("{buyerNickname}", sd.buyerNickname ?? "")
@@ -1229,6 +1270,21 @@ namespace FastMenu
                          .Replace("{location}", locName);
             }
             if (!string.IsNullOrEmpty(raw)) return raw!;
+            if (!Loc.IsRu && !string.IsNullOrEmpty(msg.Text))
+            {
+                var mSold = System.Text.RegularExpressions.Regex.Match(
+                    msg.Text,
+                    @"^Ваши предметы\s+(.+?)\s+(\d+)\s+были куплены\s+(.+?)\.?$");
+                if (mSold.Success && Loc.TryEftRaw("5bdabfb886f7743e152e867e 0", out var soldEnTpl))
+                {
+                    string itemRu = mSold.Groups[1].Value.Trim();
+                    string itemEn = Loc.TryTranslateViaDiskLocale(itemRu, out var trItem) ? trItem : itemRu;
+                    return soldEnTpl
+                        .Replace("{soldItem}", itemEn)
+                        .Replace("{itemCount}", mSold.Groups[2].Value)
+                        .Replace("{buyerNickname}", mSold.Groups[3].Value.Trim());
+                }
+            }
             if (!string.IsNullOrEmpty(msg.Text)) return msg.Text;
             if (!string.IsNullOrEmpty(msg.templateId)) return Loc.Key(msg.templateId);
             return Loc.T("Сообщение", "Message");

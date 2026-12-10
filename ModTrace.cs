@@ -13,9 +13,11 @@ namespace FastMenu
     /// </summary>
     internal static class ModTrace
     {
+#if !PUBLIC_RELEASE
         private static readonly object _lock = new();
         private static string? _logPath;
         private static bool _initialized;
+#endif
 
         public static void Init()
         {

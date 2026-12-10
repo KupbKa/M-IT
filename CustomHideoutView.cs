@@ -269,14 +269,14 @@ namespace FastMenu
                 if (pd == null || !IsProductionProgressDone(pd, kv.Key)) continue;
                 string? name = null;
                 if (pd.Products != null && pd.Products.Length > 0 && pd.Products[0] != null)
-                    name = $"{pd.Products[0]._tpl} ShortName".Localized();
+                    name = Loc.TplShortName(pd.Products[0]._tpl);
                 if (string.IsNullOrEmpty(name))
                 {
                     string rid = !string.IsNullOrEmpty(pd.RecipeId) ? pd.RecipeId : kv.Key;
                     var schemes = ActiveInstance?._recipes?.ProductionSchemes;
                     var sch = schemes?.FirstOrDefault(s => s != null && s._id == rid);
                     if (sch != null && !string.IsNullOrEmpty(sch.endProduct))
-                        name = $"{sch.endProduct} ShortName".Localized();
+                        name = Loc.TplShortName(sch.endProduct);
                     else
                         name = rid == "5d5c205bd582a50d042a3c0e" ? Loc.T("Биткоин-ферма", "Bitcoin Farm") : rid;
                 }
@@ -1347,13 +1347,13 @@ namespace FastMenu
 
                 var reqLines = new List<string>();
                 foreach (var r in missingReqs)
-                    reqLines.Add($"• {GetAreaNameRu(r.ReqArea)} (Ур. {r.ReqLevel})");
+                    reqLines.Add($"• {GetAreaNameRu(r.ReqArea)} ({Loc.Eft("LVLKILLLIST")} {r.ReqLevel})");
                 if (!isMaxLevel && _stageTraderReqs.TryGetValue((area.Type, nextLevel), out var rowTraderReqs))
                 {
                     foreach (var (tid, reqLl, unlockOnly) in rowTraderReqs)
                     {
                         var tr = _session.Traders?.FirstOrDefault(t => t != null && t.Id == tid);
-                        string tName = tr?.Settings?.Nickname?.Localized() ?? tid;
+                        string tName = Loc.TraderName(tr, tid);
                         if (unlockOnly)
                         {
                             bool ok = tr != null && (tr.Info == null || tr.Info.Unlocked);
@@ -1483,7 +1483,7 @@ namespace FastMenu
 
             if (isBonusOrNoGrid)
             {
-                _craftsHeader.text = $"{GetAreaNameRu(selType)} (Ур. {currentAreaLv})";
+                _craftsHeader.text = $"{GetAreaNameRu(selType)} ({Loc.Eft("LVLKILLLIST")} {currentAreaLv})";
                 return;
             }
             if (selType == EAreaType.BitcoinFarm && curAreaObj != null)
@@ -1584,7 +1584,7 @@ namespace FastMenu
                         : Loc.T("НЕТ ФИЛЬТРА", "NO FILTER");
                 }
                 else if (capturedScheme.isEncoded)
-                    bottomLabel = $"ДЕШИФРОВКА ({capturedScheme.count} шт.)";
+                    bottomLabel = $"{Loc.Eft("EPanelType/Decryption").TrimEnd(':')} ({capturedScheme.count})";
                 else
                     bottomLabel = $"{capturedScheme.count} шт.";
 
@@ -2041,14 +2041,13 @@ namespace FastMenu
             var loc = stashGrid.FindFreeSpace(it);
             if (loc == null)
             {
-                if (_craftsHeader != null) _craftsHeader.text = "Нет свободного места в схроне!";
+                if (_craftsHeader != null) _craftsHeader.text = Loc.Eft("No free room for that item");
                 return false;
             }
             if (CustomDragState.TryMove(invCtrl, it, stashGrid.CreateItemAddress(loc)))
             {
                 FinishCultistRitualIfEmpty();
                 FastMenuUI.Sync3DHideoutAreaStashes();
-                CustomDragState.OnRefreshRequested?.Invoke();
                 Refresh();
                 RefreshCraftsGrid();
                 return true;
@@ -2705,7 +2704,7 @@ namespace FastMenu
                         brt.anchoredPosition = new Vector2(sx, sy);
                         brt.sizeDelta = new Vector2(slotW, slotH);
 
-                        string sLabel = !string.IsNullOrEmpty(slot.Name) ? slot.Name.Localized() : slot.ID;
+                        string sLabel = FastMenuWidgets.GetSlotDisplayLabel(slot);
                         FastMenuWidgets.CreateText(box.transform, _font, sLabel, 12f,
                             new Vector2(0.04f, 0.76f), new Vector2(0.96f, 0.98f),
                             TextAlignmentOptions.Center, FastMenuWidgets.TextDim);
@@ -4940,7 +4939,7 @@ namespace FastMenu
             }
             else if (_craftsHeader != null)
             {
-                _craftsHeader.text = $"Ошибка забора: {tr.Error}";
+                _craftsHeader.text = $"{Loc.Eft("Error")}: {tr.Error}";
             }
         }
 
@@ -5115,7 +5114,7 @@ namespace FastMenu
                     {
                         var btn = card.AddComponent<Button>();
                         btn.onClick.AddListener(() => _ = TakeItemFromSlotInternalAsync(area, slotIdx));
-                        var occTmp = FastMenuWidgets.CreateText(card.transform, _font, "Занято", 12f,
+                        var occTmp = FastMenuWidgets.CreateText(card.transform, _font, Loc.Eft("EBtrInteractionStatus/BusySlot"), 12f,
                             Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
                         occTmp.raycastTarget = false;
                     }
@@ -5361,15 +5360,16 @@ namespace FastMenu
                 }
                 else
                 {
-                    FastMenuUI.ShowBottomRightToast($"Ошибка запуска Ящика диких: {res.Error}");
-                    if (_craftsHeader != null) _craftsHeader.text = $"Ошибка запуска Ящика диких: {res.Error}";
+                    string scavErr = $"{Loc.Eft("Error")} ({Loc.Eft("hideout_area_14_name")}): {res.Error}";
+                    FastMenuUI.ShowBottomRightToast(scavErr);
+                    if (_craftsHeader != null) _craftsHeader.text = scavErr;
                     FastMenuPlugin.Log.LogWarning($"[FastMenu] StartScavCaseProduction({scheme._id}) failed: {res.Error}");
                 }
             }
             catch (Exception ex)
             {
                 FastMenuPlugin.Log.LogError($"[FastMenu] StartScavCaseAsync exception: {ex}");
-                FastMenuUI.ShowBottomRightToast($"Ошибка Ящика диких: {ex.Message}");
+                FastMenuUI.ShowBottomRightToast($"{Loc.Eft("Error")} ({Loc.Eft("hideout_area_14_name")}): {ex.Message}");
             }
         }
 
@@ -5930,7 +5930,7 @@ namespace FastMenu
                 foreach (var (tid, reqLl, unlockOnly) in traderReqs)
                 {
                     var tr = _session.Traders?.FirstOrDefault(t => t != null && t.Id == tid);
-                    string tName = tr?.Settings?.Nickname?.Localized() ?? tid;
+                    string tName = Loc.TraderName(tr, tid);
                     if (unlockOnly && (tr == null || (tr.Info != null && !tr.Info.Unlocked)))
                     {
                         _craftsHeader.text = Loc.T($"Требуется открыть торговца: {tName}", $"Trader unlock required: {tName}");
@@ -6092,8 +6092,8 @@ namespace FastMenu
             {
                 FastMenuPlugin.Log.LogWarning($"[FastMenu] UpgradeZone({area.Type} -> {nextLv}) failed: {res.Error}");
                 CustomDragState.PurgeDeadPaymentStackFromError(res.Error, invCtrl);
-                _craftsHeader.text = $"Ошибка постройки: {res.Error}";
-                FastMenuUI.ShowBottomRightToast($"Ошибка постройки: {res.Error}");
+                _craftsHeader.text = $"{Loc.Eft("Error")}: {res.Error}";
+                FastMenuUI.ShowBottomRightToast($"{Loc.Eft("Error")}: {res.Error}");
                 return;
             }
 
@@ -6251,7 +6251,7 @@ namespace FastMenu
                 }
                 if (!hasFuel)
                 {
-                    _craftsHeader.text = "Крафт невозможен: нет бензина в Генераторе!";
+                    _craftsHeader.text = Loc.Eft("hideout/cannot start production without the fuel in generator");
                     return;
                 }
             }
@@ -6669,7 +6669,6 @@ namespace FastMenu
             rt.pivot = new Vector2(0f, 1f);
             rt.anchorMin = Vector2.zero;
             rt.anchorMax = Vector2.zero;
-            rt.position = eventData.position + new Vector2(16f, -12f);
             var tmp = FastMenuWidgets.CreateText(_tip.transform, Font, Text, 12f,
                 Vector2.zero, Vector2.one,
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
@@ -6686,11 +6685,27 @@ namespace FastMenu
             Vector2 finalPref = tmp.GetPreferredValues(Text, boxW - 20f, Mathf.Infinity);
             float boxH = Mathf.Max(36f, Mathf.Ceil(finalPref.y) + 18f);
             rt.sizeDelta = new Vector2(boxW, boxH);
-            Vector3 p = rt.position;
+            UpdatePosition(eventData.position);
+            tmp.ForceMeshUpdate();
+        }
+
+        private void Update()
+        {
+            if (_tip != null)
+                UpdatePosition(Input.mousePosition);
+        }
+
+        private static void UpdatePosition(Vector2 screenPos)
+        {
+            if (_tip == null) return;
+            var rt = _tip.GetComponent<RectTransform>();
+            Vector2 tsc = FastMenuWidgets.GetCanvasScale(rt);
+            float boxW = rt.sizeDelta.x;
+            float boxH = rt.sizeDelta.y;
+            Vector3 p = new Vector3(screenPos.x + 16f, screenPos.y - 12f, 0f);
             p.x = Mathf.Clamp(p.x, 8f, Math.Max(8f, Screen.width - boxW * tsc.x - 8f));
             p.y = Mathf.Clamp(p.y, boxH * tsc.y + 8f, Math.Max(boxH * tsc.y + 8f, Screen.height - 8f));
             rt.position = p;
-            tmp.ForceMeshUpdate();
         }
 
         public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)

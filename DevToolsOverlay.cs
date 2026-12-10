@@ -202,6 +202,12 @@ namespace FastMenu
         private const string UsdTpl = "5696686a4bdc2da3298b456a";
         private const string EurTpl = "569668774bdc2da2298b4568";
 
+        public static void HideIfOpen()
+        {
+            if (_instance != null && _instance._windowGo != null && _instance._windowGo.activeSelf)
+                _instance._windowGo.SetActive(false);
+        }
+
         public static void Toggle()
         {
             if (_instance == null)
@@ -235,8 +241,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            _font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                    ?? TMP_Settings.defaultFontAsset;
+            _font = FastMenuWidgets.GetTarkovFont();
 
             _canvas = gameObject.AddComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -272,11 +277,20 @@ namespace FastMenu
             crt.offsetMin = Vector2.zero;
             crt.offsetMax = Vector2.zero;
 
+            // Панель вкладок: [ Читы ] [ Быстрый тест ] [ Тесты / Диагн. ]
+            var tabBar = FastMenuWidgets.CreateRect("DevTabBar", _windowGo.transform,
+                new Vector2(0.02f, 0.892f), new Vector2(0.98f, 0.938f), Color.clear);
+            var thlg = tabBar.AddComponent<HorizontalLayoutGroup>();
+            thlg.spacing = 6f;
+            thlg.childControlWidth = true;
+            thlg.childControlHeight = true;
+            thlg.childForceExpandWidth = true;
+
             // Прокручиваемое тело окна
             var (scrollGo, body) = FastMenuWidgets.CreateVerticalScroll(_windowGo.transform, "DevBodyScroll");
             var scrt = scrollGo.GetComponent<RectTransform>();
             scrt.anchorMin = new Vector2(0.02f, 0.07f);
-            scrt.anchorMax = new Vector2(0.98f, 0.94f);
+            scrt.anchorMax = new Vector2(0.98f, 0.886f);
             scrt.offsetMin = Vector2.zero;
             scrt.offsetMax = Vector2.zero;
             body.offsetMin = Vector2.zero;
@@ -293,9 +307,50 @@ namespace FastMenu
             var csf = body.gameObject.AddComponent<ContentSizeFitter>();
             csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
+            RectTransform MakeTabContainer(string name)
+            {
+                var go = FastMenuWidgets.CreateRect(name, body, Vector2.zero, Vector2.one, Color.clear);
+                var tvlg = go.AddComponent<VerticalLayoutGroup>();
+                tvlg.spacing = 6f;
+                tvlg.childControlWidth = true;
+                tvlg.childControlHeight = true;
+                tvlg.childForceExpandWidth = true;
+                tvlg.childForceExpandHeight = false;
+                go.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+                return go.GetComponent<RectTransform>();
+            }
+
+            var cheatsBody = MakeTabContainer("TabCheatsBody");
+            var quickTestBody = MakeTabContainer("TabQuickTestBody");
+            var diagBody = MakeTabContainer("TabDiagBody");
+
+            Button[] tabBtns = new Button[3];
+            void SelectDevTab(int tabIdx)
+            {
+                cheatsBody.gameObject.SetActive(tabIdx == 0);
+                quickTestBody.gameObject.SetActive(tabIdx == 1);
+                diagBody.gameObject.SetActive(tabIdx == 2);
+                for (int i = 0; i < 3; i++)
+                {
+                    if (tabBtns[i] == null) continue;
+                    var img = tabBtns[i].GetComponent<Image>();
+                    var txt = tabBtns[i].GetComponentInChildren<TextMeshProUGUI>();
+                    if (img != null) img.color = (i == tabIdx) ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal;
+                    if (txt != null) txt.color = (i == tabIdx) ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige;
+                }
+            }
+
+            tabBtns[0] = FastMenuWidgets.CreateButton(tabBar.transform, _font, "Читы", 12.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => SelectDevTab(0));
+            tabBtns[1] = FastMenuWidgets.CreateButton(tabBar.transform, _font, "Быстрый тест", 12.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => SelectDevTab(1));
+            tabBtns[2] = FastMenuWidgets.CreateButton(tabBar.transform, _font, "Тесты / Диагн.", 12.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => SelectDevTab(2));
+            SelectDevTab(0);
+
             // --- 1. ДЕНЬГИ ---
-            AddSectionHeader(body, "ДЕНЬГИ (В СХРОН)");
-            var moneyRow = FastMenuWidgets.CreateRect("MoneyRow", body, Vector2.zero, Vector2.one, Color.clear);
+            AddSectionHeader(cheatsBody, "ДЕНЬГИ (В СХРОН)");
+            var moneyRow = FastMenuWidgets.CreateRect("MoneyRow", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             moneyRow.AddComponent<LayoutElement>().preferredHeight = 32f;
             var hlgMoney = moneyRow.AddComponent<HorizontalLayoutGroup>();
             hlgMoney.spacing = 6f;
@@ -311,69 +366,48 @@ namespace FastMenu
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, () => GiveMoneyAsync(EurTpl, 50_000, "€"));
 
             // --- 2. ВЫЖИВАНИЕ И БОЙ ---
-            AddSectionHeader(body, "ПЕРСОНАЖ И РЕЙД");
-            _godCheckLbl = AddToggleRow(body, "Бессмертие (God Mode)", () =>
+            AddSectionHeader(cheatsBody, "ПЕРСОНАЖ И РЕЙД");
+            _godCheckLbl = AddToggleRow(cheatsBody, "Бессмертие (God Mode)", () =>
             {
                 DevModeState.GodMode = !DevModeState.GodMode;
                 RefreshToggleLabels();
                 SetStatus(DevModeState.GodMode ? "Бессмертие ВКЛЮЧЕНО." : "Бессмертие ВЫКЛЮЧЕНО.");
             });
 
-            _hungerCheckLbl = AddToggleRow(body, "  └ Не умирать от голода и воды", () =>
+            _hungerCheckLbl = AddToggleRow(cheatsBody, "  └ Не умирать от голода и воды", () =>
             {
                 DevModeState.NoHungerDehydration = !DevModeState.NoHungerDehydration;
                 RefreshToggleLabels();
                 SetStatus(DevModeState.NoHungerDehydration ? "Защита от голода и воды ВКЛЮЧЕНА." : "Голод и вода работают как обычно.");
             });
 
-            _staminaCheckLbl = AddToggleRow(body, "Бесконечная выносливость", () =>
+            _staminaCheckLbl = AddToggleRow(cheatsBody, "Бесконечная выносливость", () =>
             {
                 DevModeState.InfiniteStamina = !DevModeState.InfiniteStamina;
                 RefreshToggleLabels();
                 SetStatus(DevModeState.InfiniteStamina ? "Бесконечная выносливость ВКЛЮЧЕНА." : "Выносливость работает как обычно.");
             });
 
-            _weightCheckLbl = AddToggleRow(body, "Без перегруза", () =>
+            _weightCheckLbl = AddToggleRow(cheatsBody, "Без перегруза", () =>
             {
                 DevModeState.NoOverweight = !DevModeState.NoOverweight;
                 RefreshToggleLabels();
                 SetStatus(DevModeState.NoOverweight ? "Перегруз ОТКЛЮЧЁН." : "Перегруз работает как обычно.");
             });
 
-            var raidToolsRow = FastMenuWidgets.CreateRect("RaidToolsRow", body, Vector2.zero, Vector2.one, Color.clear);
-            raidToolsRow.AddComponent<LayoutElement>().preferredHeight = 30f;
-            var hlgRaid = raidToolsRow.AddComponent<HorizontalLayoutGroup>();
-            hlgRaid.spacing = 6f;
-            hlgRaid.childControlWidth = true;
-            hlgRaid.childControlHeight = true;
-            hlgRaid.childForceExpandWidth = true;
-
-            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Вылечить всё в рейде", 12f,
+            var healRow = FastMenuWidgets.CreateRect("HealRaidRow", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
+            healRow.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var hlgHeal = healRow.AddComponent<HorizontalLayoutGroup>();
+            hlgHeal.spacing = 6f;
+            hlgHeal.childControlWidth = true;
+            hlgHeal.childControlHeight = true;
+            hlgHeal.childForceExpandWidth = true;
+            FastMenuWidgets.CreateButton(healRow.transform, _font, "Вылечить всё в рейде", 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => SetStatus(DevPlayerHelper.HealLocalPlayerFull()));
-            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Обновить интерфейс", 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
-                {
-                    CustomDragState.OnStashRefreshRequested?.Invoke();
-                    CustomDragState.OnRefreshRequested?.Invoke();
-                    RefreshState(true);
-                    SetStatus("Интерфейс обновлён.");
-                });
-            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест лута на полу", 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
-                {
-                    InRaidInventoryHUD.TriggerFloorVicinityDiagnostic();
-                    SetStatus("Тест лута на полу запущен (см. D:\\SPT\\floor_diag.txt)");
-                });
-            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест схрон/торговцы", 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
-                {
-                    _ = RunMenuTraderDiagAsync();
-                    SetStatus("Тест торговцев и страховки запущен (см. D:\\SPT\\menu_diag.txt)");
-                });
 
             // --- 2b. УРОВЕНЬ И НАВЫКИ ---
-            AddSectionHeader(body, "УРОВЕНЬ И НАВЫКИ");
-            var lvlRow = FastMenuWidgets.CreateRect("PlayerLevelRow", body, Vector2.zero, Vector2.one, Color.clear);
+            AddSectionHeader(cheatsBody, "УРОВЕНЬ И НАВЫКИ");
+            var lvlRow = FastMenuWidgets.CreateRect("PlayerLevelRow", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             lvlRow.AddComponent<LayoutElement>().preferredHeight = 30f;
             _playerLevelLbl = FastMenuWidgets.CreateText(lvlRow.transform, _font, "Уровень игрока: --", 12.5f,
                 new Vector2(0.01f, 0f), new Vector2(0.56f, 1f),
@@ -395,7 +429,7 @@ namespace FastMenu
             l5rt.offsetMin = Vector2.zero;
             l5rt.offsetMax = Vector2.zero;
 
-            var skillsHdrRow = FastMenuWidgets.CreateRect("SkillsHdrRow", body, Vector2.zero, Vector2.one, Color.clear);
+            var skillsHdrRow = FastMenuWidgets.CreateRect("SkillsHdrRow", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             skillsHdrRow.AddComponent<LayoutElement>().preferredHeight = 28f;
             var skToggleBtn = FastMenuWidgets.CreateButton(skillsHdrRow.transform, _font, "▶ Навыки персонажа", 12f,
                 new Color(0.11f, 0.12f, 0.14f, 0.90f), FastMenuWidgets.TextBeige, () =>
@@ -420,7 +454,7 @@ namespace FastMenu
             amrt.offsetMin = Vector2.zero;
             amrt.offsetMax = Vector2.zero;
 
-            var skContGo = FastMenuWidgets.CreateRect("DevSkillsList", body, Vector2.zero, Vector2.one, Color.clear);
+            var skContGo = FastMenuWidgets.CreateRect("DevSkillsList", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             _skillsContainer = skContGo.GetComponent<RectTransform>();
             var skvlg = skContGo.AddComponent<VerticalLayoutGroup>();
             skvlg.spacing = 3f;
@@ -431,12 +465,12 @@ namespace FastMenu
             skContGo.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             // --- 3. УБЕЖИЩЕ ---
-            AddSectionHeader(body, "УБЕЖИЩЕ (ОТКРЫТАЯ КОМНАТА)");
-            _hideoutRoomLbl = FastMenuWidgets.CreateText(body, _font, "Откройте комнату в Убежище", 12f,
+            AddSectionHeader(cheatsBody, "УБЕЖИЩЕ (ОТКРЫТАЯ КОМНАТА)");
+            _hideoutRoomLbl = FastMenuWidgets.CreateText(cheatsBody, _font, "Откройте комнату в Убежище", 12f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             _hideoutRoomLbl.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
 
-            var hideRow = FastMenuWidgets.CreateRect("HideoutDevRow", body, Vector2.zero, Vector2.one, Color.clear);
+            var hideRow = FastMenuWidgets.CreateRect("HideoutDevRow", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             hideRow.AddComponent<LayoutElement>().preferredHeight = 32f;
             var hlgHide = hideRow.AddComponent<HorizontalLayoutGroup>();
             hlgHide.spacing = 6f;
@@ -457,9 +491,39 @@ namespace FastMenu
                     SetStatus(hv != null ? hv.DevInstantBuildCurrentArea() : "Раздел Убежище не открыт.");
                 });
 
-            // --- 3.5 СТРЕСС-ТЕСТ И ПРОФАЙЛЕР МЕНЮ ---
-            AddSectionHeader(body, "СТРЕСС-ТЕСТ И ПРОФАЙЛЕР МЕНЮ");
-            var stressRow = FastMenuWidgets.CreateRect("StressDevRow", body, Vector2.zero, Vector2.one, Color.clear);
+            // --- 3.5 ТЕСТЫ / ДИАГНОСТИКА (ВКЛАДКА 3) ---
+            AddSectionHeader(diagBody, "ДИАГНОСТИКА ИНТЕРФЕЙСА И РЕЙДА");
+            var raidToolsRow = FastMenuWidgets.CreateRect("RaidToolsRow", diagBody, Vector2.zero, Vector2.one, Color.clear);
+            raidToolsRow.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var hlgRaid = raidToolsRow.AddComponent<HorizontalLayoutGroup>();
+            hlgRaid.spacing = 6f;
+            hlgRaid.childControlWidth = true;
+            hlgRaid.childControlHeight = true;
+            hlgRaid.childForceExpandWidth = true;
+
+            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Обновить интерфейс", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () =>
+                {
+                    CustomDragState.OnStashRefreshRequested?.Invoke();
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    RefreshState(true);
+                    SetStatus("Интерфейс обновлён.");
+                });
+            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест лута на полу", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    InRaidInventoryHUD.TriggerFloorVicinityDiagnostic();
+                    SetStatus("Тест лута на полу запущен (см. D:\\SPT\\floor_diag.txt)");
+                });
+            FastMenuWidgets.CreateButton(raidToolsRow.transform, _font, "Тест схрон/торговцы", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                {
+                    _ = RunMenuTraderDiagAsync();
+                    SetStatus("Тест торговцев и страховки запущен (см. D:\\SPT\\menu_diag.txt)");
+                });
+
+            AddSectionHeader(diagBody, "СТРЕСС-ТЕСТ И ПРОФАЙЛЕР МЕНЮ");
+            var stressRow = FastMenuWidgets.CreateRect("StressDevRow", diagBody, Vector2.zero, Vector2.one, Color.clear);
             stressRow.AddComponent<LayoutElement>().preferredHeight = 32f;
             var hlgStress = stressRow.AddComponent<HorizontalLayoutGroup>();
             hlgStress.spacing = 6f;
@@ -472,7 +536,7 @@ namespace FastMenu
             FastMenuWidgets.CreateButton(stressRow.transform, _font, "Бенчмарк лагов (мс + GC)", 12f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, RunMenuLagBenchmark);
 
-            _menuProfCheckLbl = AddToggleRow(body, "Профайлер Update() в лог", () =>
+            _menuProfCheckLbl = AddToggleRow(diagBody, "Профайлер Update() в лог", () =>
             {
                 FastMenuUI.EnableMenuProfiler = !FastMenuUI.EnableMenuProfiler;
                 RefreshToggleLabels();
@@ -481,7 +545,7 @@ namespace FastMenu
                     : "Профайлер меню ВЫКЛ");
             });
 
-            var scaleRow = FastMenuWidgets.CreateRect("UiScalePreviewRow", body, Vector2.zero, Vector2.one, Color.clear);
+            var scaleRow = FastMenuWidgets.CreateRect("UiScalePreviewRow", diagBody, Vector2.zero, Vector2.one, Color.clear);
             scaleRow.AddComponent<LayoutElement>().preferredHeight = 32f;
             var hlgScale = scaleRow.AddComponent<HorizontalLayoutGroup>();
             hlgScale.spacing = 4f;
@@ -568,8 +632,8 @@ namespace FastMenu
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => ApplySimulatedMonitor(1280f, 720f, "720p Малый", shrinkAllSides: true));
 
             // --- 3.5 РАСКЛАДКА КАРМАНОВ РАЗГРУЗОК И СУМОК ---
-            AddSectionHeader(body, "РАСКЛАДКА КАРМАНОВ РАЗГРУЗОК / СУМОК");
-            var rigRow = FastMenuWidgets.CreateRect("RigLayoutRow", body, Vector2.zero, Vector2.one, Color.clear);
+            AddSectionHeader(diagBody, "РАСКЛАДКА КАРМАНОВ РАЗГРУЗОК / СУМОК");
+            var rigRow = FastMenuWidgets.CreateRect("RigLayoutRow", diagBody, Vector2.zero, Vector2.one, Color.clear);
             rigRow.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
             var rhlg = rigRow.AddComponent<HorizontalLayoutGroup>();
             rhlg.spacing = 6f;
@@ -624,13 +688,105 @@ namespace FastMenu
                 }
             });
 
+            var diagBtn = FastMenuWidgets.CreateButton(diagBody, _font, "ПРОВЕРКА СИСТЕМ (ДИАГНОСТИКА В ЛОГ)", 12.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, RunSystemDiagnostics);
+            diagBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+
+            var undressDiagBtn = FastMenuWidgets.CreateButton(diagBody, _font, "ТЕСТ СНЯТИЯ ЭКИПИРОВКИ (В ЛОГ)", 12.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, RunUndressDiagnostics);
+            undressDiagBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 28f;
+
+            AddSectionHeader(diagBody, "ЗАПИСЬ НОВЫХ ТОЧЕК В РЕЙДЕ");
+            var ptsRow = FastMenuWidgets.CreateRect("DevRaidPointsRow", diagBody, Vector2.zero, Vector2.one, Color.clear);
+            ptsRow.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var phlg = ptsRow.AddComponent<HorizontalLayoutGroup>();
+            phlg.spacing = 6f;
+            phlg.childControlWidth = true;
+            phlg.childControlHeight = true;
+            phlg.childForceExpandWidth = true;
+
+            FastMenuWidgets.CreateButton(ptsRow.transform, _font, "Записать точку в рейде", 12f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, RecordRaidPoint);
+            FastMenuWidgets.CreateButton(ptsRow.transform, _font, "Очистить точки", 12f,
+                FastMenuWidgets.BtnDanger, Color.white, ClearRecordedRaidPoints);
+
+            // --- БЫСТРЫЙ ТЕСТ (ВКЛАДКА 2 — СРЕДНЯЯ) ---
+            AddSectionHeader(quickTestBody, "АККАУНТ И АВТОТЕСТ МЕНЮ");
+            int nextTestNum = GetNextTestAccountNumber();
+            var accRow = FastMenuWidgets.CreateRect("DevQuickMenuRow", quickTestBody, Vector2.zero, Vector2.one, Color.clear);
+            accRow.AddComponent<LayoutElement>().preferredHeight = 32f;
+            var ahlg = accRow.AddComponent<HorizontalLayoutGroup>();
+            ahlg.spacing = 6f;
+            ahlg.childControlWidth = true;
+            ahlg.childControlHeight = true;
+            ahlg.childForceExpandWidth = true;
+
+            TextMeshProUGUI? accBtnTxt = null;
+            var accBtn = FastMenuWidgets.CreateButton(accRow.transform, _font,
+                $"Создать аккаунт Standard: TestPlayer_{nextTestNum}", 12f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, () =>
+                {
+                    _ = CreateTestStandardAccountAsync(txt =>
+                    {
+                        if (accBtnTxt != null) accBtnTxt.text = txt;
+                    });
+                });
+            accBtnTxt = accBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            FastMenuWidgets.CreateButton(accRow.transform, _font, "Автотест меню (до рейда)", 11.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
+                {
+                    _ = DevMenuAutotest.RunFullMenuAutotestAsync(SetStatus);
+                });
+            FastMenuWidgets.CreateButton(accRow.transform, _font, "Автотест после рейда", 11.5f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () =>
+                {
+                    _ = DevMenuAutotest.RunPostRaidAutotestAsync(SetStatus);
+                });
+
+            AddSectionHeader(quickTestBody, "ЭПИЦЕНТР: ТОЧКИ МАРШРУТА И ВЫХОДЫ");
+            var tpRow1 = FastMenuWidgets.CreateRect("DevTpRow1", quickTestBody, Vector2.zero, Vector2.one, Color.clear);
+            tpRow1.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var tp1Hlg = tpRow1.AddComponent<HorizontalLayoutGroup>();
+            tp1Hlg.spacing = 6f;
+            tp1Hlg.childControlWidth = true;
+            tp1Hlg.childControlHeight = true;
+            tp1Hlg.childForceExpandWidth = true;
+
+            FastMenuWidgets.CreateButton(tpRow1.transform, _font, "1. Труп с ключом", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige,
+                () => TeleportPlayer(new Vector3(-59.421f, 24.227f, 28.337f), -186.3f, "Труп с ключом"));
+            FastMenuWidgets.CreateButton(tpRow1.transform, _font, "2. Квестовая дверь", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige,
+                () => TeleportPlayer(new Vector3(-17.346f, 29.725f, 59.590f), 177.1f, "Квестовая дверь"));
+            FastMenuWidgets.CreateButton(tpRow1.transform, _font, "3. Медицина (FIR)", 12f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGreen, TeleportToNearestMedicalLoot);
+
+            var tpRow2 = FastMenuWidgets.CreateRect("DevTpRow2", quickTestBody, Vector2.zero, Vector2.one, Color.clear);
+            tpRow2.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var tp2Hlg = tpRow2.AddComponent<HorizontalLayoutGroup>();
+            tp2Hlg.spacing = 6f;
+            tp2Hlg.childControlWidth = true;
+            tp2Hlg.childControlHeight = true;
+            tp2Hlg.childForceExpandWidth = true;
+
+            FastMenuWidgets.CreateButton(tpRow2.transform, _font, "4. Выход: Такси", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                () => TeleportPlayer(new Vector3(-21.561f, 22.668f, 116.831f), 91.7f, "Выход у такси"));
+            FastMenuWidgets.CreateButton(tpRow2.transform, _font, "5. Выход: МЧС / Медпункт", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                () => TeleportPlayer(new Vector3(152.893f, 23.289f, -99.418f), -25.4f, "Выход МЧС"));
+            FastMenuWidgets.CreateButton(tpRow2.transform, _font, "6. К трупу с файером", 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                () => TeleportPlayer(new Vector3(214.665f, 16.068f, 38.515f), 255.7f, "Труп с файером"));
+
             // --- 4. ЗАДАЧИ ВЫБРАННОГО КВЕСТА ---
-            AddSectionHeader(body, "ЗАДАЧИ ВЫБРАННОГО КВЕСТА");
-            _questHeaderLbl = FastMenuWidgets.CreateText(body, _font, "Откройте раздел Квесты и выберите квест", 12f,
+            AddSectionHeader(cheatsBody, "ЗАДАЧИ ВЫБРАННОГО КВЕСТА");
+            _questHeaderLbl = FastMenuWidgets.CreateText(cheatsBody, _font, "Откройте раздел Квесты и выберите квест", 12f,
                 Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextDim);
             _questHeaderLbl.gameObject.AddComponent<LayoutElement>().preferredHeight = 22f;
 
-            var qContGo = FastMenuWidgets.CreateRect("DevQuestTasks", body, Vector2.zero, Vector2.one, Color.clear);
+            var qContGo = FastMenuWidgets.CreateRect("DevQuestTasks", cheatsBody, Vector2.zero, Vector2.one, Color.clear);
             _questTasksContainer = qContGo.GetComponent<RectTransform>();
             var qvlg = qContGo.AddComponent<VerticalLayoutGroup>();
             qvlg.spacing = 4f;
@@ -1435,6 +1591,385 @@ namespace FastMenu
             {
                 SetStatus("Ошибка выдачи денег: " + ex.Message);
             }
+        }
+
+        private void RunSystemDiagnostics()
+        {
+            var sb = new System.Text.StringBuilder();
+            var invCtrl = CustomDragState.InvController;
+            var sess = CustomDragState.EftSession;
+            sb.AppendLine("=== FASTMENU DIAGNOSTICS ===");
+            sb.AppendLine($"Loc: Mode={Loc.Mode}, IsRu={Loc.IsRu}, GameCulture={Loc.GameCulture}, TargetCulture={Loc.TargetCulture}");
+            sb.AppendLine($"InvController: {(invCtrl != null ? $"Locked={invCtrl.Locked}" : "null")}, SuppressCharRefresh={CustomDragState.SuppressCharRefresh}");
+            sb.AppendLine($"RigGridMode={FastMenuWidgets.GetRigGridLayoutModeName()} ({FastMenuWidgets.RigGridLayoutMode}), Gap={FastMenuWidgets.RigGridGapPx:0}px");
+
+            if (invCtrl?.Inventory?.Equipment != null)
+            {
+                foreach (var sl in invCtrl.Inventory.Equipment.AllSlots)
+                {
+                    if (sl == null) continue;
+                    string itemStr = sl.ContainedItem != null ? $"{sl.ContainedItem.LocalizedShortName()} ({sl.ContainedItem.Id})" : "empty";
+                    sb.AppendLine($"  Slot {sl.ID}: {itemStr}, Locked={sl.Locked}");
+                }
+            }
+
+            var testedTpls = new HashSet<string>();
+            var containers = new List<EFT.InventoryLogic.CompoundItem>();
+            if (invCtrl?.Inventory?.Equipment != null)
+            {
+                foreach (var it in invCtrl.Inventory.Equipment.GetAllItems())
+                    if (it is EFT.InventoryLogic.CompoundItem ci && ci.Grids != null && ci.Grids.Length > 1 && testedTpls.Add(ci.StringTemplateId))
+                        containers.Add(ci);
+            }
+            if (invCtrl?.Inventory?.Stash != null)
+            {
+                foreach (var it in invCtrl.Inventory.Stash.GetAllItems().Take(150))
+                    if (it is EFT.InventoryLogic.CompoundItem ci && ci.Grids != null && ci.Grids.Length > 1 && testedTpls.Add(ci.StringTemplateId))
+                        containers.Add(ci);
+            }
+
+            int okRigs = 0;
+            foreach (var ci in containers.Take(12))
+            {
+                var packed = FastMenuWidgets.PackContainerGrids(ci, 36f, 520f, 4f, out float pw, out float ph);
+                sb.AppendLine($"  Rig '{ci.LocalizedShortName()}' ({ci.StringTemplateId}): grids={ci.Grids.Length}, packed={packed.Count}, size={pw:0}x{ph:0}");
+                okRigs++;
+            }
+
+            string report = sb.ToString();
+            FastMenuPlugin.Log.LogInfo(report);
+            SetStatus($"Диагностика записана в LogOutput.log (слоты/разгрузки: {okRigs} проверено, Locked={invCtrl?.Locked})");
+        }
+
+        private const string TestAccPrefKey = "FastMenu_DevTestAccNum";
+        private static readonly string RoutePointsFilePath = System.IO.Path.Combine(@"D:\SPT\FastMenuMod", "test_route_points.txt");
+        private static int _recordedPointIndex;
+
+        private static int GetNextTestAccountNumber()
+        {
+            int num = Math.Max(1, PlayerPrefs.GetInt(TestAccPrefKey, 0) + 1);
+            try
+            {
+                string profDir = @"D:\SPT\SPT_Runtime\user\profiles";
+                if (System.IO.Directory.Exists(profDir))
+                {
+                    var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var f in System.IO.Directory.GetFiles(profDir, "*.json"))
+                    {
+                        try
+                        {
+                            string head = System.IO.File.ReadAllText(f);
+                            if (head.Length > 512) head = head.Substring(0, 512);
+                            var m = System.Text.RegularExpressions.Regex.Match(head, "\"username\"\\s*:\\s*\"([^\"]+)\"");
+                            if (m.Success) used.Add(m.Groups[1].Value);
+                        }
+                        catch { }
+                    }
+                    while (used.Contains($"TestPlayer_{num}"))
+                        num++;
+                }
+            }
+            catch { }
+            return num;
+        }
+
+        private static string GetSptBackendUrl()
+        {
+            try
+            {
+                foreach (var arg in Environment.GetCommandLineArgs())
+                {
+                    if (string.IsNullOrEmpty(arg)) continue;
+                    var m = System.Text.RegularExpressions.Regex.Match(arg, @"BackendUrl['""]?\s*:\s*['""]([^'""]+)['""]");
+                    if (m.Success) return m.Groups[1].Value.TrimEnd('/');
+                }
+            }
+            catch { }
+            return "https://127.0.0.1:6969";
+        }
+
+        private async System.Threading.Tasks.Task CreateTestStandardAccountAsync(Action<string> updateBtnLabel)
+        {
+            int num = GetNextTestAccountNumber();
+            string username = $"TestPlayer_{num}";
+            string backend = GetSptBackendUrl();
+            SetStatus($"Создание аккаунта {username} (Standard)...");
+
+            try
+            {
+                using var handler = new System.Net.Http.HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback = (_, _, _, _) => true
+                };
+                using var http = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+                string json = $"{{\"username\":\"{username}\",\"password\":\"\",\"edition\":\"Standard\"}}";
+                using var content = new System.Net.Http.StringContent(json, System.Text.Encoding.UTF8, "application/json");
+                var resp = await http.PostAsync($"{backend}/launcher/v2/register", content);
+                string body = await resp.Content.ReadAsStringAsync();
+
+                if (resp.IsSuccessStatusCode)
+                {
+                    PlayerPrefs.SetInt(TestAccPrefKey, num);
+                    PlayerPrefs.Save();
+                    int nextNum = GetNextTestAccountNumber();
+                    updateBtnLabel?.Invoke($"Создать аккаунт Standard: TestPlayer_{nextNum}");
+                    FastMenuPlugin.Log.LogInfo($"[DevTools] Created Standard account: {username}, resp={body}");
+                    SetStatus($"Аккаунт {username} (Standard) создан! Выберите его в SPT Launcher.");
+                }
+                else
+                {
+                    FastMenuPlugin.Log.LogWarning($"[DevTools] Register failed ({resp.StatusCode}): {body}");
+                    SetStatus($"Ошибка создания {username}: HTTP {(int)resp.StatusCode}");
+                }
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[DevTools] CreateTestStandardAccountAsync error: {ex}");
+                SetStatus($"Ошибка создания аккаунта: {ex.Message}");
+            }
+        }
+
+        private void RecordRaidPoint()
+        {
+            var p = DevPlayerHelper.GetLocalPlayer();
+            if (p == null)
+            {
+                SetStatus("Запись точек работает только в рейде.");
+                return;
+            }
+
+            _recordedPointIndex++;
+            Vector3 pos = p.Transform.position;
+            float yaw = p.MovementContext != null ? p.MovementContext.Rotation.x : p.Transform.eulerAngles.y;
+            string locId = !string.IsNullOrEmpty(p.Location) ? p.Location : "unknown";
+
+            string lookInfo = "";
+            try
+            {
+                var cam = Camera.main;
+                if (cam != null && Physics.Raycast(cam.transform.position, cam.transform.forward, out var hit, 6f))
+                {
+                    var door = hit.collider.GetComponentInParent<EFT.Interactive.Door>();
+                    var cont = hit.collider.GetComponentInParent<EFT.Interactive.LootableContainer>();
+                    var loot = hit.collider.GetComponentInParent<EFT.Interactive.LootItem>();
+                    var exfil = hit.collider.GetComponentInParent<EFT.Interactive.ExfiltrationPoint>();
+                    if (door != null)
+                        lookInfo = $" | Door: id={door.Id}, keyId={door.KeyId}, state={door.DoorState}";
+                    else if (cont != null)
+                        lookInfo = $" | Container: id={cont.Id}, tpl={cont.Template}";
+                    else if (loot != null)
+                        lookInfo = $" | Loot: name={loot.Name}, tpl={loot.TemplateId}";
+                    else if (exfil != null)
+                        lookInfo = $" | Exfil: {exfil.Settings?.Name}";
+                    else
+                        lookInfo = $" | Hit: {hit.collider.gameObject.name} ({hit.distance:F2}m)";
+                }
+            }
+            catch { }
+
+            string line = $"Point #{_recordedPointIndex} [{DateTime.Now:HH:mm:ss}] Map={locId} Pos=({pos.x:F3}, {pos.y:F3}, {pos.z:F3}) Yaw={yaw:F1}{lookInfo}";
+            FastMenuPlugin.Log.LogInfo($"[DevRoutePoint] {line}");
+            try
+            {
+                System.IO.File.AppendAllText(RoutePointsFilePath, line + Environment.NewLine, System.Text.Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"[DevRoutePoint] File write error: {ex.Message}");
+            }
+
+            SetStatus($"Точка #{_recordedPointIndex} записана ({pos.x:F1}, {pos.y:F1}, {pos.z:F1}){lookInfo}");
+        }
+
+        private void ClearRecordedRaidPoints()
+        {
+            _recordedPointIndex = 0;
+            try
+            {
+                if (System.IO.File.Exists(RoutePointsFilePath))
+                    System.IO.File.Delete(RoutePointsFilePath);
+            }
+            catch { }
+            SetStatus("Записанные точки маршрута очищены.");
+        }
+
+        private static int _medLootCycleIdx;
+
+        private void TeleportPlayer(Vector3 pos, float yaw, string label)
+        {
+            var p = DevPlayerHelper.GetLocalPlayer();
+            if (p == null)
+            {
+                SetStatus("Телепорт работает только в рейде.");
+                return;
+            }
+            try
+            {
+                p.Teleport(pos, false);
+                if (p.MovementContext != null)
+                    p.MovementContext.Rotation = new Vector2(yaw, 0f);
+                SetStatus($"Телепорт: {label} ({pos.x:F1}, {pos.y:F1}, {pos.z:F1})");
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"Ошибка телепорта: {ex.Message}");
+            }
+        }
+
+        private void TeleportToNearestMedicalLoot()
+        {
+            var p = DevPlayerHelper.GetLocalPlayer();
+            if (p == null)
+            {
+                SetStatus("Телепорт к медицине работает только в рейде.");
+                return;
+            }
+
+            var targets = new List<(Vector3 Pos, string Name, float Dist)>();
+            Vector3 pPos = p.Transform.position;
+
+            foreach (var li in Resources.FindObjectsOfTypeAll<EFT.Interactive.LootItem>())
+            {
+                if (li == null || !li.gameObject.scene.IsValid() || li.Item == null) continue;
+                if (li.Item is Meds)
+                    targets.Add((li.transform.position, li.Item.LocalizedShortName(), Vector3.Distance(pPos, li.transform.position)));
+            }
+
+            foreach (var lc in Resources.FindObjectsOfTypeAll<EFT.Interactive.LootableContainer>())
+            {
+                if (lc == null || !lc.gameObject.scene.IsValid() || lc.ItemOwner?.RootItem == null) continue;
+                var med = lc.ItemOwner.RootItem.GetAllItems().FirstOrDefault(it => it is Meds);
+                if (med != null)
+                    targets.Add((lc.transform.position, $"{med.LocalizedShortName()} (конт.)", Vector3.Distance(pPos, lc.transform.position)));
+            }
+
+            if (targets.Count == 0)
+            {
+                SetStatus("Не найдено медицины на карте.");
+                return;
+            }
+
+            targets.Sort((a, b) => a.Dist.CompareTo(b.Dist));
+            var pick = targets[_medLootCycleIdx % targets.Count];
+            _medLootCycleIdx++;
+            TeleportPlayer(pick.Pos + new Vector3(0f, 0.4f, -0.7f), 0f, $"Мед #{_medLootCycleIdx}: {pick.Name}");
+        }
+
+        private void TeleportToExfil(string label, params string[] namePatterns)
+        {
+            var p = DevPlayerHelper.GetLocalPlayer();
+            if (p == null)
+            {
+                SetStatus("Телепорт к выходу работает только в рейде.");
+                return;
+            }
+            var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
+            var points = gw?.ExfiltrationController?.ExfiltrationPoints;
+            if (points == null || points.Length == 0)
+            {
+                SetStatus("Точки выхода не найдены.");
+                return;
+            }
+
+            EFT.Interactive.ExfiltrationPoint? matched = null;
+            foreach (var pat in namePatterns)
+            {
+                matched = points.FirstOrDefault(ep =>
+                    ep?.Settings?.Name != null &&
+                    ep.Settings.Name.IndexOf(pat, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (matched != null) break;
+            }
+
+            if (matched == null)
+            {
+                string allNames = string.Join(", ", points.Where(e => e?.Settings?.Name != null).Select(e => e.Settings.Name));
+                FastMenuPlugin.Log.LogInfo($"[DevTools] Available exfils: {allNames}");
+                SetStatus($"Выход «{label}» не найден. Доступны: {allNames}");
+                return;
+            }
+
+            TeleportPlayer(matched.transform.position + Vector3.up * 0.5f, 0f, $"Выход {matched.Settings.Name}");
+        }
+
+        private void TeleportToFlareCorpseOrExfil()
+        {
+            var p = DevPlayerHelper.GetLocalPlayer();
+            if (p == null)
+            {
+                SetStatus("Телепорт к трупу с файером работает только в рейде.");
+                return;
+            }
+
+            // 1. Ищем труп/контейнер/лут с зелёным сигнальным патроном (RSP-30 Green: 62178be9d0050232da3485d9 / flare)
+            foreach (var lc in Resources.FindObjectsOfTypeAll<EFT.Interactive.LootableContainer>())
+            {
+                if (lc == null || !lc.gameObject.scene.IsValid() || lc.ItemOwner?.RootItem == null) continue;
+                bool hasFlare = lc.ItemOwner.RootItem.GetAllItems().Any(it =>
+                    it != null && (it.StringTemplateId == "62178be9d0050232da3485d9" ||
+                                   (it.Name != null && it.Name.IndexOf("flare", StringComparison.OrdinalIgnoreCase) >= 0)));
+                if (hasFlare)
+                {
+                    TeleportPlayer(lc.transform.position + new Vector3(0f, 0.5f, -0.8f), 0f, "Труп/контейнер с файером");
+                    return;
+                }
+            }
+            foreach (var li in Resources.FindObjectsOfTypeAll<EFT.Interactive.LootItem>())
+            {
+                if (li == null || !li.gameObject.scene.IsValid() || li.Item == null) continue;
+                if (li.Item.StringTemplateId == "62178be9d0050232da3485d9" ||
+                    (li.Item.Name != null && li.Item.Name.IndexOf("flare", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    TeleportPlayer(li.transform.position + new Vector3(0f, 0.5f, -0.8f), 0f, "Файер на земле/трупе");
+                    return;
+                }
+            }
+
+            SetStatus("Телепорт к трупу с файером: используйте точку 6.");
+        }
+
+        private void RunUndressDiagnostics()
+        {
+            var invCtrl = CustomDragState.InvController;
+            var equip = invCtrl?.Inventory?.Equipment;
+            var stashGrid = invCtrl?.Inventory?.Stash?.Grid;
+            if (invCtrl == null || equip == null || stashGrid == null)
+            {
+                SetStatus("Нет активного инвентаря/схрона.");
+                return;
+            }
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("=== UNDRESS DIAGNOSTICS ===");
+            sb.AppendLine($"IsActuallyInRaid={CustomDragState.IsActuallyInRaid}, IsRaidLoadingLocked={CustomDragState.IsRaidLoadingLocked}, InvLocked={invCtrl.Locked}, Suppress={CustomDragState.SuppressCharRefresh}");
+            sb.AppendLine($"DraggedItem={CustomDragState.DraggedItem?.LocalizedShortName() ?? "none"}, DraggedGroup={CustomDragState.DraggedGroup.Count}, IsScav={CustomDragState.IsScavSelected}");
+
+            int canMoveCount = 0;
+            int failCount = 0;
+            foreach (var sl in equip.AllSlots)
+            {
+                if (sl?.ContainedItem == null) continue;
+                var it = sl.ContainedItem;
+                bool ownerOk = it.Owner == invCtrl;
+                bool canQuick = CustomDragState.CanQuickOrGroupMoveItem(invCtrl, it);
+                bool hasSpace = stashGrid.TryFindLocationForItem(it, out var stashAddr);
+                string simStr = "no-space";
+                if (hasSpace && stashAddr != null)
+                {
+                    var sim = EFT.InventoryLogic.ItemManipulator.Move(it, stashAddr, invCtrl, true);
+                    simStr = sim.Succeeded ? "OK" : $"FAIL({sim.Error})";
+                    if (sim.Succeeded) canMoveCount++; else failCount++;
+                }
+                else
+                {
+                    failCount++;
+                }
+                sb.AppendLine($"  Slot {sl.ID}: {it.LocalizedShortName()} | ownerOk={ownerOk}, canQuick={canQuick}, locked={sl.Locked}, sim={simStr}");
+            }
+
+            string report = sb.ToString();
+            FastMenuPlugin.Log.LogInfo(report);
+            DevMenuAutotest.LogLiveEvent(report);
+            SetStatus($"Тест снятия: OK={canMoveCount}, FAIL={failCount} (см. LogOutput.log и autotest_log.txt)");
         }
     }
 }

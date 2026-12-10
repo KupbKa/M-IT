@@ -2315,20 +2315,10 @@ namespace FastMenu
         private void AddLanguageSection()
         {
             AddSectionHeader(Loc.T("ЯЗЫК ИНТЕРФЕЙСА / LANGUAGE", "INTERFACE LANGUAGE"));
-            string GetModeLabel(ModLanguageMode m) => m switch
-            {
-                ModLanguageMode.Auto => Loc.T($"Авто ({(Loc.IsGameRu ? "Русский" : "English")})", $"Auto ({(Loc.IsGameRu ? "Russian" : "English")})"),
-                ModLanguageMode.Ru => "Русский",
-                _ => "English"
-            };
+            string GetModeLabel(ModLanguageMode m) => m == ModLanguageMode.Ru ? "Русский" : "English";
             AddCycleRow(Loc.T("Язык мода", "Mod Language"), GetModeLabel(Loc.PendingMode), () =>
             {
-                Loc.PendingMode = Loc.PendingMode switch
-                {
-                    ModLanguageMode.Auto => ModLanguageMode.Ru,
-                    ModLanguageMode.Ru => ModLanguageMode.En,
-                    _ => ModLanguageMode.Auto
-                };
+                Loc.PendingMode = Loc.PendingMode == ModLanguageMode.Ru ? ModLanguageMode.En : ModLanguageMode.Ru;
                 _languageRestartPending = true;
                 RebuildList();
             });
@@ -2392,6 +2382,7 @@ namespace FastMenu
                     {
                         Screen.SetResolution(r.w, r.h, Screen.fullScreenMode);
                         if (resVal != null) resVal.text = $"{r.w} x {r.h}";
+                        FastMenuUI.NotifyDisplayLayoutChanged();
                     })))
                     .ToList();
                 resVal = AddDropdownRow(Loc.T("Разрешение экрана", "Screen Resolution"),
@@ -2411,6 +2402,7 @@ namespace FastMenu
                 {
                     Screen.SetResolution(Screen.width, Screen.height, m.Item1);
                     if (modeVal != null) modeVal.text = m.Item2;
+                    FastMenuUI.NotifyDisplayLayoutChanged();
                 }))).ToList());
 
             try
@@ -2434,6 +2426,7 @@ namespace FastMenu
                             cur.AspectRatio = (EFT.Settings.Graphics.AspectRatio)boxed;
                             dsSetting.Value = cur;
                             if (arVal != null) arVal.text = $"{p.X}:{p.Y}";
+                            FastMenuUI.NotifyDisplayLayoutChanged();
                         }))).ToList());
                 }
             }

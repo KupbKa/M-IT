@@ -20,7 +20,8 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.0.8";
+        public const string PluginVersion = "2.0.9";
+        internal const bool EnableDevTools = false;
 
         internal static ManualLogSource Log = null!;
         internal static ConfigEntry<bool> Enabled = null!;
@@ -35,7 +36,6 @@ namespace FastMenu
         internal static ConfigEntry<bool> EnableWeaponCustomizer = null!;
         internal static ConfigEntry<string> InRaidModdingMode = null!;
         internal static ConfigEntry<bool> EnableMemoryCleanupOptimization = null!;
-        internal static ConfigEntry<bool> EnablePencilMap = null!;
         internal static ConfigEntry<string> FloorVicinityMode = null!;
         internal static ConfigEntry<bool> FloorVicinityUseAttention = null!;
         internal static ConfigEntry<UnityEngine.KeyCode> FloorVicinityKey = null!;
@@ -79,9 +79,7 @@ namespace FastMenu
         {
             Instance = this;
             Log = Logger;
-#if false && !PUBLIC_RELEASE
-            ModTrace.Init();
-#endif
+            Loc.TryEftRaw("EXIT", out _);
 
             bool ru = Loc.IsRuAtStartup();
             string secGeneral = ru ? "Общие" : "General";
@@ -267,23 +265,13 @@ namespace FastMenu
                     new AcceptableValueList<string>(raidModdingModes))
             );
 
-            string secMap = ru ? "Карандашная карта" : "Field Pencil Map";
-            EnablePencilMap = Config.Bind(
-                secMap,
-                ru ? "Карандашная карта" : "Field Pencil Map",
-                true,
-                ru
-                    ? "Включает саморисующуюся карандашную карту в меню и в рейде (туман войны, контейнеры, лут на полу и закрытые двери, привязка к аккаунту)."
-                    : "Enables the procedural field pencil map in the menu and in raid (fog of war, containers, floor loot, and locked doors, saved per profile)."
-            );
-
             string[] floorModes = ru
                 ? new[] { "Окно «Рядом на полу»", "Иконки прямо на полу", "Выкл." }
                 : new[] { "Nearby Floor Window", "Icons Directly on Floor", "Off" };
             FloorVicinityMode = Config.Bind(
                 secRaid,
                 ru ? "Режим лута рядом на полу (Vicinity)" : "Nearby floor loot mode (Vicinity)",
-                floorModes[0],
+                floorModes[1],
                 new ConfigDescription(
                     ru
                         ? "Выбор отображения предметов на полу рядом с вами по клавише (по умолчанию H):\n" +
@@ -350,6 +338,16 @@ namespace FastMenu
 
         private void Update()
         {
+            if (EnableDevTools &&
+                (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt)) &&
+                (UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift)) &&
+                UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9))
+            {
+                DevToolsOverlay.Toggle();
+            }
+
+            DevPlayerHelper.TickPerFrame();
+
             if (ChosenUseMod == null && UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.O))
             {
                 float now = UnityEngine.Time.unscaledTime;
@@ -357,24 +355,6 @@ namespace FastMenu
                     VanillaDoubleTapO = true;
                 _lastOKeyTime = now;
             }
-
-#if !PUBLIC_RELEASE
-            bool alt = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftAlt) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightAlt);
-            bool shift = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftShift) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightShift);
-#if false
-            bool ctrl = UnityEngine.Input.GetKey(UnityEngine.KeyCode.LeftControl) || UnityEngine.Input.GetKey(UnityEngine.KeyCode.RightControl);
-            if (ctrl && shift && UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9))
-            {
-                ModTrace.DumpSnapshot();
-            }
-#endif
-            if (alt && shift && UnityEngine.Input.GetKeyDown(UnityEngine.KeyCode.F9))
-            {
-                DevToolsOverlay.Toggle();
-            }
-
-            DevPlayerHelper.TickPerFrame();
-#endif
         }
 
         private void OnDestroy()

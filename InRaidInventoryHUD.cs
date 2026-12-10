@@ -37,13 +37,15 @@ namespace FastMenu
         private CompoundItem? _lootItem;
         private TMP_FontAsset? _font;
         private bool _dirty;
+        private int _lastScreenW;
+        private int _lastScreenH;
+        private FullScreenMode _lastFullScreenMode;
+        private int _pendingLayoutRefreshFrames;
 
         private RectTransform _playerBodyRt = null!;
         private GameObject? _lootPanelGo;
         private Image? _groundDropImg;
         private CustomBoxSelectArea? _rootBoxSelect;
-        private GameObject? _inRaidMapWinGo;
-        private CustomPencilMapView? _inRaidMapView;
         private static bool _floorVicinityMode = PlayerPrefs.GetInt("FastMenu_InRaid_ShowFloorVicinity", 0) == 1;
         private static void SetFloorVicinityMode(bool on)
         {
@@ -280,7 +282,6 @@ namespace FastMenu
         }
 
         private static readonly HashSet<string> _rebuildingFloorLootIds = new();
-        internal static int Floor3DRebuildCount { get; private set; }
 
         public static void RefreshFloorItemVisuals(Item? rootItem)
         {
@@ -327,7 +328,6 @@ namespace FastMenu
                 try
                 {
                     gw.DestroyLoot(targetLi);
-                    Floor3DRebuildCount++;
                     var rebuilt = setupMethod.Invoke(gw, new object[] { rootItem, mp, pos, rot }) as EFT.Interactive.LootItem;
                     if (rebuilt != null)
                     {
@@ -488,8 +488,7 @@ namespace FastMenu
             _instance._lootItem = lootItem;
             _instance._enemyRigOpen = false;
             _instance._enemyBpOpen = false;
-            _instance._font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                              ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            _instance._font = FastMenuWidgets.GetTarkovFont();
 
             _instance._prevRefreshCb = CustomDragState.OnRefreshRequested;
             CustomDragState.OnRefreshRequested = () =>
@@ -992,7 +991,6 @@ namespace FastMenu
             if (_instance == null) return;
             _instance._floorSearchQueue.Clear();
             _instance._floorSearchElapsed = 0f;
-            PencilMapTracker.SaveIfDirty();
             LastClosedTime = Time.unscaledTime;
             LastClosedFrame = Time.frameCount;
             _instance.SaveSubWindowPositions();
@@ -1067,6 +1065,30 @@ namespace FastMenu
 
         private void Update()
         {
+            if (_lastScreenW == 0)
+            {
+                _lastScreenW = Screen.width;
+                _lastScreenH = Screen.height;
+                _lastFullScreenMode = Screen.fullScreenMode;
+            }
+            else if (Screen.width != _lastScreenW || Screen.height != _lastScreenH || Screen.fullScreenMode != _lastFullScreenMode)
+            {
+                _lastScreenW = Screen.width;
+                _lastScreenH = Screen.height;
+                _lastFullScreenMode = Screen.fullScreenMode;
+                _pendingLayoutRefreshFrames = 2;
+            }
+            if (_pendingLayoutRefreshFrames > 0)
+            {
+                _pendingLayoutRefreshFrames--;
+                if (_pendingLayoutRefreshFrames == 0)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    _dirty = true;
+                    CustomInspectWindow.RefreshAllOpen();
+                }
+            }
+
             var gw = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
             var mp = gw?.MainPlayer;
             if (mp == null || mp.HealthController == null || !mp.HealthController.IsAlive)
@@ -1137,8 +1159,13 @@ namespace FastMenu
                 }
             }
 
-            if (Input.GetKeyDown(KeyCode.F) && CustomDragState.HoveredItem != null)
-                FastMenuWidgets.ToggleMarkForSale(CustomDragState.HoveredItem.Id, CustomDragState.HoveredItem);
+            if (Input.GetKeyDown(KeyCode.F))
+            {
+                var esF = UnityEngine.EventSystems.EventSystem.current;
+                var selGoF = esF != null ? esF.currentSelectedGameObject : null;
+                if (selGoF == null || selGoF.GetComponent<TMP_InputField>() == null)
+                    FastMenuWidgets.HandleSellHotkeyF();
+            }
 
             var targetBindItem = CustomDragState.HoveredItem ?? CustomDragState.DraggedItem;
             var es = UnityEngine.EventSystems.EventSystem.current;
@@ -1494,7 +1521,6 @@ namespace FastMenu
                     child.name == "ItemTooltip" ||
                     child.name == "TransitTransferWindow" ||
                     child.name == "ItemContextMenu" ||
-                    child.name == "InRaidPencilMapWindow" ||
                     child.name.StartsWith("Fullscreen3D_", StringComparison.Ordinal) ||
                     child.name.StartsWith("FullscreenChar3D_", StringComparison.Ordinal))
                 {
@@ -2317,45 +2343,7 @@ namespace FastMenu
                 sumTxt.raycastTarget = false;
                 _liveSummaryHpTxt = sumTxt;
 
-                bool showMapBtn = false;
-                bool showFloorBtn = FastMenuPlugin.GetFloorVicinityMode() != 0;
-                if (showMapBtn && showFloorBtn)
-                {
-                    var mapBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.Eft("MAP"), 12f,
-                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ToggleInRaidMapWindow);
-                    var mbrt = mapBtn.GetComponent<RectTransform>();
-                    mbrt.anchorMin = new Vector2(0f, 1f);
-                    mbrt.anchorMax = new Vector2(0f, 1f);
-                    mbrt.pivot = new Vector2(0f, 1f);
-                    mbrt.anchoredPosition = new Vector2(baseX + 224f, -173f);
-                    mbrt.sizeDelta = new Vector2(50f, 18f);
-
-                    var floorBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.Eft("Hideout/Customization/Floor/TabName"), 12f,
-                        _floorVicinityMode ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
-                        FastMenuWidgets.TextGold, () =>
-                        {
-                            SetFloorVicinityMode(!_floorVicinityMode);
-                            RebuildAll();
-                        });
-                    var fbrt = floorBtn.GetComponent<RectTransform>();
-                    fbrt.anchorMin = new Vector2(0f, 1f);
-                    fbrt.anchorMax = new Vector2(0f, 1f);
-                    fbrt.pivot = new Vector2(0f, 1f);
-                    fbrt.anchoredPosition = new Vector2(baseX + 276f, -173f);
-                    fbrt.sizeDelta = new Vector2(50f, 18f);
-                }
-                else if (showMapBtn)
-                {
-                    var mapBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.Eft("MAP"), 12f,
-                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ToggleInRaidMapWindow);
-                    var mbrt = mapBtn.GetComponent<RectTransform>();
-                    mbrt.anchorMin = new Vector2(0f, 1f);
-                    mbrt.anchorMax = new Vector2(0f, 1f);
-                    mbrt.pivot = new Vector2(0f, 1f);
-                    mbrt.anchoredPosition = new Vector2(baseX + 224f, -173f);
-                    mbrt.sizeDelta = new Vector2(102f, 18f);
-                }
-                else if (showFloorBtn)
+                if (FastMenuPlugin.GetFloorVicinityMode() != 0)
                 {
                     var floorBtn = FastMenuWidgets.CreateButton(parent, _font, Loc.Eft("Hideout/Customization/Floor/TabName"), 12f,
                         _floorVicinityMode ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
@@ -2419,38 +2407,6 @@ namespace FastMenu
                     CreateHpBar(parent, EBodyPart.LeftLeg, Loc.Eft("leftleg"), baseX + 224f, -266f);
                 }
             }
-        }
-
-        private void ToggleInRaidMapWindow()
-        {
-            if (_inRaidMapWinGo != null)
-            {
-                bool next = !_inRaidMapWinGo.activeSelf;
-                _inRaidMapWinGo.SetActive(next);
-                if (next)
-                {
-                    _inRaidMapWinGo.transform.SetAsLastSibling();
-                    _inRaidMapView?.Refresh();
-                }
-                return;
-            }
-
-            _inRaidMapWinGo = FastMenuWidgets.CreatePanel("InRaidPencilMapWindow", transform,
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Color(0.05f, 0.055f, 0.06f, 0.98f), FastMenuWidgets.BorderOlive);
-            var wrt = _inRaidMapWinGo.GetComponent<RectTransform>();
-            wrt.sizeDelta = new Vector2(780f, 600f);
-            wrt.anchoredPosition = Vector2.zero;
-
-            var drag = _inRaidMapWinGo.AddComponent<DevToolsDragBar>();
-            drag.TargetWindow = wrt;
-
-            _inRaidMapView = _inRaidMapWinGo.AddComponent<CustomPencilMapView>();
-            _inRaidMapView.Init(transform, _font, inRaidMode: true, onClose: () =>
-            {
-                if (_inRaidMapWinGo != null) _inRaidMapWinGo.SetActive(false);
-            });
-            _inRaidMapWinGo.transform.SetAsLastSibling();
         }
 
         private static bool HasLineOfSightToLootItem(GameWorld gw, Player mp, EFT.Interactive.LootItem li)
@@ -2598,7 +2554,7 @@ namespace FastMenu
                 bool reachable = IsFloorItemReachableFromCamera(mp, li!);
                 _activeFloorReachable[li!.Item.Id] = reachable;
 
-                bool playerDropped = PencilMapTracker.IsPlayerDroppedItem(li.Item) || li.LastOwner != null;
+                bool playerDropped = li.LastOwner != null;
                 bool immediate = !FastMenuPlugin.FloorVicinityUseAttention.Value || playerDropped || _revealedFloorItemIds.Contains(li.Item.Id);
                 if (immediate) _revealedFloorItemIds.Add(li.Item.Id);
                 nearby.Add((li.Item, immediate, reachable, dSq, li.transform.position + Vector3.up * 0.08f));
@@ -2916,7 +2872,7 @@ namespace FastMenu
                 float hydCur = _healthController.Hydration.Current;
                 float enCur = _healthController.Energy.Current;
                 float wKg = _invController?.Inventory?.TotalWeight ?? 0f;
-                _liveSummaryHpTxt.text = $"<color=#7CC850>{commonHp.Current:0}/{commonHp.Maximum:0}</color>   <color=#58A8D8>{hydCur:0}</color>   <color=#E0B848>{enCur:0}</color>\n<color=#9E9888>{wKg:0.0} кг</color>";
+                _liveSummaryHpTxt.text = $"<color=#7CC850>{commonHp.Current:0}/{commonHp.Maximum:0}</color>   <color=#58A8D8>{hydCur:0}</color>   <color=#E0B848>{enCur:0}</color>\n<color=#9E9888>{wKg:0.0} {Loc.T("кг", "kg")}</color>";
             }
             bool refreshEffects = Time.unscaledTime >= _nextHpEffectRefreshAt;
             if (refreshEffects)
@@ -3107,10 +3063,11 @@ namespace FastMenu
                 if (dragged == null) return;
                 if (slot.ContainedItem == null)
                 {
-                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
+                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress(), skipRefresh: true))
                     {
                         FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
                         RebuildAll();
+                        _dirty = false;
                     }
                 }
                 else if (slot.ContainedItem != dragged && dragged.CurrentAddress != null)
@@ -3118,20 +3075,10 @@ namespace FastMenu
                     var existing = slot.ContainedItem;
                     if (!slot.Filters.CheckItemFilter(dragged))
                     {
-                        if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                        if (CustomDragState.TryDropOnOccupiedSlotContent(_invController, existing, dragged))
                         {
-                            CustomDragState.InvalidateItemIcon(existing);
                             RebuildAll();
-                            return;
-                        }
-                        if (existing is CompoundItem slotSub)
-                        {
-                            var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
-                            if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
-                            {
-                                CustomDragState.InvalidateItemIcon(existing);
-                                RebuildAll();
-                            }
+                            _dirty = false;
                         }
                         return;
                     }
@@ -3225,13 +3172,19 @@ namespace FastMenu
                     }
                 if (slot.ContainedItem == null)
                 {
-                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
+                    if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress(), skipRefresh: true))
+                    {
                         RebuildAll();
+                        _dirty = false;
+                    }
                 }
                 else if (dragged is Magazine && slot.ContainedItem is Weapon)
                 {
                     if (CustomDragState.TryDropOnItem(_invController, dragged, slot.ContainedItem))
+                    {
                         RebuildAll();
+                        _dirty = false;
+                    }
                 }
                 else if (!slot.CanAccept(dragged))
                 {
@@ -3252,20 +3205,10 @@ namespace FastMenu
                     var existing = slot.ContainedItem;
                     if (!slot.Filters.CheckItemFilter(dragged))
                     {
-                        if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                        if (CustomDragState.TryDropOnOccupiedSlotContent(_invController, existing, dragged))
                         {
-                            CustomDragState.InvalidateItemIcon(existing);
                             RebuildAll();
-                            return;
-                        }
-                        if (existing is CompoundItem slotSub)
-                        {
-                            var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
-                            if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
-                            {
-                                CustomDragState.InvalidateItemIcon(existing);
-                                RebuildAll();
-                            }
+                            _dirty = false;
                         }
                         return;
                     }
@@ -3275,6 +3218,7 @@ namespace FastMenu
                         CustomDragState.EndDrag();
                         _ = _invController.TryRunNetworkTransaction(swapRes, null);
                         RebuildAll();
+                        _dirty = false;
                     }
                     else
                     {
@@ -4142,9 +4086,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            _font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>()
-                .FirstOrDefault(f => f != null && f.name.IndexOf("Bender", StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? TMP_Settings.defaultFontAsset;
+            _font = FastMenuWidgets.GetTarkovFont();
             if (_font != null && _font.material != null)
             {
                 _outlinedMat = new Material(_font.material);
@@ -4796,7 +4738,7 @@ namespace FastMenu
             title.raycastTarget = false;
             title.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-            string qDesc = !Loc.MatchesGameCulture && !string.IsNullOrEmpty(q.Id) && Loc.TryEftRaw($"{q.Id} description", out var dLoc)
+            string qDesc = !string.IsNullOrEmpty(q.Id) && Loc.TryEftRaw($"{q.Id} description", out var dLoc)
                 ? dLoc
                 : (q.Description ?? "");
             if (!string.IsNullOrEmpty(qDesc))
@@ -4971,8 +4913,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                       ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            var font = FastMenuWidgets.GetTarkovFont();
             _panelGo = FastMenuWidgets.CreateRect("ExfilPromptPanel", transform,
                 new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f), Color.clear);
             _panelGo.GetComponent<Image>().raycastTarget = false;
@@ -5086,7 +5027,9 @@ namespace FastMenu
             if (_activeCarPoint != null && Time.time < _carEndTime && _activePoint != _activeCarPoint)
             {
                 _panelGo.SetActive(true);
-                string carName = (_activeCarPoint.Settings?.Name ?? _activeCarPoint.Description ?? Loc.T("ТАКСИ", "CAR")).Localized();
+                string carName = !string.IsNullOrEmpty(_activeCarPoint.Settings?.Name)
+                    ? Loc.Eft(_activeCarPoint.Settings.Name)
+                    : (!string.IsNullOrEmpty(_activeCarPoint.Description) ? Loc.Eft(_activeCarPoint.Description) : Loc.Eft("CAR"));
                 float remCar = Math.Max(0f, _carEndTime - Time.time);
                 _mainText.text = Loc.T($"ТАКСИ УЕДЕТ ЧЕРЕЗ ({carName}): {remCar:0.0} сек", $"CAR DEPARTING IN ({carName}): {remCar:0.0}s");
                 _mainText.color = new Color(0.95f, 0.30f, 0.28f, 1f);
@@ -5236,8 +5179,7 @@ namespace FastMenu
             if (_transitGrid == null || _activeTransitPoint == null || _activePlayer == null) return;
 
             var invCtrl = _activePlayer.InventoryController;
-            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                       ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            var font = FastMenuWidgets.GetTarkovFont();
 
             float cell = _transitCell;
             int cols = Math.Max(1, _transitGrid.GridWidth);
@@ -5643,7 +5585,6 @@ namespace FastMenu
             }
 
             InRaidMinimalHud.EnsureAndTick(mainPlayer);
-            PencilMapTracker.Tick(gw, mainPlayer);
 
             if (!InRaidInventoryHUD.IsOpen &&
                 FastMenuPlugin.GetFloorVicinityMode() != 0 &&
@@ -6326,8 +6267,7 @@ namespace FastMenu
 
         private void BuildHUD()
         {
-            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                       ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            var font = FastMenuWidgets.GetTarkovFont();
             _hudBarGo = FastMenuWidgets.CreatePanel("MagLoadProgressPanel", transform,
                 Vector2.zero, Vector2.zero,
                 new Color(0.04f, 0.045f, 0.055f, 0.92f), FastMenuWidgets.BorderOlive);
@@ -6967,8 +6907,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                       ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            var font = FastMenuWidgets.GetTarkovFont();
             _hudFont = font;
 
             BuildLimbHealthHud(font);
@@ -7526,16 +7465,6 @@ namespace FastMenu
                 RaidMagAmmoKnowledge.EnsureRaidSnapshot(mp.InventoryController);
                 InRaidInventoryHUD.TickExternalMagazineCheck(Time.unscaledDeltaTime);
             }
-#if !PUBLIC_RELEASE
-            if (CustomDragState.IsActuallyInRaid && mp != null &&
-                Input.GetKeyDown(KeyCode.F10) &&
-                (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
-                (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
-                !FastMenuSelfTest.IsRunning)
-            {
-                FastMenuSelfTest.TriggerRaidTest(this, mp);
-            }
-#endif
             bool isRu = Loc.IsRu;
             if (_lastIsRu != isRu)
             {
@@ -7831,8 +7760,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            var font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                       ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            var font = FastMenuWidgets.GetTarkovFont();
             _font = font;
 
             _rootGo = FastMenuWidgets.CreateRect("PauseRoot", transform, Vector2.zero, Vector2.one, Color.clear);
@@ -8117,8 +8045,7 @@ namespace FastMenu
             var scaler = go.GetComponent<CanvasScaler>();
             FastMenuWidgets.ApplyAdaptiveCanvasScale(scaler);
             _instance = go.AddComponent<InRaidGrenadeSelectorHUD>();
-            _instance._font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                              ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            _instance._font = FastMenuWidgets.GetTarkovFont();
             _instance.BuildUI();
         }
 
@@ -8318,8 +8245,7 @@ namespace FastMenu
             var scaler = go.GetComponent<CanvasScaler>();
             FastMenuWidgets.ApplyAdaptiveCanvasScale(scaler);
             _instance = go.AddComponent<InRaidMagSelectorHUD>();
-            _instance._font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault(f => f != null && f.name.Contains("Bender"))
-                              ?? Resources.FindObjectsOfTypeAll<TMP_FontAsset>().FirstOrDefault();
+            _instance._font = FastMenuWidgets.GetTarkovFont();
             _instance.BuildUI();
         }
 
@@ -8590,9 +8516,7 @@ namespace FastMenu
 
         private void BuildUI()
         {
-            _font = Resources.FindObjectsOfTypeAll<TMP_FontAsset>()
-                .FirstOrDefault(f => f != null && f.name.IndexOf("Bender", StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? TMP_Settings.defaultFontAsset;
+            _font = FastMenuWidgets.GetTarkovFont();
             if (_font != null && _font.material != null)
             {
                 _outlinedMat = new Material(_font.material);

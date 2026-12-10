@@ -75,6 +75,7 @@ namespace FastMenu
 
         public void Init(QuestController? questController, EFT.Trading.ITradingSession? tradingSession, TMP_FontAsset? font)
         {
+            ActiveInstance = this;
             _questController = questController;
             _tradingSession = tradingSession;
             _font = font;
@@ -2072,6 +2073,37 @@ namespace FastMenu
                 CustomDragState.SuppressCharRefresh = false;
                 _isCompletingAll = false;
             }
+        }
+
+        internal QuestController? DevGetQuestController() => _questController;
+        internal void DevSelectQuest(Quest q) => SelectQuest(q);
+        internal System.Threading.Tasks.Task DevHandoverDraggedAsync() => TryHandoverDraggedItemAsync();
+        internal async System.Threading.Tasks.Task<bool> DevFinishQuestAsync(Quest q)
+        {
+            if (_questController == null || q == null) return false;
+            var res = await _questController.FinishQuest(q, true);
+            Refresh(true);
+            return res.Succeeded;
+        }
+
+        internal async System.Threading.Tasks.Task<int> DevAcceptAllAvailableQuestsAsync()
+        {
+            if (_questController?.Quests == null) return 0;
+            int accepted = 0;
+            var toAccept = _questController.Quests
+                .Where(q => q != null && q.QuestStatus == EQuestStatus.AvailableForStart)
+                .ToList();
+            foreach (var q in toAccept)
+            {
+                try
+                {
+                    var res = await _questController.AcceptQuest(q, true);
+                    if (res.Succeed) accepted++;
+                }
+                catch { }
+            }
+            Refresh();
+            return accepted;
         }
     }
 

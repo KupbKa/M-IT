@@ -598,14 +598,15 @@ namespace FastMenu
                         var it = kv.Key;
                         if (it == null || it.StringTemplateId != tplId) continue;
                         if (!MatchesQualityFilters(it)) continue;
+                        string trName = Loc.TraderName(tr);
                         if (!it.UnlimitedCount && it.StackObjectsCount < maxNeed)
                         {
-                            blockedReasons.Add(Loc.T($"{tr.LocalizedName}: нет в наличии", $"{tr.LocalizedName}: out of stock"));
+                            blockedReasons.Add(Loc.T($"{trName}: нет в наличии", $"{trName}: out of stock"));
                             continue;
                         }
                         if (it.BuyRestrictionMax > 0 && it.BuyRestrictionCurrent + maxNeed > it.BuyRestrictionMax)
                         {
-                            blockedReasons.Add(Loc.T($"{tr.LocalizedName}: лимит ({it.BuyRestrictionCurrent}/{it.BuyRestrictionMax})", $"{tr.LocalizedName}: limit ({it.BuyRestrictionCurrent}/{it.BuyRestrictionMax})"));
+                            blockedReasons.Add(Loc.T($"{trName}: лимит ({it.BuyRestrictionCurrent}/{it.BuyRestrictionMax})", $"{trName}: limit ({it.BuyRestrictionCurrent}/{it.BuyRestrictionMax})"));
                             continue;
                         }
                         if (!isFence)
@@ -613,7 +614,7 @@ namespace FastMenu
                             int reqLl = assort.LoyalLevelItems != null && assort.LoyalLevelItems.TryGetValue(it.Id, out var lvl) ? lvl : 1;
                             if (reqLl > tr.LoyaltyLevel)
                             {
-                                blockedReasons.Add(Loc.T($"Нужен {tr.LocalizedName} УР.{reqLl}", $"Requires {tr.LocalizedName} LL{reqLl}"));
+                                blockedReasons.Add(Loc.T($"Нужен {trName} УР.{reqLl}", $"Requires {trName} LL{reqLl}"));
                                 continue;
                             }
                         }
@@ -651,7 +652,7 @@ namespace FastMenu
                             SortRubPrice = sortRub,
                             PriceSuffix = suffix,
                             Trader = tr,
-                            SellerLabel = tr.LocalizedName
+                            SellerLabel = Loc.TraderName(tr)
                         };
                         marketOffers.Add(cand);
                         if (IsBetterMarketOffer(cand, cheapestMarket))
@@ -1383,6 +1384,19 @@ namespace FastMenu
             return (true, await task);
         }
 
+        internal static async Task<bool> DevExecuteActiveAsync()
+        {
+            for (int i = 0; i < 60 && _active == null; i++)
+                await Task.Delay(100);
+            var win = _active;
+            if (win == null) return false;
+            for (int i = 0; i < 120 && win != null && win._isBusy; i++)
+                await Task.Delay(100);
+            if (win == null) return false;
+            await win.ExecuteExchangeAsync(false);
+            return true;
+        }
+
         private async Task ExecuteExchangeAsync(bool allowSkipMissing = false)
         {
             if (_isBusy) return;
@@ -1441,6 +1455,98 @@ namespace FastMenu
             try
             {
                 FastMenuPlugin.Log.LogInfo($"[FastMenu] ExecuteExchangeAsync started: {_entries.Count} slots for '{_title}' (skip={allowSkipMissing})");
+                // Batch purchase all selected Ragfair-only entries in one packet (with up to 3 re-search retries)
+                var preBoughtBatchCounts = new Dictionary<int, int>();
+                if (CustomDragState.EftSession?.RagFair != null)
+                {
+                    var rfPending = new List<NeededEntry>();
+                    foreach (var e in _entries)
+                    {
+                        if (_selectedBySlot.TryGetValue(e.SlotIndex, out var s) &&
+                            s != null && !s.IsDisabled && !s.IsStash && s.Trader == null && s.RagfairOffer != null)
+                        {
+                            rfPending.Add(e);
+                        }
+                    }
+
+                    if (rfPending.Count > 0)
+                    {
+                        var remainingBySlot = new Dictionary<int, int>();
+                        var curOffersBySlot = new Dictionary<int, EFT.UI.Ragfair.Offer>();
+                        foreach (var e in rfPending)
+                        {
+                            remainingBySlot[e.SlotIndex] = e.NeedCount;
+                            curOffersBySlot[e.SlotIndex] = _selectedBySlot[e.SlotIndex]!.RagfairOffer!;
+                        }
+
+                        var rfApi = CustomDragState.EftSession.RagFair;
+                        SetBusyProgress(true, 0.20f, Loc.T("Пакетная покупка на барахолке...", "Batch buying on Flea Market..."));
+                        var batch = new EFT.CommoditiesToPurchase();
+                        var batchSlots = new List<(NeededEntry Entry, EFT.UI.Ragfair.Offer Offer, int Take)>();
+                        var reservedMoneyIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var e in rfPending)
+                        {
+                            if (!remainingBySlot.TryGetValue(e.SlotIndex, out int need) || need <= 0) continue;
+                            if (!curOffersBySlot.TryGetValue(e.SlotIndex, out var off) || off == null) continue;
+                            int take = Math.Min(need, off.CurrentItemCount);
+                            if (take <= 0) continue;
+                            var refs = await CustomDragState.BuildExactRagfairRefsAsync(_invController, off, take);
+                            if (refs == null || refs.Count == 0) continue;
+                            bool conflictsMoney = false;
+                            foreach (var rf in refs)
+                            {
+                                if (reservedMoneyIds.Contains(rf.Id)) { conflictsMoney = true; break; }
+                            }
+                            if (conflictsMoney) continue;
+                            foreach (var rf in refs)
+                                reservedMoneyIds.Add(rf.Id);
+                            batch.Add(new EFT.CommodityToPurchase(off, take, refs));
+                            batchSlots.Add((e, off, take));
+                        }
+                        if (batch.Count > 0)
+                        {
+                            var beforeBatch = new HashSet<string>(stash.GetAllItems().Where(i => i != null).Select(i => i.Id));
+                            FastMenuPlugin.Log.LogInfo($"[FastMenu] Batch RagFair.Purchase({batch.Count} offers)...");
+                            var rBatch = await rfApi.Purchase(batch);
+                            if (this == null || gameObject == null) return;
+                            FastMenuPlugin.Log.LogInfo($"[FastMenu] Batch RagFair.Purchase result: succeed={rBatch.Succeed}, err={rBatch.Error}");
+
+                            if (rBatch.Succeed)
+                            {
+                                var newItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !beforeBatch.Contains(i.Id)).ToList();
+                                foreach (var (e, off, take) in batchSlots)
+                                {
+                                    if (!resultByTpl.TryGetValue(e.TemplateId, out var rl))
+                                    {
+                                        rl = new List<Item>();
+                                        resultByTpl[e.TemplateId] = rl;
+                                    }
+                                    foreach (var ni in newItems.Where(x => x.StringTemplateId == e.TemplateId))
+                                    {
+                                        if (!rl.Any(x => x.Id == ni.Id)) rl.Add(ni);
+                                    }
+                                    int rem = remainingBySlot[e.SlotIndex] - take;
+                                    if (rem <= 0)
+                                    {
+                                        remainingBySlot.Remove(e.SlotIndex);
+                                        preBoughtBatchCounts[e.SlotIndex] = e.NeedCount;
+                                    }
+                                    else
+                                    {
+                                        remainingBySlot[e.SlotIndex] = rem;
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                CustomDragState.PurgeDeadPaymentStackFromError(rBatch.Error, _invController);
+                                foreach (var (_, off, _) in batchSlots)
+                                    _failedOfferIds.Add(off.Id);
+                            }
+                        }
+                    }
+                }
+
                 int processedSlots = 0;
                 int totalSlots = Math.Max(1, _entries.Count);
                 foreach (var entry in _entries)
@@ -1449,6 +1555,8 @@ namespace FastMenu
                     float slotPct = 0.85f * (processedSlots - 1) / totalSlots;
                     SetBusyProgress(true, Math.Max(0.02f, slotPct), Loc.T($"Покупка и подготовка: {processedSlots}/{totalSlots} ({Mathf.RoundToInt(slotPct * 100f)}%)", $"Buying & preparing: {processedSlots}/{totalSlots} ({Mathf.RoundToInt(slotPct * 100f)}%)"));
                     string tplId = entry.TemplateId;
+                    if (preBoughtBatchCounts.ContainsKey(entry.SlotIndex))
+                        continue;
                     if (!_selectedBySlot.TryGetValue(entry.SlotIndex, out var sel) || sel == null || sel.IsDisabled)
                     {
                         if (allowSkipMissing) continue;
@@ -1520,10 +1628,6 @@ namespace FastMenu
                                     continue;
                                 }
 
-                                await WithTimeoutAsync(CustomDragState.WaitPendingTransactionsAsync(), 5000);
-                                if (CustomDragState.EftSession != null)
-                                    await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
-
                                 assort.SelectItem(curVar.Item);
                                 assort.CurrentQuantity = take;
                                 var stashItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash)).ToList();
@@ -1533,41 +1637,18 @@ namespace FastMenu
                                     break;
                                 }
                                 var before = new HashSet<string>(stash.GetAllItems().Where(i => i != null).Select(i => i.Id));
-                                var (pOk, res) = await WithTimeoutAsync(assort.Purchase(), 15000);
-                                if (!pOk)
-                                {
-                                    lastReason = $"{curVar.SellerLabel}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
-                                    if (curVar.Item != null) _failedOfferIds.Add(curVar.Item.Id);
-                                    curVar = null;
-                                    continue;
-                                }
-                                if (res.Failed && res.Error != null &&
-                                    (res.Error.IndexOf("transaction is in progress", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                     res.Error.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0))
-                                {
-                                    await System.Threading.Tasks.Task.Delay(350);
-                                    await WithTimeoutAsync(CustomDragState.WaitPendingTransactionsAsync(), 5000);
-                                    if (CustomDragState.EftSession != null)
-                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
-                                    stashItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash)).ToList();
-                                    CustomDragState.PrepareTraderRequisites(assort, stashItems);
-                                    var (pOk2, res2) = await WithTimeoutAsync(assort.Purchase(), 15000);
-                                    if (!pOk2)
-                                    {
-                                        lastReason = $"{curVar.SellerLabel}: {Loc.T("Таймаут ответа сервера", "Server response timeout")}";
-                                        if (curVar.Item != null) _failedOfferIds.Add(curVar.Item.Id);
-                                        curVar = null;
-                                        continue;
-                                    }
-                                    res = res2;
-                                }
+                                var res = await assort.Purchase();
                                 if (this == null || gameObject == null) return;
                                 if (res.Succeed)
                                 {
-                                    if (CustomDragState.EftSession != null)
-                                        await WithTimeoutAsync(CustomDragState.EftSession.FlushOperationQueue(), 5000);
-                                    if (this == null || gameObject == null) return;
-                                    resList.AddRange(stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !before.Contains(i.Id)));
+                                    var addedItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !before.Contains(i.Id)).ToList();
+                                    if (addedItems.Count == 0 && CustomDragState.EftSession != null)
+                                    {
+                                        await CustomDragState.EftSession.FlushOperationQueue();
+                                        if (this == null || gameObject == null) return;
+                                        addedItems = stash.GetAllItems().Where(i => i != null && !ReferenceEquals(i, stash) && !before.Contains(i.Id)).ToList();
+                                    }
+                                    resList.AddRange(addedItems);
                                     remaining -= take;
                                     if (remaining > 0)
                                     {

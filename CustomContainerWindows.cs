@@ -1181,15 +1181,10 @@ namespace FastMenu
                                 if (ReferenceEquals(dragged, existing) || dragged.CurrentAddress == null) return;
                                 if (!capturedSlot.Filters.CheckItemFilter(dragged))
                                 {
-                                    if (existing is CompoundItem slotSub)
+                                    if (CustomDragState.TryDropOnOccupiedSlotContent(_invController, existing, dragged))
                                     {
-                                        var nestedTarget = TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
-                                        if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
-                                        {
-                                            InvalidateItemAndParents(capturedSlot.ParentItem);
-                                            RefreshAllOpen();
-                                            CustomDragState.OnRefreshRequested?.Invoke();
-                                        }
+                                        InvalidateItemAndParents(capturedSlot.ParentItem);
+                                        Refresh();
                                     }
                                     return;
                                 }
@@ -1202,12 +1197,11 @@ namespace FastMenu
                                     var floorSrcRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(dragged) : null;
                                     var floorDstRoot = CustomDragState.IsActuallyInRaid ? InRaidInventoryHUD.FindRootFloorItem(capturedSlot.ParentItem) : null;
                                     CustomDragState.EndDrag();
-                                    _ = _invController.TryRunNetworkTransaction(swapRes, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                                    _ = _invController.TryRunNetworkTransaction(swapRes, null);
                                     InvalidateItemAndParents(capturedSlot.ParentItem);
                                     if (bpSlotSwap) FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
                                     if (floorSrcRoot != null) InRaidInventoryHUD.RefreshFloorItemVisuals(floorSrcRoot);
                                     if (floorDstRoot != null && floorDstRoot != floorSrcRoot) InRaidInventoryHUD.RefreshFloorItemVisuals(floorDstRoot);
-                                    Refresh();
                                     CustomDragState.OnRefreshRequested?.Invoke();
                                 }
                                 return;
@@ -1422,7 +1416,6 @@ namespace FastMenu
                     if (CustomDragState.TryDropOnItem(_invController, dragged, capturedTarget))
                     {
                         Refresh();
-                        CustomDragState.OnRefreshRequested?.Invoke();
                     }
                     else
                     {
@@ -1631,24 +1624,11 @@ namespace FastMenu
                         if (ReferenceEquals(dragged, existing) || dragged.CurrentAddress == null) return;
                         if (!slot.Filters.CheckItemFilter(dragged))
                         {
-                            if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                            if (CustomDragState.TryDropOnOccupiedSlotContent(_invController, existing, dragged))
                             {
                                 InvalidateItemAndParents(existing);
                                 FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
-                                RefreshAllOpen();
-                                CustomDragState.OnRefreshRequested?.Invoke();
-                                return;
-                            }
-                            if (existing is CompoundItem slotSub)
-                            {
-                                var nestedTarget = TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
-                                if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
-                                {
-                                    InvalidateItemAndParents(existing);
-                                    FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
-                                    RefreshAllOpen();
-                                    CustomDragState.OnRefreshRequested?.Invoke();
-                                }
+                                Refresh();
                             }
                             return;
                         }
@@ -1656,9 +1636,8 @@ namespace FastMenu
                         if (swapRes.Succeeded)
                         {
                             CustomDragState.EndDrag();
-                            _ = _invController.TryRunNetworkTransaction(swapRes, _ => CustomDragState.OnRefreshRequested?.Invoke());
+                            _ = _invController.TryRunNetworkTransaction(swapRes, null);
                             FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
-                            Refresh();
                             CustomDragState.OnRefreshRequested?.Invoke();
                         }
                         return;
@@ -1668,7 +1647,6 @@ namespace FastMenu
                     {
                         FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
                         Refresh();
-                        CustomDragState.OnRefreshRequested?.Invoke();
                     }
                 };
             }

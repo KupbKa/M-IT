@@ -221,7 +221,7 @@ namespace FastMenu
                     EBodyPartColliderType.RightThigh or EBodyPartColliderType.RightCalf => Loc.Eft("Right leg", "Правая нога", "Right leg"),
                     _ => stats.Aggressor.ColliderType.ToString()
                 };
-                string agName = Loc.IsRu ? stats.Aggressor.Name : Transliteration.Transliterate(stats.Aggressor.Name);
+                string agName = Loc.IsRu ? stats.Aggressor.Name : Loc.TransliterateToLatin(stats.Aggressor.Name);
                 killedBy = $"{agName}{wp} — {hitPart}";
             }
 
@@ -242,7 +242,7 @@ namespace FastMenu
                         sumVictimDist += v.Distance;
                         victimDistCnt++;
                     }
-                    string vName = Loc.IsRu ? (v.Name ?? "") : Transliteration.Transliterate(v.Name ?? "");
+                    string vName = Loc.IsRu ? (v.Name ?? "") : Loc.TransliterateToLatin(v.Name ?? "");
                     vLines.Add($"{v.Time:mm\\:ss} • {vName} • {Loc.Eft("LVLKILLLIST")} {v.Level} • {v.Role} • {wName} • {v.Distance:0} {Loc.Eft("arena/Leaderboard/m")} • {bPart}");
                 }
             }
@@ -845,7 +845,6 @@ namespace FastMenu
         private CustomHideoutView? _customHideoutView;
         private CustomMessagesView? _customMessagesView;
         private CustomSortingTableView? _customSortingTableView;
-        private CustomPencilMapView? _customMapView;
         private GameObject? _postRaidStatsHost;
         private Button? _exitNavBtn;
         private Action? _reinitNonSettingsViews;
@@ -1796,8 +1795,6 @@ namespace FastMenu
             if (CustomDragState.InvController != null)
                 CustomDragState.InvController.Locked = false;
             CustomDragState.EndDrag();
-            var prof = ui._menuOp != null ? AccessTools.Field(typeof(MainMenuShowOperation), "profile_0")?.GetValue(ui._menuOp) as Profile : null;
-            CustomCharacterView.SaveRaidLoadout(CustomDragState.InvController, prof);
 
             if (ui._loadingRoot != null) ui._loadingRoot.SetActive(false);
             if (ui._mainRoot != null) ui._mainRoot.SetActive(true);
@@ -1893,7 +1890,6 @@ namespace FastMenu
             _instance._raidCancelRequested = false;
             _instance._raidCancelling = false;
             _instance._fikaStartTriggeredThisRaid = false;
-            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             if (_instance._raidBannerGo != null) _instance._raidBannerGo.SetActive(false);
@@ -1944,6 +1940,9 @@ namespace FastMenu
                 _instance._customBuildsView?.OpenBuildFromOutside(weapon, title);
             }
         }
+
+        internal static void DevSwitchWorkspaceSection(string sectionName) => _instance?.ToggleWorkspaceSection(sectionName);
+        internal static void DevStartRaid() => _instance?.OnStartOrCancelRaidClicked();
 
         public static void OpenRagfairSearchByTemplate(string templateId)
         {
@@ -2011,7 +2010,6 @@ namespace FastMenu
             _instance._raidLoadingActive = false;
             _instance._raidCancelRequested = false;
             _instance._raidCancelling = false;
-            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             if (_instance._raidBannerGo != null) _instance._raidBannerGo.SetActive(false);
@@ -2160,7 +2158,6 @@ namespace FastMenu
 
         public static void ShowPostRaidMainMenu()
         {
-            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             UnlockAllSections();
             InRaidInventoryHUD.CleanupAllRaidOverlays();
@@ -2180,7 +2177,6 @@ namespace FastMenu
             CustomSettingsView.ApplySavedSettingsOnStartup();
             if (ui._loadingRoot != null) ui._loadingRoot.SetActive(false);
             ui._mainRoot.SetActive(true);
-            ui.CheckServerReconnectStatusAsync(CustomDragState.EftSession);
             ui.SetBackgroundLoading(true, Loc.T("ВЫГРУЗКА РЕЙДА...", "UNLOADING RAID..."));
 
             CustomMissingBuyWindow.CloseActive();
@@ -2342,7 +2338,6 @@ namespace FastMenu
             ui._isSelfReady = false;
             ui._autoStartingGroupRaid = false;
             try { ui._playersCtrl?.SetCurrentPlayerReadyStatus(false, null); } catch { }
-            PencilMapTracker.ResetForNewRaid();
             CustomDragState.IsRaidLoadingLocked = false;
             if (CustomDragState.InvController != null)
                 CustomDragState.InvController.Locked = false;
@@ -2496,9 +2491,58 @@ namespace FastMenu
 
         internal static bool EnableMenuProfiler;
         internal static string LastProfilerSummary = "";
+        private int _lastScreenW;
+        private int _lastScreenH;
+        private FullScreenMode _lastFullScreenMode;
+        private int _pendingLayoutRefreshFrames;
+
+        internal static void NotifyDisplayLayoutChanged()
+        {
+            if (_instance != null)
+                _instance._pendingLayoutRefreshFrames = 2;
+        }
+
+        private void RefreshActiveWorkspaceAfterDisplayChange()
+        {
+            Canvas.ForceUpdateCanvases();
+            _customStash?.Refresh();
+            foreach (var kv in _workspaceSections)
+            {
+                if (kv.Value != null && kv.Value.activeSelf && _sectionRefreshers.TryGetValue(kv.Key, out var refresher))
+                {
+                    refresher();
+                    break;
+                }
+            }
+            _customQuickSlots?.Refresh();
+            CustomInspectWindow.RefreshAllOpen();
+        }
 
         private void Update()
         {
+            if (!IsInFirstPersonHideout && !CustomDragState.IsActuallyInRaid && _mainRoot != null && _mainRoot.activeInHierarchy)
+            {
+                if (_lastScreenW == 0)
+                {
+                    _lastScreenW = Screen.width;
+                    _lastScreenH = Screen.height;
+                    _lastFullScreenMode = Screen.fullScreenMode;
+                }
+                else if (Screen.width != _lastScreenW || Screen.height != _lastScreenH || Screen.fullScreenMode != _lastFullScreenMode)
+                {
+                    _lastScreenW = Screen.width;
+                    _lastScreenH = Screen.height;
+                    _lastFullScreenMode = Screen.fullScreenMode;
+                    _pendingLayoutRefreshFrames = 2;
+                }
+                if (_pendingLayoutRefreshFrames > 0)
+                {
+                    _pendingLayoutRefreshFrames--;
+                    if (_pendingLayoutRefreshFrames == 0)
+                        RefreshActiveWorkspaceAfterDisplayChange();
+                }
+            }
+
             System.Diagnostics.Stopwatch? profSw = EnableMenuProfiler ? System.Diagnostics.Stopwatch.StartNew() : null;
             int gc0Before = EnableMenuProfiler ? GC.CollectionCount(0) : 0;
             int gc2Before = EnableMenuProfiler ? GC.CollectionCount(2) : 0;
@@ -2514,16 +2558,6 @@ namespace FastMenu
                 {
                     CommonUI.Instance.HideoutScreenOverlay.gameObject.SetActive(false);
                 }
-
-#if !PUBLIC_RELEASE
-                if (Input.GetKeyDown(KeyCode.F10) &&
-                    (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
-                    (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) &&
-                    !CustomSettingsView.IsListeningForKey && !FastMenuSelfTest.IsRunning)
-                {
-                    FastMenuSelfTest.TriggerMenuTest(this);
-                }
-#endif
 
                 if (Input.GetKeyDown(KeyCode.Escape) && !CustomSettingsView.IsListeningForKey)
                 {
@@ -2548,11 +2582,11 @@ namespace FastMenu
                 EFT.UI.PreloaderUI.Instance.MenuTaskBar.gameObject.SetActive(false);
             }
 
-            if (Input.GetKeyDown(KeyCode.F) && CustomDragState.HoveredItem != null)
+            if (Input.GetKeyDown(KeyCode.F))
             {
                 var sel = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
                 if (sel == null || sel.GetComponent<TMP_InputField>() == null)
-                    FastMenuWidgets.ToggleMarkForSale(CustomDragState.HoveredItem.Id, CustomDragState.HoveredItem);
+                    FastMenuWidgets.HandleSellHotkeyF();
             }
 
             if ((_mapDropdown != null && _mapDropdown.activeSelf ||
@@ -3054,21 +3088,36 @@ namespace FastMenu
 
         private void BindRealStashAndMoney()
         {
-            if (_menuOp == null || _stashArea == null) return;
-            var eftSession = AccessTools.Field(typeof(MainMenuShowOperation), "iEftSession")?.GetValue(_menuOp) as IEftSession;
-            var profile = AccessTools.Field(typeof(MainMenuShowOperation), "profile_0")?.GetValue(_menuOp) as Profile
-                ?? _menuOp.InventoryController?.Profile as Profile
+            if (_stashArea == null) return;
+            var eftSession = (_menuOp != null ? AccessTools.Field(typeof(MainMenuShowOperation), "iEftSession")?.GetValue(_menuOp) as IEftSession : null)
+                ?? CustomDragState.EftSession;
+            var profile = (_menuOp != null ? AccessTools.Field(typeof(MainMenuShowOperation), "profile_0")?.GetValue(_menuOp) as Profile : null)
+                ?? _menuOp?.InventoryController?.Profile as Profile
                 ?? eftSession?.Profile;
-            CustomDragState.AchievementsController = AccessTools.Field(typeof(MainMenuShowOperation), "achievementsController")?.GetValue(_menuOp) as EFT.Achievements.AchievementsController;
-            CustomDragState.PrestigeController = AccessTools.Field(typeof(MainMenuShowOperation), "_prestigeController")?.GetValue(_menuOp) as EFT.Prestige.PrestigeController;
-            var healthCtrl = _menuOp.HealthController;
-            if (healthCtrl == null && profile?.Health != null && _menuOp.InventoryController != null)
+            if (_menuOp != null)
             {
-                var createdHc = new EFT.HealthSystem.OfflineHealthController(profile.Health, _menuOp.InventoryController, profile.Skills, true);
-                AccessTools.Field(typeof(MainMenuShowOperation), "_healthController")?.SetValue(_menuOp, createdHc);
+                CustomDragState.AchievementsController = AccessTools.Field(typeof(MainMenuShowOperation), "achievementsController")?.GetValue(_menuOp) as EFT.Achievements.AchievementsController;
+                CustomDragState.PrestigeController = AccessTools.Field(typeof(MainMenuShowOperation), "_prestigeController")?.GetValue(_menuOp) as EFT.Prestige.PrestigeController;
+            }
+            var invCtrl = _menuOp?.InventoryController;
+            bool ownerMismatch = invCtrl != null &&
+                ((invCtrl.Inventory?.Equipment != null && invCtrl.Inventory.Equipment.Owner != invCtrl) ||
+                 (invCtrl.Inventory?.Stash != null && invCtrl.Inventory.Stash.Owner != invCtrl));
+            if ((invCtrl == null || invCtrl.Inventory?.Stash == null || ownerMismatch) && eftSession != null && profile != null)
+            {
+                invCtrl = new EFT.InventoryLogic.OfflineInventoryController(eftSession, profile, profile.Id);
+                FastMenuPlugin.Log.LogInfo($"[FastMenu] BindRealStashAndMoney: created fresh OfflineInventoryController for {profile.Id} (ownerMismatch={ownerMismatch})");
+            }
+            var healthCtrl = _menuOp?.HealthController;
+            if (healthCtrl == null && profile?.Health != null && invCtrl != null)
+            {
+                var createdHc = new EFT.HealthSystem.OfflineHealthController(profile.Health, invCtrl, profile.Skills, true);
+                if (_menuOp != null)
+                    AccessTools.Field(typeof(MainMenuShowOperation), "_healthController")?.SetValue(_menuOp, createdHc);
                 healthCtrl = createdHc;
             }
-            BindSessionAndProfile(eftSession, profile, _menuOp.InventoryController, healthCtrl, _menuOp.QuestController);
+            var qCtrl = _menuOp?.QuestController ?? CustomDragState.QuestController;
+            BindSessionAndProfile(eftSession, profile, invCtrl, healthCtrl, qCtrl);
         }
 
         private void BindSessionAndProfile(IEftSession? eftSession, Profile? profile, InventoryController? invController,
@@ -3081,6 +3130,7 @@ namespace FastMenu
                 var stash = invController?.Inventory?.Stash;
                 if (invController == null || stash == null) return;
                 CustomDragState.InvController = invController;
+                FastMenuPlugin.Log.LogInfo($"[FastMenu] BindSessionAndProfile: invCtrl={invController.GetType().Name}, eqOwner={invController.Inventory?.Equipment?.Owner?.GetType().Name}, stashOwner={invController.Inventory?.Stash?.Owner?.GetType().Name}");
                 if (eftSession != null) CustomDragState.EftSession = eftSession;
                 if (eftSession is EFT.Trading.ITradingSession ts)
                 {
@@ -3201,12 +3251,6 @@ namespace FastMenu
                     RegisterSection("СОРТ. СТОЛ", sortHost, () => _customSortingTableView.Refresh());
                     try { _customSortingTableView.Init(invController, transform, _tarkovFont); }
                     catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"SortingTableView Init: {ex.Message}"); }
-
-                    var mapHost = CreateRect("CustomPencilMapHost", _leftWorkspace.transform, Vector2.zero, Vector2.one, Color.clear);
-                    _customMapView = mapHost.AddComponent<CustomPencilMapView>();
-                    RegisterSection("КАРТА", mapHost, () => _customMapView.Refresh());
-                    try { _customMapView.Init(transform, _tarkovFont, inRaidMode: false); }
-                    catch (Exception ex) { FastMenuPlugin.Log.LogWarning($"PencilMapView Init: {ex.Message}"); }
 
                     _postRaidStatsHost = CreateRect("CustomPostRaidStatsHost", _leftWorkspace.transform, Vector2.zero, Vector2.one, Color.clear);
                     RegisterSection("СТАТИСТИКА РЕЙДА", _postRaidStatsHost, null);
@@ -3508,10 +3552,6 @@ namespace FastMenu
             _sortBlinkHover.CanvasRoot = transform;
             _sortBlinkHover.Font = _tarkovFont;
 
-            var mapNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("КАРТА"), 64f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("КАРТА"));
-            _navButtons["КАРТА"] = mapNavBtn;
-            mapNavBtn.gameObject.SetActive(false);
-
             var rightRow = CreateHorizontalRow("RightNav", topBar.transform, new Vector2(0.50f, 0f), new Vector2(1f, 1f), 4f);
             rightRow.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleRight;
 
@@ -3583,7 +3623,6 @@ namespace FastMenu
             "СООБЩЕНИЯ" => Loc.Eft("MESSAGES", "СООБЩЕНИЯ", "MESSAGES"),
             "НАСТРОЙКИ" => Loc.Eft("SETTINGS"),
             "СОРТ. СТОЛ" => Loc.Eft("UI/Inventory/SortTableButtonCaption"),
-            "КАРТА" => Loc.Eft("MAP"),
             _ => key
         };
 
@@ -3959,6 +3998,7 @@ namespace FastMenu
 
         private async void StartRaid()
         {
+            DevToolsOverlay.HideIfOpen();
             _raidCancelRequested = false;
             _raidCancelling = false;
             CustomInspectWindow.CloseEquippedWindows(CustomDragState.InvController);
@@ -4048,6 +4088,9 @@ namespace FastMenu
                         PlayerPrefs.SetInt("FastMenu_LastDateTime", raidSettings.SelectedDateTime == EDateTime.PAST ? 1 : 0);
                         PlayerPrefs.Save();
                     }
+
+                    if (!CustomDragState.IsScavSelected)
+                        CustomCharacterView.SaveRaidLoadout(CustomDragState.InvController, profile ?? CustomDragState.InvController?.Profile as Profile);
                 }
 
                 SetSectionLock("СОРТ. СТОЛ", true,

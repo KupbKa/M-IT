@@ -719,7 +719,8 @@ namespace FastMenu
             var stash = invController?.Inventory?.Stash;
             if (eq == null || item == null) return false;
             var cur = item;
-            while (cur != null)
+            int guard = 0;
+            while (cur != null && guard++ < 32)
             {
                 if (ReferenceEquals(cur, stash)) return false;
                 if (ReferenceEquals(cur, eq)) return true;
@@ -734,7 +735,8 @@ namespace FastMenu
             var stash = invController?.Inventory?.Stash;
             if (eq == null || addr == null) return false;
             var cur = addr.Container?.ParentItem;
-            while (cur != null)
+            int guard = 0;
+            while (cur != null && guard++ < 32)
             {
                 if (ReferenceEquals(cur, stash)) return false;
                 if (ReferenceEquals(cur, eq)) return true;
@@ -894,8 +896,11 @@ namespace FastMenu
             if (dragged.Owner != invController &&
                 !(IsActuallyInRaid && InRaidInventoryHUD.ActiveLootContainer != null &&
                   dragged.Owner == InRaidInventoryHUD.ActiveLootContainer.Owner) &&
-                !(IsActuallyInRaid && InRaidInventoryHUD.IsReachableFloorVicinityItem(dragged)))
+                !(IsActuallyInRaid && InRaidInventoryHUD.IsReachableFloorVicinityItem(dragged)) &&
+                !(!IsActuallyInRaid && (IsInEquipment(invController, dragged) ||
+                    (invController.Inventory?.Stash != null && dragged.IsChildOf(invController.Inventory.Stash)))))
             {
+                if (!simulate) DevMenuAutotest.LogLiveEvent($"TryMove blocked by Owner: {dragged.LocalizedShortName()}, owner={dragged.Owner?.GetType().Name}, invCtrl={invController?.GetType().Name}");
                 return false;
             }
             if (dragged.QuestItem && !IsActuallyInRaid)
@@ -911,7 +916,10 @@ namespace FastMenu
                     return false;
             }
             if (IsRaidLoadingLocked && (IsInEquipment(invController, dragged) || IsAddrInEquipment(invController, targetAddr)))
+            {
+                if (!simulate) DevMenuAutotest.LogLiveEvent($"TryMove blocked by IsRaidLoadingLocked: {dragged.LocalizedShortName()}");
                 return false;
+            }
             if (IsActuallyInRaid && dragged is Magazine && dragged.Parent?.Container is Slot pSlot &&
                 pSlot.ParentItem is Weapon pw && (pw.ReloadMode == Weapon.EReloadMode.InternalMagazine || pSlot.Locked))
                 return false;
@@ -948,11 +956,20 @@ namespace FastMenu
 
             bool srcInEquip = !IsActuallyInRaid && IsInEquipment(invController, dragged);
             bool dstInEquip = !IsActuallyInRaid && IsAddrInEquipment(invController, targetAddr);
+            bool traceEquip = !simulate && (srcInEquip || dstInEquip);
+            if (traceEquip)
+                DevMenuAutotest.LogFreezeTrace($"TryMove start: {dragged.LocalizedShortName()} srcEq={srcInEquip} dstEq={dstInEquip} dst={targetAddr?.Container?.ID}");
             bool bpWeaponSlotTouched = FastMenuWidgets.IsBackpackGunSlotModInstalled &&
                 (FastMenuWidgets.IsItemOrSlotInBackpackWeapon(dragged, dragged.Parent?.Container as Slot) ||
                  FastMenuWidgets.IsItemOrSlotInBackpackWeapon(targetAddr?.Container?.ParentItem, targetAddr?.Container as Slot));
             var res = ItemManipulator.Move(dragged, targetAddr, invController, true);
             if (simulate) return res.Succeeded;
+            if (traceEquip)
+                DevMenuAutotest.LogFreezeTrace($"TryMove Move result: ok={res.Succeeded} err={res.Error}");
+            if (!res.Succeeded)
+            {
+                DevMenuAutotest.LogLiveEvent($"TryMove Move FAILED: {dragged.LocalizedShortName()} -> {targetAddr?.Container?.ID}: {res.Error}");
+            }
             if (res.Succeeded)
             {
                 bool wasFloorItem = IsActuallyInRaid && InRaidInventoryHUD.IsKnownFloorVicinityItem(dragged);
@@ -961,7 +978,9 @@ namespace FastMenu
                 if (wasFloorItem) InRaidInventoryHUD.NotifyFloorItemPickedUp(dragged, force: true);
                 EndDrag();
                 InRaidMagLoader.NotifyInventoryAction();
+                if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove before TryRunNetworkTransaction");
                 var tx = invController.TryRunNetworkTransaction(res, wasFloorItem ? _ => InRaidInventoryHUD.MarkDirtyIfOpen() : null);
+                if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove after TryRunNetworkTransaction");
                 TrackPendingTransaction(tx);
                 FlushBackendAfterMoveAsync(tx);
                 OnItemMoved?.Invoke(dragged);
@@ -977,8 +996,10 @@ namespace FastMenu
                     {
                         if (srcInEquip && dstInEquip)
                         {
+                            if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove before OnEquipRefreshRequested");
                             OnEquipRefreshRequested?.Invoke();
                             CustomInspectWindow.RefreshAllOpen();
+                            if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove after OnEquipRefreshRequested");
                         }
                         else if (!srcInEquip && !dstInEquip)
                         {
@@ -987,9 +1008,11 @@ namespace FastMenu
                         }
                         else
                         {
+                            if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove before OnStash+OnEquipRefreshRequested");
                             OnStashRefreshRequested?.Invoke();
                             OnEquipRefreshRequested?.Invoke();
                             CustomInspectWindow.RefreshAllOpen();
+                            if (traceEquip) DevMenuAutotest.LogFreezeTrace("TryMove after OnStash+OnEquipRefreshRequested");
                         }
                     }
                     else
@@ -1099,6 +1122,26 @@ namespace FastMenu
             }
         }
 
+        public static bool TryDropOnOccupiedSlotContent(InventoryController? invController, Item? existing, Item? dragged)
+        {
+            if (invController == null || existing == null || dragged == null) return false;
+            if (TryDropOnItem(invController, dragged, existing))
+            {
+                InvalidateItemIcon(existing);
+                return true;
+            }
+            if (existing is CompoundItem slotSub)
+            {
+                var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, invController);
+                if (nestedTarget != null && TryMove(invController, dragged, nestedTarget.CreateItemAddress()))
+                {
+                    InvalidateItemIcon(existing);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static bool TryDropOnItem(InventoryController invController, Item dragged, Item targetItem)
         {
             if (dragged == null || targetItem == null || dragged == targetItem) return false;
@@ -1113,6 +1156,19 @@ namespace FastMenu
             }
             if (IsRaidLoadingLocked && (IsInEquipment(invController, dragged) || IsInEquipment(invController, targetItem)))
                 return false;
+
+            if (FastMenuWidgets.IsRepairMaxDurabilityModInstalled &&
+                FastMenuWidgets.TryRepairMaxDurability(invController, dragged, targetItem))
+            {
+                EndDrag();
+                InvalidateItemIcon(targetItem);
+                if (!IsInEquipment(invController, targetItem) && !IsInEquipment(invController, dragged) && OnStashRefreshRequested != null)
+                    OnStashRefreshRequested.Invoke();
+                else
+                    OnRefreshRequested?.Invoke();
+                CustomInspectWindow.RefreshAllOpen();
+                return true;
+            }
 
             // 0. Load ammo into magazine
             if (dragged is Ammo ammo && targetItem is Magazine mag)
@@ -1166,7 +1222,10 @@ namespace FastMenu
                             {
                                 EndDrag();
                                 _ = invController.TryRunNetworkTransaction(swapRes, null);
-                                OnRefreshRequested?.Invoke();
+                                if (!IsActuallyInRaid && !IsInEquipment(invController, newMag) && !IsInEquipment(invController, wep) && OnStashRefreshRequested != null)
+                                    OnStashRefreshRequested.Invoke();
+                                else
+                                    OnRefreshRequested?.Invoke();
                                 return true;
                             }
                         }
@@ -1257,8 +1316,11 @@ namespace FastMenu
             if (mergeRes.Succeeded)
             {
                 EndDrag();
-                _ = invController.TryRunNetworkTransaction(mergeRes, _ => OnRefreshRequested?.Invoke());
-                OnRefreshRequested?.Invoke();
+                _ = invController.TryRunNetworkTransaction(mergeRes, null);
+                if (!IsActuallyInRaid && !IsInEquipment(invController, dragged) && !IsInEquipment(invController, targetItem) && OnStashRefreshRequested != null)
+                    OnStashRefreshRequested.Invoke();
+                else
+                    OnRefreshRequested?.Invoke();
                 return true;
             }
 
@@ -1267,8 +1329,11 @@ namespace FastMenu
             if (txRes.Succeeded)
             {
                 EndDrag();
-                _ = invController.TryRunNetworkTransaction(txRes, _ => OnRefreshRequested?.Invoke());
-                OnRefreshRequested?.Invoke();
+                _ = invController.TryRunNetworkTransaction(txRes, null);
+                if (!IsActuallyInRaid && !IsInEquipment(invController, dragged) && !IsInEquipment(invController, targetItem) && OnStashRefreshRequested != null)
+                    OnStashRefreshRequested.Invoke();
+                else
+                    OnRefreshRequested?.Invoke();
                 return true;
             }
 
@@ -2202,7 +2267,11 @@ namespace FastMenu
 
         public static void QuickMove(InventoryController invController, Item item, bool allowGroup = true)
         {
-            if (!CanQuickOrGroupMoveItem(invController, item)) return;
+            if (!CanQuickOrGroupMoveItem(invController, item))
+            {
+                DevMenuAutotest.LogLiveEvent($"QuickMove blocked by CanQuickOrGroupMoveItem: {item?.LocalizedShortName()}, addr={item?.CurrentAddress != null}, IsRaidLock={IsRaidLoadingLocked}, InRaid={IsActuallyInRaid}");
+                return;
+            }
             EndDrag();
             IsSplitDrag = false;
 
@@ -2355,7 +2424,12 @@ namespace FastMenu
                 // Move from Character -> Stash
                 if (stash.Grid.TryFindLocationForItem(item, out var stashAddr))
                 {
-                    TryMove(invController, item, stashAddr);
+                    bool ok = TryMove(invController, item, stashAddr);
+                    DevMenuAutotest.LogLiveEvent($"QuickMove Char->Stash {item.LocalizedShortName()}: ok={ok}");
+                }
+                else
+                {
+                    DevMenuAutotest.LogLiveEvent($"QuickMove Char->Stash {item.LocalizedShortName()}: NO SPACE in stash!");
                 }
             }
         }
@@ -2651,10 +2725,10 @@ namespace FastMenu
             var stash = invController?.Inventory?.Stash;
             if (invController == null || stash?.Grid == null || offer?.Requirements == null) return null;
 
-            await WaitPendingTransactionsAsync();
+            await System.Threading.Tasks.Task.WhenAny(WaitPendingTransactionsAsync(), System.Threading.Tasks.Task.Delay(1200));
             if (EftSession != null)
             {
-                try { await EftSession.FlushOperationQueue(); } catch { }
+                try { await System.Threading.Tasks.Task.WhenAny(EftSession.FlushOperationQueue(), System.Threading.Tasks.Task.Delay(800)); } catch { }
             }
 
             int qty = Math.Max(1, quantity);
@@ -2952,6 +3026,10 @@ namespace FastMenu
 
         public void OnBeginDrag(PointerEventData eventData)
         {
+            if (IsCharacterView && !CustomDragState.IsActuallyInRaid && Item != null)
+                DevMenuAutotest.LogFreezeTrace($"Char OnBeginDrag: {Item.LocalizedShortName()} owner={Item.Owner?.GetType().Name} invCtrl={InvController?.GetType().Name}");
+            if (DevMenuAutotest.CaptureLiveLogs && Item != null)
+                DevMenuAutotest.LogLiveEvent($"OnBeginDrag: {Item.LocalizedShortName()}, btn={eventData.button}, IsChar={IsCharacterView}, Locked={InvController?.Locked}");
             if (eventData.button != PointerEventData.InputButton.Left || Item == null) return;
             if (FastMenuPlugin.EnableMultiSelectAndSwap.Value &&
                 (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)))
@@ -3012,6 +3090,10 @@ namespace FastMenu
                 !Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift) &&
                 !Input.GetKey(KeyCode.LeftAlt) && !Input.GetKey(KeyCode.RightAlt) &&
                 Vector2.Distance(eventData.pressPosition, eventData.position) < 12f;
+            if (IsCharacterView && !CustomDragState.IsActuallyInRaid && Item != null)
+                DevMenuAutotest.LogFreezeTrace($"Char OnEndDrag: {Item.LocalizedShortName()} tinyCtrl={wasTinyCtrlClick} tinyPlain={wasTinyPlainClick}");
+            if (DevMenuAutotest.CaptureLiveLogs && Item != null)
+                DevMenuAutotest.LogLiveEvent($"OnEndDrag: {Item.LocalizedShortName()}, dist={Vector2.Distance(eventData.pressPosition, eventData.position):F1}, enter={eventData.pointerEnter?.name ?? "null"}, tinyCtrl={wasTinyCtrlClick}, tinyPlain={wasTinyPlainClick}");
             CustomDragState.EndDrag();
             if (wasTinyCtrlClick && Item != null && InvController != null)
             {
@@ -3046,6 +3128,8 @@ namespace FastMenu
 
         public void OnPointerClick(PointerEventData eventData)
         {
+            if (DevMenuAutotest.CaptureLiveLogs && Item != null)
+                DevMenuAutotest.LogLiveEvent($"OnPointerClick: {Item.LocalizedShortName()}, btn={eventData.button}, dragging={eventData.dragging}, IsChar={IsCharacterView}, DraggedItem={CustomDragState.DraggedItem?.LocalizedShortName() ?? "none"}, Suppress={CustomDragState.SuppressCharRefresh}");
             if (Item == null || InvController == null || eventData.dragging || Time.frameCount == _suppressClickFrame) return;
 
             if (eventData.button == PointerEventData.InputButton.Middle)
@@ -3284,6 +3368,8 @@ namespace FastMenu
 
         public void OnDrop(PointerEventData eventData)
         {
+            if (DevMenuAutotest.CaptureLiveLogs)
+                DevMenuAutotest.LogLiveEvent($"OnDrop: zone={gameObject.name}, enter={eventData.pointerEnter?.name ?? "null"}, dragged={CustomDragState.DraggedItem?.LocalizedShortName() ?? "none"}");
             OnDropAction?.Invoke(eventData);
         }
     }
@@ -3681,6 +3767,7 @@ namespace FastMenu
         private readonly Dictionary<string, RectTransform> _tileById = new();
         private readonly Dictionary<string, StashTileMeta> _tileMetaById = new();
         private bool _wasSearchRefresh;
+        private float _lastCellSize;
         private readonly List<(Item Item, Outline? Outl)> _tileOutlines = new();
         private bool _refreshPending;
 
@@ -4006,10 +4093,12 @@ namespace FastMenu
             var gridBg = _gridContent.GetComponent<Image>();
             float cs = CellSize;
             CustomDragState.CurrentStashCellSize = cs;
+            bool cellChanged = Mathf.Abs(cs - _lastCellSize) > 0.25f;
+            _lastCellSize = cs;
             if (gridBg != null) gridBg.pixelsPerUnitMultiplier = 64f / cs;
             int maxRow = Math.Max(1, _stash.Grid.GridHeight);
 
-            if (!hasSearch && !_wasSearchRefresh && _tileById.Count > 0)
+            if (!hasSearch && !_wasSearchRefresh && !cellChanged && _tileById.Count > 0)
             {
                 _currentMaxRows = maxRow;
                 _gridContent.sizeDelta = new Vector2(Cols * cs, maxRow * cs);
@@ -4528,10 +4617,37 @@ namespace FastMenu
             int h = CustomDragState.DragRotation == ItemRotation.Horizontal ? sz.Y : sz.X;
 
             bool valid;
+            var dropCtrl = (!CustomDragState.IsActuallyInRaid && CustomDragState.InvController != null)
+                ? CustomDragState.InvController
+                : _invController;
             if (CustomDragState.DraggedItem != null)
             {
                 var addr = _stash.Grid.CreateItemAddress(new LocationInGrid(tx, ty, CustomDragState.DragRotation));
-                valid = CustomDragState.TryMove(_invController, dragged, addr, simulate: true);
+                valid = CustomDragState.TryMove(dropCtrl, dragged, addr, simulate: true);
+                if (!valid)
+                {
+                    bool free = _stash.Grid.HasFreeSpace(dragged, new LocationInGrid(tx, ty, CustomDragState.DragRotation));
+                    var sim = ItemManipulator.Move(dragged, addr, dropCtrl, true);
+                    string blocker = "";
+                    if (!free)
+                    {
+                        foreach (var kv in _stash.Grid.ItemCollection)
+                        {
+                            if (kv.Key == null || kv.Value == null) continue;
+                            var szB = kv.Key.CalculateCellSize();
+                            int bw = kv.Value.r == ItemRotation.Horizontal ? szB.X : szB.Y;
+                            int bh = kv.Value.r == ItemRotation.Horizontal ? szB.Y : szB.X;
+                            if (tx >= kv.Value.x && tx < kv.Value.x + bw && ty >= kv.Value.y && ty < kv.Value.y + bh)
+                            {
+                                blocker = $", blocker={kv.Key.LocalizedShortName()}({kv.Value.x},{kv.Value.y},{bw}x{bh})";
+                                break;
+                            }
+                        }
+                    }
+                    string msg = $"[DropPreview RED] item={dragged.LocalizedShortName()} cell=({tx},{ty}) free={free}, ownerMatch={dragged.Owner == _invController}, raidLock={CustomDragState.IsRaidLoadingLocked}, simOk={sim.Succeeded}, simErr={sim.Error}{blocker}";
+                    FastMenuPlugin.Log.LogWarning(msg);
+                    DevMenuAutotest.LogLiveEvent(msg);
+                }
             }
             else
             {
@@ -4752,9 +4868,14 @@ namespace FastMenu
             }
             var addr = _stash.Grid.CreateItemAddress(new LocationInGrid(targetX, targetY, CustomDragState.DragRotation));
 
+            var dropCtrl = (!CustomDragState.IsActuallyInRaid && CustomDragState.InvController != null)
+                ? CustomDragState.InvController
+                : _invController;
+            if (!CustomDragState.IsActuallyInRaid && CustomDragState.IsInEquipment(dropCtrl, dragged))
+                DevMenuAutotest.LogFreezeTrace($"TryDropAtPointer (from equip): {dragged.LocalizedShortName()} -> ({targetX},{targetY})");
             bool canInstantMove = string.IsNullOrEmpty(_searchQuery) && !CustomDragState.IsSplitDragFor(dragged) && _tileById.TryGetValue(dragged.Id, out var existingRt) && existingRt != null;
             if (canInstantMove) CustomDragState.SuppressCharRefresh = true;
-            bool moved = CustomDragState.TryMove(_invController, dragged, addr, simulate: false, skipRefresh: canInstantMove);
+            bool moved = CustomDragState.TryMove(dropCtrl, dragged, addr, simulate: false, skipRefresh: canInstantMove);
             CustomDragState.SuppressCharRefresh = false;
             if (moved && canInstantMove)
             {
@@ -4872,11 +4993,22 @@ namespace FastMenu
                 _prevImg.raycastTarget = false;
             }
 
+            var invCtrl = (!CustomDragState.IsActuallyInRaid && CustomDragState.InvController != null)
+                ? CustomDragState.InvController
+                : InvController;
             var sz = dragged.CalculateCellSize();
             int w = CustomDragState.DragRotation == ItemRotation.Horizontal ? sz.X : sz.Y;
             int h = CustomDragState.DragRotation == ItemRotation.Horizontal ? sz.Y : sz.X;
             var addr = Grid.CreateItemAddress(new LocationInGrid(tx, ty, CustomDragState.DragRotation));
-            bool valid = CustomDragState.TryMove(InvController, dragged, addr, simulate: true);
+            bool valid = CustomDragState.TryMove(invCtrl, dragged, addr, simulate: true);
+            if (!valid)
+            {
+                bool free = Grid.HasFreeSpace(dragged, new LocationInGrid(tx, ty, CustomDragState.DragRotation));
+                var sim = ItemManipulator.Move(dragged, addr, invCtrl, true);
+                string msg = $"[SubDropPreview RED] grid={Grid.ID} item={dragged.LocalizedShortName()} cell=({tx},{ty}) free={free}, ownerMatch={dragged.Owner == invCtrl}, raidLock={CustomDragState.IsRaidLoadingLocked}, simOk={sim.Succeeded}, simErr={sim.Error}";
+                FastMenuPlugin.Log.LogWarning(msg);
+                DevMenuAutotest.LogLiveEvent(msg);
+            }
 
             _prevRt.gameObject.SetActive(true);
             _prevRt.SetAsLastSibling();

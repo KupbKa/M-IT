@@ -133,7 +133,7 @@ namespace FastMenu
         }
 
         private readonly Dictionary<EquipmentSlot, Transform> _slotHosts = new();
-        private readonly Dictionary<EquipmentSlot, (string? ItemId, bool ReadOnly, bool Insured, string IconKey, string DurKey)> _renderedLeftSlotState = new();
+        private readonly Dictionary<EquipmentSlot, (string? ItemId, Item? ItemRef, InventoryController? InvCtrl, bool ReadOnly, bool Insured, string IconKey, string DurKey)> _renderedLeftSlotState = new();
         private readonly Dictionary<EquipmentSlot, Button> _swapBtns = new();
         private readonly Dictionary<EBodyPart, (Image Fill, TextMeshProUGUI Label)> _hpBars = new();
         private Transform? _effectsStripHost;
@@ -143,8 +143,11 @@ namespace FastMenu
         private bool _dirty;
         private bool _refreshPending;
 
+        public static CustomCharacterView? ActiveInstance { get; private set; }
+
         public void Init(InventoryController invController, OfflineHealthController? healthController, Profile? profile, Transform canvasRoot, TMP_FontAsset? font)
         {
+            ActiveInstance = this;
             _invController = invController;
             _healthController = healthController;
             _profile = profile;
@@ -168,6 +171,7 @@ namespace FastMenu
             CustomDragState.OnRepairItemsRequested = roots => RepairItemsListAsync(GetSelectedRepairer(), roots, prioritizeStashKits: CustomDragState.UseRepairKits);
             _subViews?.Rebind(invController, profile);
             if (_gearBoxSelect != null) _gearBoxSelect.InvController = invController;
+            _renderedLeftSlotState.Clear();
             SubscribeController(invController);
             Refresh();
         }
@@ -321,7 +325,7 @@ namespace FastMenu
             mbrt.offsetMax = Vector2.zero;
 
             var quickGearBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("БЫСТРЫЙ СБОР", "QUICK EQUIP"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, QuickAssembleBestLoadoutAsync);
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => _ = QuickAssembleBestLoadoutAsync());
             _pmcActionButtons.Add(quickGearBtn.gameObject);
             var qgrt = quickGearBtn.GetComponent<RectTransform>();
             qgrt.anchorMin = new Vector2(0.295f, 0.05f);
@@ -384,7 +388,7 @@ namespace FastMenu
             iart.offsetMax = Vector2.zero;
 
             var unloadBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("СБРОСИТЬ В СХРОН", "DUMP TO STASH"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, UnloadContainersToStashAsync);
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => _ = UnloadContainersToStashAsync());
             _pmcActionButtons.Add(unloadBtn.gameObject);
             var ubrt = unloadBtn.GetComponent<RectTransform>();
             ubrt.anchorMin = new Vector2(0.909f, 0.05f);
@@ -751,7 +755,10 @@ namespace FastMenu
             }
         }
 
-        private async void UnloadContainersToStashAsync()
+        internal System.Threading.Tasks.Task DevDumpContainersToStashAsync() => UnloadContainersToStashAsync();
+        internal System.Threading.Tasks.Task DevQuickEquipAsync() => QuickAssembleBestLoadoutAsync();
+
+        private async System.Threading.Tasks.Task UnloadContainersToStashAsync()
         {
             var stash = _invController?.Inventory?.Stash;
             var equip = _invController?.Inventory?.Equipment;
@@ -1266,7 +1273,8 @@ namespace FastMenu
             {
                 var kits = _invController?.Inventory?.Stash?.GetAllItems()
                     .OfType<EFT.InventoryLogic.RepairKit>()
-                    .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
+                    .Where(k => k != null && !FastMenuWidgets.IsRepairMaxDurabilityKit(k) &&
+                                (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
                     .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
                 float weaponKitRes = kits
                     .Where(k => k.RepairStrategyTypes != null &&
@@ -1297,7 +1305,8 @@ namespace FastMenu
             var reps = GetRepairers();
             var kits = _invController?.Inventory?.Stash?.GetAllItems()
                 .OfType<EFT.InventoryLogic.RepairKit>()
-                .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
+                .Where(k => k != null && !FastMenuWidgets.IsRepairMaxDurabilityKit(k) &&
+                            (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
                 .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
             if (reps.Count == 0 && kits.Count == 0) return;
 
@@ -1927,7 +1936,9 @@ namespace FastMenu
                     {
                         var matchingKits = _invController?.Inventory?.Stash?.GetAllItems()
                             .OfType<EFT.InventoryLogic.RepairKit>()
-                            .Where(k => k != null && k.Parent?.Container != null && k.CanRepair(it) &&
+                            .Where(k => k != null && k.Parent?.Container != null &&
+                                        !FastMenuWidgets.IsRepairMaxDurabilityKit(k) &&
+                                        k.CanRepair(it) &&
                                         (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f)
                             .OrderBy(k => k.GetItemComponent<RepairKitComponent>()?.Resource ?? float.MaxValue)
                             .ToList() ?? new List<EFT.InventoryLogic.RepairKit>();
@@ -2282,7 +2293,8 @@ namespace FastMenu
             var rcWarn = CustomDragState.EftSession?.RepairController;
             var allKitsWarn = CustomDragState.UseRepairKits
                 ? (_invController?.Inventory?.Stash?.GetAllItems().OfType<EFT.InventoryLogic.RepairKit>()
-                    .Where(k => k != null && (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f).ToList()
+                    .Where(k => k != null && !FastMenuWidgets.IsRepairMaxDurabilityKit(k) &&
+                                (k.GetItemComponent<RepairKitComponent>()?.Resource ?? 0f) > 0.05f).ToList()
                    ?? new List<EFT.InventoryLogic.RepairKit>())
                 : null;
 
@@ -2681,7 +2693,7 @@ namespace FastMenu
             }
         }
 
-        private async void QuickAssembleBestLoadoutAsync()
+        private async System.Threading.Tasks.Task QuickAssembleBestLoadoutAsync()
         {
             if (_isLoadoutBusy || CustomDragState.IsRaidLoadingLocked) return;
             var equip = _invController?.Inventory?.Equipment;
@@ -6021,6 +6033,8 @@ namespace FastMenu
                 if (host.childCount > 0 &&
                     _renderedLeftSlotState.TryGetValue(kv.Key, out var prevSlotState) &&
                     prevSlotState.ItemId == item?.Id &&
+                    ReferenceEquals(prevSlotState.ItemRef, item) &&
+                    ReferenceEquals(prevSlotState.InvCtrl, _invController) &&
                     prevSlotState.ReadOnly == ro &&
                     prevSlotState.Insured == insured &&
                     prevSlotState.IconKey == iconKey &&
@@ -6031,7 +6045,7 @@ namespace FastMenu
                 for (int i = host.childCount - 1; i >= 0; i--)
                     Destroy(host.GetChild(i).gameObject);
 
-                _renderedLeftSlotState[kv.Key] = (item?.Id, ro, insured, iconKey, durKey);
+                _renderedLeftSlotState[kv.Key] = (item?.Id, item, _invController, ro, insured, iconKey, durKey);
                 if (item != null)
                 {
                     SpawnSlotItem(host, item, ro);
@@ -6230,22 +6244,10 @@ namespace FastMenu
                                 var existing = capturedBpSlot.ContainedItem;
                                 if (!capturedBpSlot.Filters.CheckItemFilter(dragged))
                                 {
-                                    if (CustomDragState.TryDropOnItem(_invController, dragged, existing))
+                                    if (CustomDragState.TryDropOnOccupiedSlotContent(_invController, existing, dragged))
                                     {
-                                        CustomDragState.InvalidateItemIcon(existing);
                                         FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
                                         Refresh();
-                                        return;
-                                    }
-                                    if (existing is CompoundItem slotSub)
-                                    {
-                                        var nestedTarget = CustomInspectWindow.TryFindAcceptingSlotRecursive(slotSub, dragged, _invController);
-                                        if (nestedTarget != null && CustomDragState.TryMove(_invController, dragged, nestedTarget.CreateItemAddress()))
-                                        {
-                                            CustomDragState.InvalidateItemIcon(existing);
-                                            FastMenuWidgets.NotifyBackpackGunSlot3DChanged();
-                                            Refresh();
-                                        }
                                     }
                                     return;
                                 }
@@ -6489,8 +6491,11 @@ namespace FastMenu
                 RectTransform? existingRt = null;
                 bool sameGrid = !isSplit && subTiles.TryGetValue(dragged.Id, out existingRt) && existingRt != null;
 
+                var subCtrl = (!CustomDragState.IsActuallyInRaid && CustomDragState.InvController != null)
+                    ? CustomDragState.InvController
+                    : _invController;
                 if (fromEquip) CustomDragState.SuppressCharRefresh = true;
-                bool ok = CustomDragState.TryMove(_invController, dragged, addr, simulate: false, skipRefresh: fromEquip || isSplit);
+                bool ok = CustomDragState.TryMove(subCtrl, dragged, addr, simulate: false, skipRefresh: true);
                 CustomDragState.SuppressCharRefresh = false;
 
                 if (ok)
@@ -6502,6 +6507,9 @@ namespace FastMenu
                             var cg = srcRt.GetComponent<CanvasGroup>();
                             if (cg != null) { cg.alpha = 1f; cg.blocksRaycasts = true; }
                         }
+                        Refresh();
+                        if (!fromEquip) CustomDragState.OnStashRefreshRequested?.Invoke();
+                        CustomInspectWindow.RefreshAllOpen();
                     }
                     else if (sameGrid && existingRt != null)
                     {
@@ -6520,8 +6528,8 @@ namespace FastMenu
                     else
                     {
                         Refresh();
-                        if (!fromEquip) CustomDragState.OnRefreshRequested?.Invoke();
-                        else CustomInspectWindow.RefreshAllOpen();
+                        if (!fromEquip) CustomDragState.OnStashRefreshRequested?.Invoke();
+                        CustomInspectWindow.RefreshAllOpen();
                     }
                 }
             }
@@ -6840,7 +6848,6 @@ namespace FastMenu
         private TextMeshProUGUI? _toggle3dTxt;
         private bool _showChar3D = true;
         private string _lastChar3DSignature = "";
-        internal static int Char3DRebuildCount { get; private set; }
 
         private void LoadChar3DPreference(string? profileId)
         {
@@ -6981,11 +6988,16 @@ namespace FastMenu
             if (!force && sig == _lastChar3DSignature) return;
             _lastChar3DSignature = sig;
 
+            DevMenuAutotest.LogFreezeTrace($"Char3D rebuild start: children={_char3dPanel.transform.childCount}");
             for (int i = _char3dPanel.transform.childCount - 1; i >= 0; i--)
-                Destroy(_char3dPanel.transform.GetChild(i).gameObject);
+            {
+                var child = _char3dPanel.transform.GetChild(i).gameObject;
+                child.GetComponent<CharPreview3DRotator>()?.DisposeImmediate();
+                DestroyImmediate(child);
+            }
 
-            Char3DRebuildCount++;
             FastMenuWidgetsHelper.CreateCharacter3DPreview(_char3dPanel.transform, activeProfile, activeInvCtrl, _font);
+            DevMenuAutotest.LogFreezeTrace("Char3D rebuild end");
         }
 
         private void UpdateStats()

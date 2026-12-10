@@ -467,7 +467,6 @@ namespace FastMenu
                 if (CustomDragState.TryDropOnItem(_invController, dragged, capturedTarget))
                 {
                     Refresh();
-                    CustomDragState.OnRefreshRequested?.Invoke();
                 }
                 else
                 {

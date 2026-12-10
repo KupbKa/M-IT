@@ -1047,7 +1047,7 @@ namespace FastMenu
             iconImg.raycastTarget = false;
             CustomDragState.BindItemIcon(iconImg, item);
 
-            FastMenuWidgets.CreateText(iconBox.transform, _font, item.LocalizedName(), 12f,
+            FastMenuWidgets.CreateText(iconBox.transform, _font, Loc.ItemName(item), 12f,
                 new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.18f),
                 TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
