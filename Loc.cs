@@ -98,6 +98,41 @@ namespace FastMenu
         public static bool MatchesGameCulture =>
             (IsRu && IsGameRu) || (!IsRu && GameCulture.StartsWith("en", StringComparison.OrdinalIgnoreCase));
 
+        public static void SyncGameLanguage(bool applyNow = true, bool saveSetting = true, ModLanguageMode? overrideMode = null)
+        {
+            try
+            {
+                var mode = overrideMode ?? Mode;
+                string target = mode == ModLanguageMode.Ru ? "ru" : "en";
+
+                var sm = Comfort.Common.Singleton<EFT.Settings.SettingsManager>.Instance;
+                var langSetting = sm?.Game?.Settings?.Language;
+                if (langSetting != null && !string.Equals(langSetting.Value, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    langSetting.Value = target;
+                    if (saveSetting && sm?.Game != null)
+                        _ = sm.Game.Save();
+                }
+
+                if (!applyNow) return;
+
+                var lm = LocalizationManager.Instance;
+                if (lm == null) return;
+                if (string.Equals(lm.Culture, target, StringComparison.OrdinalIgnoreCase)) return;
+
+                if (lm.ContainsCulture(target) || lm.ContainsMainMenuCulture(target))
+                {
+                    lm.Culture = target;
+                    lm.UpdateApplicationLanguage();
+                    FastMenuPlugin.Log?.LogInfo($"FastMenu: synced EFT game language to '{target}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log?.LogWarning($"FastMenu: SyncGameLanguage warning: {ex.Message}");
+            }
+        }
+
         private static readonly Dictionary<string, Dictionary<string, string>> _diskLocales = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> _attemptedDiskLocales = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Dictionary<string, string>> _diskReverseLocales = new(StringComparer.OrdinalIgnoreCase);

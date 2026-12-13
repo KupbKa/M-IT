@@ -1874,6 +1874,7 @@ namespace FastMenu
                     }
                 }
                 try { FastMenuColorGradeHelper.ApplyToAll3DCameras(); } catch { }
+                try { Loc.SyncGameLanguage(applyNow: true, saveSetting: true); } catch { }
             }
             catch { }
         }
@@ -2319,6 +2320,7 @@ namespace FastMenu
             AddCycleRow(Loc.T("Язык мода", "Mod Language"), GetModeLabel(Loc.PendingMode), () =>
             {
                 Loc.PendingMode = Loc.PendingMode == ModLanguageMode.Ru ? ModLanguageMode.En : ModLanguageMode.Ru;
+                Loc.SyncGameLanguage(applyNow: false, saveSetting: true, overrideMode: Loc.PendingMode);
                 _languageRestartPending = true;
                 RebuildList();
             });

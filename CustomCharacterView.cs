@@ -2274,7 +2274,7 @@ namespace FastMenu
                 int reqAmmo = CustomMedicineWindow.GetRequiredAmmoCount(_profile);
                 if (ammoRounds < reqAmmo)
                     warnings.Add(wLowAmmo);
-                if (mags < reqMags)
+                if (!FastMenuWidgets.HasNonExtractableMagazine(activeWep) && mags < reqMags)
                     warnings.Add(wLowMags);
             }
 
@@ -2431,6 +2431,11 @@ namespace FastMenu
                     AttachRequiredWarningBadge(badge, Loc.T("ОБЯЗАТЕЛЬНАЯ МЕДИЦИНА:", "REQUIRED MEDICINE:"), reqMeds, containerItems,
                         () => AutoEquipOrBuyMissingRequiredAsync(isAmmoMags: false));
                 }
+                else if (w == wLowNades)
+                {
+                    AttachRequiredWarningBadge(badge, Loc.T("ОБЯЗАТЕЛЬНЫЕ ГРАНАТЫ:", "REQUIRED GRENADES:"), reqGrenades, containerItems,
+                        () => AutoEquipOrBuyMissingRequiredAsync(isAmmoMags: true));
+                }
                 else if (w == wUninsured)
                 {
                     var h = badge.AddComponent<HideoutReqHover>();
@@ -2546,7 +2551,7 @@ namespace FastMenu
             foreach (var kv in reqMap)
             {
                 int have = containerItems.Count(it => it.StringTemplateId == kv.Key);
-                string mName = $"{kv.Key} ShortName".Localized();
+                string mName = Loc.TplShortName(kv.Key);
                 bool ok = have >= kv.Value;
                 string col = ok ? "#7CC850" : "#E05050";
                 int miss = Math.Max(0, kv.Value - have);
@@ -2982,9 +2987,9 @@ namespace FastMenu
                     {
                         var loadAm = await FindOrUnpackBestAmmoAsync(GetStashAndSortItems, normCal, mag, null, failedAmmoIds, failedBoxIds);
                         if (loadAm == null) break;
-                        int take = Math.Min(loadAm.StackObjectsCount, mag.MaxCount - mag.Count);
+                        int take = mag is CylinderMagazine ? 1 : Math.Min(loadAm.StackObjectsCount, mag.MaxCount - mag.Count);
                         if (take <= 0) break;
-                        var loadRes = mag.Apply(_invController, loadAm, take, true);
+                        var loadRes = FastMenuWidgets.ApplyAmmoToMag(_invController, mag, loadAm, take, true);
                         if (!loadRes.Succeeded)
                         {
                             failedAmmoIds.Add(loadAm.Id);
@@ -3046,18 +3051,26 @@ namespace FastMenu
                     }
                     else if (weaponMag != null && weaponMag.Count < weaponMag.MaxCount && magSlot != null)
                     {
-                        // Magazine inside an equipped weapon cannot be loaded in-place — detach temporarily, fill, and re-insert
-                        var tempGrid = stash.Grid.FindFreeSpace(weaponMag) != null ? stash.Grid : (_invController.Inventory?.SortingTable?.Grid ?? stash.Grid);
-                        var tempLoc = tempGrid.FindFreeSpace(weaponMag);
-                        if (tempLoc != null)
+                        if (FastMenuWidgets.HasNonExtractableMagazine(chosenWeapon))
                         {
-                            var mvOut = ItemManipulator.Move(weaponMag, tempGrid.CreateItemAddress(tempLoc), _invController, true);
-                            if (mvOut.Succeeded)
+                            // Встроенные/трубчатые магазины и барабаны заряжаются напрямую без извлечения из оружия
+                            await FillMagazineWithBestAmmoAsync(weaponMag);
+                        }
+                        else
+                        {
+                            // Magazine inside an equipped weapon cannot be loaded in-place — detach temporarily, fill, and re-insert
+                            var tempGrid = stash.Grid.FindFreeSpace(weaponMag) != null ? stash.Grid : (_invController.Inventory?.SortingTable?.Grid ?? stash.Grid);
+                            var tempLoc = tempGrid.FindFreeSpace(weaponMag);
+                            if (tempLoc != null)
                             {
-                                await _invController.TryRunNetworkTransaction(mvOut, null);
-                                await FillMagazineWithBestAmmoAsync(weaponMag);
-                                var mvBack = ItemManipulator.Move(weaponMag, magSlot.CreateItemAddress(), _invController, true);
-                                if (mvBack.Succeeded) await _invController.TryRunNetworkTransaction(mvBack, null);
+                                var mvOut = ItemManipulator.Move(weaponMag, tempGrid.CreateItemAddress(tempLoc), _invController, true);
+                                if (mvOut.Succeeded)
+                                {
+                                    await _invController.TryRunNetworkTransaction(mvOut, null);
+                                    await FillMagazineWithBestAmmoAsync(weaponMag);
+                                    var mvBack = ItemManipulator.Move(weaponMag, magSlot.CreateItemAddress(), _invController, true);
+                                    if (mvBack.Succeeded) await _invController.TryRunNetworkTransaction(mvBack, null);
+                                }
                             }
                         }
                     }
@@ -3084,31 +3097,34 @@ namespace FastMenu
                     }
 
                     // 6c. Required spare magazines in targets (rig/pockets/backpack/pouch)
-                    int reqMagsCount = CustomMedicineWindow.GetRequiredMagsCount(_profile);
-                    var existingMagsList = targets
-                        .SelectMany(c => c.GetAllItems())
-                        .OfType<Magazine>()
-                        .Where(m => magSlot == null || magSlot.CanAccept(m))
-                        .ToList();
-                    foreach (var em in existingMagsList)
+                    if (!FastMenuWidgets.HasNonExtractableMagazine(chosenWeapon))
                     {
-                        if (em.Count < em.MaxCount)
-                            await FillMagazineWithBestAmmoAsync(em);
-                    }
-                    int existingSpareMags = existingMagsList.Count;
-                    int needMags = Math.Max(0, reqMagsCount - existingSpareMags);
-                    if (needMags > 0)
-                    {
-                        var curMags = GetStashAndSortItems()
+                        int reqMagsCount = CustomMedicineWindow.GetRequiredMagsCount(_profile);
+                        var existingMagsList = targets
+                            .SelectMany(c => c.GetAllItems())
                             .OfType<Magazine>()
                             .Where(m => magSlot == null || magSlot.CanAccept(m))
-                            .OrderByDescending(m => m.MaxCount)
-                            .Take(needMags)
                             .ToList();
-                        foreach (var m in curMags)
+                        foreach (var em in existingMagsList)
                         {
-                            await FillMagazineWithBestAmmoAsync(m);
-                            await MoveToTargetsAsync(m);
+                            if (em.Count < em.MaxCount)
+                                await FillMagazineWithBestAmmoAsync(em);
+                        }
+                        int existingSpareMags = existingMagsList.Count;
+                        int needMags = Math.Max(0, reqMagsCount - existingSpareMags);
+                        if (needMags > 0)
+                        {
+                            var curMags = GetStashAndSortItems()
+                                .OfType<Magazine>()
+                                .Where(m => magSlot == null || magSlot.CanAccept(m))
+                                .OrderByDescending(m => m.MaxCount)
+                                .Take(needMags)
+                                .ToList();
+                            foreach (var m in curMags)
+                            {
+                                await FillMagazineWithBestAmmoAsync(m);
+                                await MoveToTargetsAsync(m);
+                            }
                         }
                     }
 
@@ -6181,9 +6197,72 @@ namespace FastMenu
             ghrt.offsetMin = new Vector2(116f, 6f);
             ghrt.offsetMax = new Vector2(-6f, -8f);
             gridsHost.GetComponent<Image>().raycastTarget = false;
-            foreach (var (grid, gx, gy, gw, gh) in packed)
+            if (container != null && ModularInventoryLayout.IsModularContainer(container) && packed.Count > 0)
             {
-                RenderSubGrid(grid, gridsHost.transform, new Vector2(gx, -gy), gw, gh, readOnly);
+                string scopeKey = !string.IsNullOrEmpty(container.StringTemplateId) ? container.StringTemplateId : container.Id;
+                var modHost = gridsHost.AddComponent<ModularLayoutHost>();
+                modHost.ScopeKey = scopeKey;
+                modHost.FillColor = new Color(0.04f, 0.045f, 0.05f, 0.94f);
+                modHost.BorderColor = FastMenuWidgets.BorderOlive;
+                modHost.BorderThickness = 1.5f;
+
+                // Edit/Done button directly under the Tactical Rig equipment slot
+                var editBtn = FastMenuWidgets.CreateButton(row.transform, _font,
+                    Loc.T("СЕТКА", "EDIT"), 10.5f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                    () => ModularInventoryLayout.ToggleEditMode(scopeKey));
+                editBtn.gameObject.name = "ModEditBtn";
+                var ebrt = editBtn.GetComponent<RectTransform>();
+                ebrt.anchorMin = new Vector2(0f, 1f);
+                ebrt.anchorMax = new Vector2(0f, 1f);
+                ebrt.pivot = new Vector2(0f, 1f);
+                ebrt.anchoredPosition = new Vector2(8f, -8f - boxSize - 4f);
+                ebrt.sizeDelta = new Vector2(boxSize, 20f);
+                ModularInventoryLayout.ApplyEditButtonStyle(editBtn, ModularInventoryLayout.IsEditMode(scopeKey));
+                ModularInventoryLayout.AttachRightClickReset(editBtn, scopeKey, _canvasRoot, _font);
+                modHost.OnEditStateChanged = isEditing => ModularInventoryLayout.ApplyEditButtonStyle(editBtn, isEditing);
+
+                // Dynamically expand Row_TacticalVest height & width so Pockets/Backpack/Secured shift down
+                // and the horizontal scrollbar appears when compartments move right.
+                modHost.OnBoundsChanged = bounds =>
+                {
+                    if (rle == null) return;
+                    float neededH = Mathf.Max(136f, (-bounds.yMin) + 20f);
+                    float neededW = Math.Max(560f, 116f + bounds.xMax + 18f);
+                    bool changed = Mathf.Abs(rle.preferredHeight - neededH) > 0.5f || Mathf.Abs(rle.preferredWidth - neededW) > 0.5f;
+                    if (changed)
+                    {
+                        rle.preferredHeight = neededH;
+                        rle.minHeight = neededH;
+                        rle.preferredWidth = neededW;
+                        rle.minWidth = neededW;
+                        if (_rightContainersContent != null)
+                            LayoutRebuilder.MarkLayoutForRebuild(_rightContainersContent);
+                    }
+                };
+
+                foreach (var (grid, gx, gy, gw, gh) in packed)
+                {
+                    var modGo = new GameObject($"ModBlock_{grid.ID}", typeof(RectTransform));
+                    modGo.transform.SetParent(gridsHost.transform, false);
+                    var modRt = modGo.GetComponent<RectTransform>();
+                    modRt.anchorMin = new Vector2(0f, 1f);
+                    modRt.anchorMax = new Vector2(0f, 1f);
+                    modRt.pivot = new Vector2(0f, 1f);
+
+                    RenderSubGrid(grid, modGo.transform, Vector2.zero, gw, gh, readOnly);
+
+                    modHost.RegisterBlock(grid.ID, modRt, new Vector2(gx, -gy), new Vector2(gw, gh));
+                }
+
+                modHost.FinalizeAndResolveOverlaps();
+            }
+            else
+            {
+                foreach (var (grid, gx, gy, gw, gh) in packed)
+                {
+                    RenderSubGrid(grid, gridsHost.transform, new Vector2(gx, -gy), gw, gh, readOnly);
+                }
             }
             if (bpSlots != null && bpSlots.Count > 0)
             {
@@ -6384,8 +6463,11 @@ namespace FastMenu
             var spriteGo = FastMenuWidgets.CreateRect("IconSprite", iconGo.transform,
                 Vector2.zero, Vector2.one, Color.white);
             var img = spriteGo.GetComponent<Image>();
-            img.preserveAspect = true;
+            bool isFoldedTile = FoldableContainersSupport.IsFolded(item);
+            img.preserveAspect = !isFoldedTile;
             img.raycastTarget = false;
+            if (isFoldedTile)
+                img.color = new Color(0.82f, 0.88f, 0.92f, 0.95f);
             CustomDragState.BindItemIcon(img, item);
             FastMenuWidgets.AttachArmorClassBadge(iconGo.transform, item, _font, 12f);
             FastMenuWidgets.AttachShortNameBadge(iconGo.transform, item, _font);
@@ -6557,8 +6639,11 @@ namespace FastMenu
                 var iconGo = FastMenuWidgets.CreateRect("Icon", tile.transform, new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.95f), Color.white);
                 FastMenuWidgets.ApplyIconRotation(iconGo.GetComponent<RectTransform>(), loc.r, iw, ih, useCell);
                 var iimg = iconGo.GetComponent<Image>();
-                iimg.preserveAspect = true;
+                bool isFoldedSub = FoldableContainersSupport.IsFolded(item);
+                iimg.preserveAspect = !isFoldedSub;
                 iimg.raycastTarget = false;
+                if (isFoldedSub)
+                    iimg.color = new Color(0.82f, 0.88f, 0.92f, 0.95f);
                 CustomDragState.BindItemIcon(iimg, item);
                 FastMenuWidgets.AttachArmorClassBadge(tile.transform, item, _font, 12f);
                 FastMenuWidgets.AttachShortNameBadge(tile.transform, item, _font);

@@ -153,6 +153,17 @@ namespace FastMenu
         private static readonly List<CustomInspectWindow> OpenOrder = new();
 
         public static IEnumerable<CustomInspectWindow> GetOpenWindows() => OpenWindows.Values;
+
+        public static void CloseByItemId(string? id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (OpenWindows.TryGetValue(id!, out var win) && win != null)
+            {
+                OpenWindows.Remove(id!);
+                OpenOrder.Remove(win);
+                Destroy(win.gameObject);
+            }
+        }
         public static IReadOnlyList<CustomInspectWindow> GetOpenOrder() => OpenOrder;
         public static bool IsContainerOpen(string? id) => !string.IsNullOrEmpty(id) && OpenWindows.TryGetValue(id, out var w) && w != null;
 
@@ -251,8 +262,10 @@ namespace FastMenu
         private RectTransform? _slotsContent;
         private RectTransform? _bpSideHostRt;
         private TextMeshProUGUI? _descTxt;
+        private RectTransform? _infoHostRt;
         private TextMeshProUGUI? _titleTxt;
         private Button? _infoBtn;
+        private Button? _modEditBtn;
         private bool _showInfo;
         private RectTransform? _slotsHostRt;
         private GridLayoutGroup? _slotsGlg;
@@ -294,7 +307,8 @@ namespace FastMenu
             comp._canvasRoot = canvasRoot;
             comp._font = font;
             comp._cellSize = CustomDragState.CurrentStashCellSize > 0f ? CustomDragState.CurrentStashCellSize : 52f;
-            bool hasSlotsOrGrids = item is CompoundItem ci &&
+            bool isFoldedContainer = FoldableContainersSupport.IsFolded(item);
+            bool hasSlotsOrGrids = !isFoldedContainer && item is CompoundItem ci &&
                 ((ci.Slots != null && ci.Slots.Length > 0) ||
                  (ci.Grids != null && ci.Grids.Length > 0) ||
                  (ci is Weapon wp && wp.Chambers != null && wp.Chambers.Length > 0));
@@ -324,8 +338,10 @@ namespace FastMenu
                 };
             }
 
-            bool canSort = invController != null && item is CompoundItem ciSort && ciSort.Grids != null && ciSort.Grids.Length > 0 && invController.IsAllowedToSort(ciSort);
-            float titleMaxX = canSort ? 0.43f : (hasSlotsOrGrids ? 0.55f : 0.73f);
+            bool canSort = !isFoldedContainer && invController != null && item is CompoundItem ciSort && ciSort.Grids != null && ciSort.Grids.Length > 0 && invController.IsAllowedToSort(ciSort);
+            bool canEditMod = !isFoldedContainer && ModularInventoryLayout.IsModularContainer(item);
+            string modScopeKey = !string.IsNullOrEmpty(item.StringTemplateId) ? item.StringTemplateId : item.Id;
+            float titleMaxX = canEditMod ? (canSort ? 0.27f : 0.39f) : (canSort ? 0.43f : (hasSlotsOrGrids ? 0.55f : 0.73f));
             if (string.IsNullOrEmpty(titleSuffix) && CustomDragState.IsActuallyInRaid &&
                 InRaidInventoryHUD.ActiveLootContainer is InventoryEquipment eqLoot &&
                 (item == eqLoot || item.IsChildOf(eqLoot)))
@@ -335,6 +351,22 @@ namespace FastMenu
             comp._titleTxt = FastMenuWidgets.CreateText(header.transform, font, $"{Loc.ItemShortName(item)}{titleSuffix ?? ""}", 12.5f,
                 new Vector2(0.02f, 0f), new Vector2(titleMaxX, 1f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            if (canEditMod)
+            {
+                var editBtn = FastMenuWidgets.CreateButton(header.transform, font,
+                    Loc.T("СЕТКА", "EDIT"), 11f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                    () => ModularInventoryLayout.ToggleEditMode(modScopeKey));
+                var ebrt = editBtn.GetComponent<RectTransform>();
+                ebrt.anchorMin = new Vector2(canSort ? 0.28f : 0.40f, 0.12f);
+                ebrt.anchorMax = new Vector2(canSort ? 0.43f : 0.55f, 0.88f);
+                ebrt.offsetMin = Vector2.zero;
+                ebrt.offsetMax = Vector2.zero;
+                comp._modEditBtn = editBtn;
+                ModularInventoryLayout.ApplyEditButtonStyle(editBtn, ModularInventoryLayout.IsEditMode(modScopeKey));
+                ModularInventoryLayout.AttachRightClickReset(editBtn, modScopeKey, canvasRoot, font);
+            }
 
             if (canSort && item is CompoundItem sortTarget)
             {
@@ -357,6 +389,7 @@ namespace FastMenu
                         comp._showInfo = !comp._showInfo;
                         comp.UpdateInfoButtonStyle();
                         comp.Refresh();
+                        CustomWindowDragHeader.ClampToScreen(rt);
                     });
                 var ibrt = infoBtn.GetComponent<RectTransform>();
                 ibrt.anchorMin = new Vector2(canSort ? 0.58f : 0.56f, 0.12f);
@@ -387,11 +420,21 @@ namespace FastMenu
             crt.offsetMin = Vector2.zero;
             crt.offsetMax = Vector2.zero;
 
-            // Description + Stats Text
-            var descTxt = FastMenuWidgets.CreateText(win.transform, font, "", 12f,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
+            // Description + Stats panel (own compact framed block so it never overlaps grids or leaves empty grey zones)
+            var infoHost = FastMenuWidgets.CreatePanel("InfoHost", win.transform,
+                new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Color(0.04f, 0.045f, 0.05f, 0.96f), FastMenuWidgets.BorderOlive);
+            var ihrt = infoHost.GetComponent<RectTransform>();
+            ihrt.pivot = new Vector2(0.5f, 1f);
+            comp._infoHostRt = ihrt;
+
+            var descTxt = FastMenuWidgets.CreateText(infoHost.transform, font, "", 12f,
+                new Vector2(0f, 0f), new Vector2(1f, 1f), TextAlignmentOptions.TopLeft, FastMenuWidgets.TextBeige);
             descTxt.enableWordWrapping = true;
             descTxt.overflowMode = TextOverflowModes.Overflow;
+            var dtrt = descTxt.GetComponent<RectTransform>();
+            dtrt.offsetMin = new Vector2(8f, 6f);
+            dtrt.offsetMax = new Vector2(-8f, -6f);
             comp._descTxt = descTxt;
 
             // Slots Host (plates, built-in armor, weapon mods, chambers)
@@ -477,8 +520,17 @@ namespace FastMenu
         {
             if (_descTxt == null) return;
             var rt = GetComponent<RectTransform>();
-            bool hasSlots = slotCount > 0;
-            bool hasGrids = packW > 0f && packH > 0f;
+            bool isFolded = FoldableContainersSupport.IsFolded(_item);
+            if (isFolded)
+            {
+                slotCount = 0;
+                packW = 0f;
+                packH = 0f;
+                hasBpSideSlot = false;
+                _showInfo = true;
+            }
+            bool hasSlots = !isFolded && slotCount > 0;
+            bool hasGrids = !isFolded && packW > 0f && packH > 0f;
             float bpSideW = hasBpSideSlot ? 96f : 0f;
             float effPackH = hasBpSideSlot ? Math.Max(packH, 168f) : packH;
 
@@ -495,6 +547,7 @@ namespace FastMenu
             _lastDeltaHoveredSlot = null;
             _descTxt.text = body;
             _descTxt.gameObject.SetActive(_showInfo);
+            if (_infoHostRt != null) _infoHostRt.gameObject.SetActive(_showInfo);
 
             const float padX = 24f;
             const float slotCellW = 92f;
@@ -508,43 +561,63 @@ namespace FastMenu
 
             if (hasSlots)
             {
-                int minCols = Math.Min(8, Math.Max(1, slotCount));
-                int maxCols = Math.Min(8, Math.Max(minCols, slotCount));
-                for (int cols = Math.Min(3, minCols); cols <= maxCols; cols++)
+                if (_item is Vest)
                 {
-                    float gridW = cols * slotCellW + Math.Max(0, cols - 1) * slotGap + 12f;
-                    float candW = Math.Clamp(Math.Max(gridW + padX, minRequiredW), 320f, 980f);
-                    float textW = candW - padX;
-                    float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 4f) : 0f;
-                    int rows = (slotCount + cols - 1) / cols;
+                    // Prefer compact horizontal rectangle fitting current grid width cleanly (no overflow right!)
+                    float availW = Math.Max(slotCellW + 12f, minRequiredW - padX);
+                    int fitCols = Math.Max(1, Mathf.FloorToInt((availW - 12f + slotGap) / (slotCellW + slotGap)));
+                    bestCols = Math.Clamp(fitCols, 1, Math.Min(8, slotCount));
+                    // Minimize empty trailing cells when possible by using a tight horizontal layout
+                    if (slotCount <= bestCols)
+                        bestCols = slotCount;
+                    float sGridW = bestCols * slotCellW + Math.Max(0, bestCols - 1) * slotGap + 12f;
+                    bestW = Math.Max(minRequiredW, sGridW + padX);
+                    float textW = Math.Max(160f, bestW - padX - 16f);
+                    bestDescH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 14f) : 0f;
+                    int rows = (slotCount + bestCols - 1) / bestCols;
                     float sGridH = rows * slotCellH + Math.Max(0, rows - 1) * slotGap + 12f;
-                    float candH = 30f + 8f + (_showInfo ? textH + 6f : 0f) + sGridH + (hasGrids ? 6f + effPackH : 0f) + 10f;
-                    if (candH > 880f && cols < maxCols) continue;
-
-                    float diff = Math.Abs(candW - candH);
-                    if (diff < bestDiff)
+                    bestH = 30f + (_showInfo ? bestDescH : 0f) + sGridH + (hasGrids ? effPackH : 0f) + 6f;
+                }
+                else
+                {
+                    int minCols = Math.Min(8, Math.Max(1, slotCount));
+                    int maxCols = Math.Min(8, Math.Max(minCols, slotCount));
+                    for (int cols = Math.Min(3, minCols); cols <= maxCols; cols++)
                     {
-                        bestDiff = diff;
-                        bestW = candW;
-                        bestH = candH;
-                        bestDescH = textH;
-                        bestCols = cols;
+                        float gridW = cols * slotCellW + Math.Max(0, cols - 1) * slotGap + 12f;
+                        float candW = Math.Clamp(Math.Max(gridW + padX, minRequiredW), 320f, 980f);
+                        float textW = candW - padX - 16f;
+                        float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 14f) : 0f;
+                        int rows = (slotCount + cols - 1) / cols;
+                        float sGridH = rows * slotCellH + Math.Max(0, rows - 1) * slotGap + 12f;
+                        float candH = 30f + (_showInfo ? textH : 0f) + sGridH + (hasGrids ? effPackH : 0f) + 6f;
+                        if (candH > 880f && cols < maxCols) continue;
+
+                        float diff = Math.Abs(candW - candH);
+                        if (diff < bestDiff)
+                        {
+                            bestDiff = diff;
+                            bestW = candW;
+                            bestH = candH;
+                            bestDescH = textH;
+                            bestCols = cols;
+                        }
                     }
                 }
             }
             else if (hasGrids && !_showInfo)
             {
                 bestW = Math.Max(290f, packW + bpSideW + padX);
-                bestH = 30f + 8f + effPackH + 10f;
+                bestH = 30f + effPackH + 6f;
             }
             else
             {
                 float startW = minRequiredW;
                 for (float candW = startW; candW <= Math.Max(startW, 760f); candW += 30f)
                 {
-                    float textW = candW - padX;
-                    float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 4f) : 24f;
-                    float candH = 30f + 8f + textH + (hasGrids ? 6f + effPackH : 0f) + 10f;
+                    float textW = Math.Max(140f, candW - padX - 16f);
+                    float textH = _showInfo ? (Mathf.Ceil(_descTxt.GetPreferredValues(body, textW, 0f).y) + 14f) : 24f;
+                    float candH = 30f + textH + (hasGrids ? effPackH : 0f) + 6f;
                     if (candH > 860f && candW < 740f) continue;
 
                     float diff = Math.Abs(candW - candH);
@@ -560,16 +633,16 @@ namespace FastMenu
 
             rt.sizeDelta = new Vector2(bestW, bestH);
 
-            float curYV = -38f;
-            if (_showInfo)
+            float curYV = -30f;
+            if (_showInfo && _infoHostRt != null)
             {
-                var drtV = _descTxt.GetComponent<RectTransform>();
-                drtV.anchorMin = new Vector2(0f, 1f);
-                drtV.anchorMax = new Vector2(1f, 1f);
-                drtV.pivot = new Vector2(0.5f, 1f);
-                drtV.anchoredPosition = new Vector2(0f, curYV);
-                drtV.sizeDelta = new Vector2(-padX, bestDescH);
-                curYV -= bestDescH + 6f;
+                float infoW = bestW - padX;
+                _infoHostRt.anchorMin = new Vector2(0.5f, 1f);
+                _infoHostRt.anchorMax = new Vector2(0.5f, 1f);
+                _infoHostRt.pivot = new Vector2(0.5f, 1f);
+                _infoHostRt.anchoredPosition = new Vector2(0f, curYV);
+                _infoHostRt.sizeDelta = new Vector2(infoW, Math.Max(28f, bestDescH));
+                curYV -= Math.Max(28f, bestDescH);
             }
 
             if (_slotsHostRt != null && _slotsGlg != null)
@@ -579,13 +652,14 @@ namespace FastMenu
                 {
                     _slotsGlg.constraintCount = bestCols;
                     int rows = (slotCount + bestCols - 1) / bestCols;
+                    float sGridW = bestCols * slotCellW + Math.Max(0, bestCols - 1) * slotGap + 12f;
                     float sGridH = rows * slotCellH + Math.Max(0, rows - 1) * slotGap + 12f;
-                    _slotsHostRt.anchorMin = new Vector2(0f, 1f);
-                    _slotsHostRt.anchorMax = new Vector2(1f, 1f);
+                    _slotsHostRt.anchorMin = new Vector2(0.5f, 1f);
+                    _slotsHostRt.anchorMax = new Vector2(0.5f, 1f);
                     _slotsHostRt.pivot = new Vector2(0.5f, 1f);
                     _slotsHostRt.anchoredPosition = new Vector2(0f, curYV);
-                    _slotsHostRt.sizeDelta = new Vector2(-padX, sGridH);
-                    curYV -= sGridH + 6f;
+                    _slotsHostRt.sizeDelta = new Vector2(sGridW, sGridH);
+                    curYV -= sGridH;
                 }
             }
 
@@ -680,18 +754,18 @@ namespace FastMenu
                 string wSign = dWeight > 0f ? "+" : "";
                 wDeltaStr = $" (<color={wCol}>{wSign}{dWeight:0.##}</color>)";
             }
-            lines.Add($"{Loc.Eft("Weight", "Вес", "Weight")}: <color=#E0C060>{item.TotalWeight:0.##} {Loc.T("кг", "kg")}</color>{wDeltaStr}");
+            lines.Add($"{Loc.Eft("WEIGHT")}: <color=#E0C060>{item.TotalWeight:0.##}{Loc.Eft(" kg")}</color>{wDeltaStr}");
 
             var rep = item.GetItemComponent<RepairableComponent>();
             if (rep != null)
-                lines.Add($"{Loc.Eft("Durability", "Прочность", "Durability")}: <color=#7CC850>{rep.Durability:0.#} / {rep.MaxDurability:0.#}</color>");
+                lines.Add($"{Loc.Eft("DURABILITY")}: <color=#7CC850>{rep.Durability:0.#} / {rep.MaxDurability:0.#}</color>");
             foreach (var bLine in FastMenuWidgets.GetRepairBuffLines(item))
                 lines.Add(bLine);
 
             if (item is Weapon w)
             {
                 if (!string.IsNullOrEmpty(w.AmmoCaliber))
-                    lines.Add($"{Loc.Eft("Caliber", "Калибр", "Caliber")}: <color=#E0C060>{w.AmmoCaliber}</color>  |  {Loc.Eft("FIRE RATE")}: {w.Template?.bFirerate ?? 0} {Loc.Eft("rpm")}");
+                    lines.Add($"{Loc.Eft("CALIBER")}: <color=#E0C060>{w.AmmoCaliber}</color>  |  {Loc.Eft("FIRE RATE")}: {w.Template?.bFirerate ?? 0} {Loc.Eft("rpm")}");
                 var fireModes = w.WeapFireType;
                 if (fireModes != null && fireModes.Length > 0)
                 {
@@ -706,7 +780,7 @@ namespace FastMenu
                     string eSign = dErgo > 0f ? "+" : "";
                     eDeltaStr = $" (<color={eCol}>{eSign}{dErgo:0.#}</color>)";
                 }
-                lines.Add($"{Loc.Eft("Ergonomics", "Эргономика", "Ergonomics")}: <color=#7CC850>{w.ErgonomicsTotal:0.#}</color>{eDeltaStr}  |  {Loc.T("Точность (MOA)", "Accuracy (MOA)")}: <color=#E0C060>{moa:0.00}</color>  |  {Loc.Eft("SightingRange")}: {w.GetSightingRange():0} {Loc.Eft("arena/Leaderboard/m")}");
+                lines.Add($"{Loc.Eft("ERGONOMICS")}: <color=#7CC850>{w.ErgonomicsTotal:0.#}</color>{eDeltaStr}  |  {Loc.Eft("ACCURACY")} (MOA): <color=#E0C060>{moa:0.00}</color>  |  {Loc.Eft("SightingRange")}: {w.GetSightingRange():0} {Loc.Eft("arena/Leaderboard/m")}");
                 float vertRecoil = (w.Template?.RecoilForceUp ?? 0f) * (1f + w.RecoilDelta);
                 float horizRecoil = w.RecoilForceBack * (1f + w.RecoilDelta);
                 string vDeltaStr = "";
@@ -721,7 +795,7 @@ namespace FastMenu
                     if (Mathf.Abs(dHoriz) > 0.01f)
                         hDeltaStr = $" (<color={rCol}>{(dHoriz > 0f ? "+" : "")}{dHoriz:0.#}</color>)";
                 }
-                lines.Add($"{Loc.Eft("RECOIL")}: {Loc.T("верт.", "vert.")} <color=#E0C060>{vertRecoil:0}</color>{vDeltaStr}  |  {Loc.T("гориз.", "horiz.")} <color=#E0C060>{horizRecoil:0}</color>{hDeltaStr}  |  {Loc.T("нач. скор.", "muzzle vel.")}: {w.TotalVelocity:0} {Loc.Eft("m/s")}");
+                lines.Add($"{Loc.Eft("Recoil Up")}: <color=#E0C060>{vertRecoil:0}</color>{vDeltaStr}  |  {Loc.Eft("Recoil Back")}: <color=#E0C060>{horizRecoil:0}</color>{hDeltaStr}  |  {Loc.Eft("VELOCITY")}: {w.TotalVelocity:0} {Loc.Eft("m/s")}");
             }
             else if (item is Mod)
             {
@@ -751,48 +825,93 @@ namespace FastMenu
                 {
                     string col = vel > 0 ? "#7CC850" : "#E05050";
                     string sign = vel > 0 ? "+" : "";
-                    modStats.Add($"{Loc.T("Скорость", "Muzzle vel.")}: <color={col}>{sign}{vel:0.#}%</color>");
+                    modStats.Add($"{Loc.Eft("VELOCITY")}: <color={col}>{sign}{vel:0.#}%</color>");
                 }
                 if (modStats.Count > 0)
                     lines.Add(string.Join("  |  ", modStats));
             }
             else if (item is Ammo ammo)
             {
-                lines.Add($"{Loc.Eft("Damage", "Урон", "Damage")}: <color=#E0C060>{ammo.Damage}</color>  |  {Loc.Eft("Penetration power", "Бронепробитие", "Penetration")}: <color=#7CC850>{ammo.PenetrationPower}</color>");
-                lines.Add($"{Loc.T("Урон броне", "Armor damage")}: {ammo.ArmorDamage}%  |  {Loc.T("Скорость", "Velocity")}: {ammo.InitialSpeed:0} {Loc.Eft("m/s")}");
+                lines.Add($"{Loc.Eft("MAX AMMO DAMAGE")}: <color=#E0C060>{ammo.Damage}</color>  |  {Loc.Eft("AMMO PENETRATION POWER")}: <color=#7CC850>{ammo.PenetrationPower}</color>");
+                lines.Add($"{Loc.T("Урон броне", "Armor damage")}: {ammo.ArmorDamage}%  |  {Loc.Eft("BULLET SPEED")}: {ammo.InitialSpeed:0} {Loc.Eft("m/s")}");
                 if (ammo.FragmentationChance > 0f)
                     lines.Add($"{Loc.T("Шанс фрагментации", "Fragmentation chance")}: {ammo.FragmentationChance * 100f:0}%");
                 if (ammo.HeavyBleedingDelta > 0f || ammo.LightBleedingDelta > 0f)
-                    lines.Add($"{Loc.T("Кровотечение", "Bleed chance")}: {Loc.T("тяж.", "heavy")} +{ammo.HeavyBleedingDelta * 100f:0}%, {Loc.T("лёгк.", "light")} +{ammo.LightBleedingDelta * 100f:0}%");
+                    lines.Add($"{Loc.Eft("BLEEDING")}: {Loc.Eft("HeavyBleeding")} +{ammo.HeavyBleedingDelta * 100f:0}%, {Loc.Eft("LightBleeding")} +{ammo.LightBleedingDelta * 100f:0}%");
             }
             else if (item is Magazine mag)
             {
                 string cnt = FastMenuWidgets.FormatMagazineCountText(CustomDragState.InvController, mag);
-                lines.Add($"{Loc.T("Патронов", "Ammo")}: <color=#E0C060>{cnt}</color>");
+                lines.Add($"{Loc.Eft("Ammo")}: <color=#E0C060>{cnt}</color>");
             }
 
             var armor = item.GetItemComponent<ArmorComponent>();
             if (armor != null)
             {
-                lines.Add($"{Loc.Eft("Armor class", "Класс брони", "Armor class")}: <color=#7CC850>{armor.ArmorClass}</color>  |  {Loc.Eft("MATERIAL")}: {armor.Template?.ArmorMaterial}");
+                lines.Add($"{Loc.Eft("ARMOR CLASS")}: <color=#7CC850>{armor.ArmorClass}</color>  |  {Loc.Eft("MATERIAL")}: {armor.Template?.ArmorMaterial}");
                 if (armor.SpeedPenalty != 0 || armor.MousePenalty != 0 || armor.WeaponErgonomicPenalty != 0)
-                    lines.Add($"{Loc.T("Штрафы", "Penalties")}: {Loc.T("скорость", "speed")} {armor.SpeedPenalty:+0.#;-0.#}%, {Loc.T("поворот", "turn")} {armor.MousePenalty:+0.#;-0.#}%, {Loc.T("эрго", "ergo")} {armor.WeaponErgonomicPenalty:+0.#;-0.#}");
+                    lines.Add($"{Loc.Eft("CHANGE MOVEMENT SPEED")}: {armor.SpeedPenalty:+0.#;-0.#}%  |  {Loc.Eft("CHANGE TURNING SPEED")}: {armor.MousePenalty:+0.#;-0.#}%  |  {Loc.Eft("ERGONOMICS")}: {armor.WeaponErgonomicPenalty:+0.#;-0.#}");
+            }
+
+            var knife = item.GetItemComponent<KnifeComponent>();
+            if (knife?.Template != null)
+            {
+                lines.Add($"{Loc.Eft("KNIFE HIT SLASH DAM")}: <color=#E0C060>{knife.Template.KnifeHitSlashDam}</color>  |  {Loc.Eft("KNIFE HIT STAB DAM")}: <color=#E0C060>{knife.Template.KnifeHitStabDam}</color>");
+                if (knife.Template.KnifeHitRadius > 0f)
+                    lines.Add($"{Loc.Eft("KNIFE HIT RADIUS")}: <color=#E0C060>{knife.Template.KnifeHitRadius:0.##} {Loc.Eft("arena/Leaderboard/m")}</color>");
             }
 
             var medKit = item.GetItemComponent<MedKitComponent>();
             if (medKit != null)
-                lines.Add($"{Loc.T("Запас лечения", "Healing resource")}: <color=#7CC850>{medKit.HpResource:0.#} / {medKit.MaxHpResource:0.#} HP</color>");
+                lines.Add($"{Loc.Eft("HP RESOURCE")}: <color=#7CC850>{medKit.HpResource:0.#} / {medKit.MaxHpResource:0.#}</color>");
 
+            string secUnit = Loc.Eft("sec", "сек", "sec");
             var healthEff = item.GetItemComponent<HealthEffectsComponent>();
             if (healthEff != null)
             {
+                if (healthEff.UseTime > 0f)
+                    lines.Add($"{Loc.Eft("USE TIME", "ВРЕМЯ ИСП.", "USE TIME")}: <color=#E0C060>{healthEff.UseTime:0.#} {secUnit}</color>");
+
                 if (healthEff.DamageEffects != null && healthEff.DamageEffects.Count > 0)
                 {
                     var treats = healthEff.DamageEffects.Keys.Select(FormatDamageEffectRu).ToList();
                     lines.Add($"{Loc.T("Лечит", "Removes")}: <color=#7CC850>{string.Join(", ", treats)}</color>");
                 }
-                if (!string.IsNullOrEmpty(healthEff.StimulatorBuffs))
-                    lines.Add($"{Loc.T("Эффекты стимулятора", "Stimulator effects")}: <color=#E0C060>{healthEff.StimulatorBuffs}</color>");
+
+                if (healthEff.HealthEffects != null && healthEff.HealthEffects.Count > 0)
+                {
+                    foreach (var kv in healthEff.HealthEffects)
+                    {
+                        var spec = kv.Value;
+                        if (spec == null || Mathf.Abs(spec.Value) < 0.0001f) continue;
+                        string factorName = FormatHealthFactorName(kv.Key);
+                        bool isGood = kv.Key == EHealthFactorType.Radiation || kv.Key == EHealthFactorType.Poisoning
+                            ? spec.Value < 0f
+                            : spec.Value > 0f;
+                        string col = isGood ? "#7CC850" : "#E05050";
+                        string sign = spec.Value > 0f ? "+" : "";
+                        string durPart = spec.Duration > 0f ? $" ({spec.Duration:0.#} {secUnit})" : "";
+                        lines.Add($"{factorName}: <color={col}>{sign}{spec.Value:0.##}</color>{durPart}");
+                    }
+                }
+            }
+
+            var stimComp = item.GetItemComponent<StimulatorBuffsComponent>();
+            var buffSettings = stimComp?.BuffSettings;
+            if (buffSettings != null && buffSettings.Length > 0)
+            {
+                lines.Add($"{Loc.T("Эффекты стимулятора", "Stimulator effects")}:");
+                foreach (var buff in buffSettings)
+                {
+                    if (buff == null) continue;
+                    string bLine = FormatStimulatorBuffLine(buff, secUnit);
+                    if (!string.IsNullOrEmpty(bLine))
+                        lines.Add(bLine);
+                }
+            }
+            else if (healthEff != null && !string.IsNullOrEmpty(healthEff.StimulatorBuffs))
+            {
+                lines.Add($"{Loc.T("Эффекты стимулятора", "Stimulator effects")}: <color=#E0C060>{Loc.Eft(healthEff.StimulatorBuffs, healthEff.StimulatorBuffs, healthEff.StimulatorBuffs)}</color>");
             }
 
             var food = item.GetItemComponent<FoodDrinkComponent>();
@@ -801,18 +920,21 @@ namespace FastMenu
 
             var key = item.GetItemComponent<KeyComponent>();
             if (key != null && key.Template != null && key.Template.MaximumNumberOfUsage > 0)
-                lines.Add($"{Loc.T("Использований", "Uses")}: <color=#E0C060>{key.Template.MaximumNumberOfUsage - key.NumberOfUsages} / {key.Template.MaximumNumberOfUsage}</color>");
+                lines.Add($"{Loc.Eft("key_uses")}: <color=#E0C060>{key.Template.MaximumNumberOfUsage - key.NumberOfUsages} / {key.Template.MaximumNumberOfUsage}</color>");
 
             var res = item.GetItemComponent<ResourceComponent>();
             if (res != null && res.MaxResource > 0f)
                 lines.Add($"{Loc.Eft("Resource")}: <color=#E0C060>{res.Value:0.#} / {res.MaxResource:0.#}</color>");
+            else if (item.GetItemComponent<RepairKitComponent>() is RepairKitComponent rk &&
+                     item.Template is RepairKitTemplate rkTpl && rkTpl.MaxRepairResource > 0)
+                lines.Add($"{Loc.Eft("Resource")}: <color=#E0C060>{rk.Resource:0.#} / {rkTpl.MaxRepairResource:0.#}</color>");
 
             var dogtag = item.GetItemComponent<DogtagComponent>();
             if (dogtag != null)
             {
                 string nick = !string.IsNullOrEmpty(dogtag.Nickname) ? dogtag.Nickname : "—";
                 string side = dogtag.Side.ToString().ToUpperInvariant();
-                lines.Add($"{Loc.T("Позывной", "Callsign")}: <color=#E0C060>{nick}</color>  |  {Loc.Eft("Level", "Уровень", "Level")}: <color=#7CC850>{dogtag.Level}</color>  |  {Loc.Eft("FACTION")}: {side}");
+                lines.Add($"{Loc.Eft("NICKNAME")}: <color=#E0C060>{nick}</color>  |  {Loc.Eft("LEVEL")}: <color=#7CC850>{dogtag.Level}</color>  |  {Loc.Eft("FACTION")}: {side}");
                 if (!string.IsNullOrEmpty(dogtag.Status) || !string.IsNullOrEmpty(dogtag.KillerName))
                 {
                     string statusLoc = !string.IsNullOrEmpty(dogtag.Status) ? dogtag.Status.Localized() : Loc.Eft("Killed");
@@ -832,26 +954,103 @@ namespace FastMenu
 
         private static string FormatFireModeRu(Weapon.EFireMode mode) => mode switch
         {
-            Weapon.EFireMode.fullauto => Loc.T("Автоматический", "Full-auto"),
-            Weapon.EFireMode.single => Loc.T("Одиночный", "Single"),
-            Weapon.EFireMode.burst => Loc.T("Очередь", "Burst"),
-            Weapon.EFireMode.doublet => Loc.T("Двойной", "Double"),
-            Weapon.EFireMode.doubleaction => Loc.T("Самовзвод", "Double action"),
-            Weapon.EFireMode.semiauto => Loc.T("Полуавтоматический", "Semi-auto"),
+            Weapon.EFireMode.fullauto => Loc.Eft("fullauto"),
+            Weapon.EFireMode.single => Loc.Eft("single"),
+            Weapon.EFireMode.burst => Loc.Eft("burst"),
+            Weapon.EFireMode.doublet => Loc.Eft("doublet"),
+            Weapon.EFireMode.doubleaction => Loc.Eft("doubleaction"),
+            Weapon.EFireMode.semiauto => Loc.Eft("semiauto"),
             _ => mode.ToString()
         };
 
+        private static string FormatHealthFactorName(EHealthFactorType factor) => factor switch
+        {
+            EHealthFactorType.Health => Loc.Eft("Health"),
+            EHealthFactorType.Hydration => Loc.Eft("HYDRATION"),
+            EHealthFactorType.Energy => Loc.Eft("ENERGY"),
+            EHealthFactorType.Radiation => Loc.Eft("DamageType_RadExposure"),
+            EHealthFactorType.Temperature => Loc.Eft("BodyTemperature"),
+            EHealthFactorType.Poisoning => Loc.Eft("DamageType_Poison"),
+            _ => factor.ToString()
+        };
+
+        private static string FormatStimulatorBuffName(EffectsSettings.StimulatorSettings.StimulatorBuffSettings buff)
+        {
+            if (buff.BuffType == EStimulatorBuffType.SkillRate && !string.IsNullOrEmpty(buff.SkillName))
+                return Loc.Eft(buff.SkillName);
+
+            return buff.BuffType switch
+            {
+                EStimulatorBuffType.HealthRate => Loc.Eft("HealthRate"),
+                EStimulatorBuffType.EnergyRate => Loc.Eft("EnergyRate"),
+                EStimulatorBuffType.HydrationRate => Loc.Eft("HydrationRate"),
+                EStimulatorBuffType.MaxStamina => Loc.Eft("MaxStamina"),
+                EStimulatorBuffType.StaminaRate => Loc.Eft("StaminaRate"),
+                EStimulatorBuffType.StomachBloodloss => Loc.Eft("StomachBloodloss"),
+                EStimulatorBuffType.ContusionBlur => Loc.Eft("ContusionBlur"),
+                EStimulatorBuffType.ContusionWiggle => Loc.Eft("ContusionWiggle"),
+                EStimulatorBuffType.Pain => Loc.Eft("Pain"),
+                EStimulatorBuffType.HandsTremor => Loc.Eft("HandsTremor"),
+                EStimulatorBuffType.QuantumTunnelling => Loc.Eft("QuantumTunnelling"),
+                EStimulatorBuffType.RemoveNegativeEffects => Loc.Eft("RemoveNegativeEffects"),
+                EStimulatorBuffType.RemoveAllBuffs => Loc.Eft("RemoveAllBuffs"),
+                EStimulatorBuffType.RemoveAllBloodLosses => Loc.Eft("Removeallbloodlosses"),
+                EStimulatorBuffType.DamageModifier => Loc.Eft("DamageModifier"),
+                EStimulatorBuffType.WeightLimit => Loc.Eft("WeightLimit"),
+                EStimulatorBuffType.UnknownToxin => Loc.Eft("UnknownToxin"),
+                EStimulatorBuffType.LethalToxin => Loc.T("Смертельный токсин", "Lethal toxin"),
+                _ => !string.IsNullOrEmpty(buff.BuffName) ? Loc.Eft(buff.BuffName) : buff.BuffType.ToString()
+            };
+        }
+
+        private static string FormatStimulatorBuffLine(EffectsSettings.StimulatorSettings.StimulatorBuffSettings buff, string secUnit)
+        {
+            bool zeroVal = Mathf.Abs(buff.Value) < 0.0001f;
+            if (zeroVal && Mathf.Abs(buff.Delay) < 0.0001f && (buff.Duration <= 0f || buff.Duration >= 7200f))
+                return "";
+
+            string col = buff.IsBuff ? "#7CC850" : "#E05050";
+            string name = FormatStimulatorBuffName(buff);
+            if (zeroVal &&
+                buff.BuffType != EStimulatorBuffType.RemoveAllBloodLosses &&
+                buff.BuffType != EStimulatorBuffType.RemoveNegativeEffects &&
+                buff.BuffType != EStimulatorBuffType.RemoveAllBuffs)
+            {
+                name = $"{Loc.Eft("Applies", "Вызывает", "Applies")} {name}";
+            }
+
+            string valStr = "";
+            if (!zeroVal)
+            {
+                float v = buff.AbsoluteValue ? buff.Value : buff.Value * 100f;
+                string sign = v > 0f ? "+" : "";
+                string suffix = buff.AbsoluteValue ? "" : "%";
+                valStr = $" <color={col}>{sign}{v:0.##}{suffix}</color>";
+            }
+
+            var meta = new List<string>(3);
+            if (buff.Chance < 0.9999f)
+                meta.Add($"{Loc.Eft("UI/ItemAttribute/Chance", "Шанс", "Chance")} {Mathf.RoundToInt(buff.Chance * 100f)}%");
+            if (buff.Delay > 1f)
+                meta.Add($"{Loc.Eft("Del.", "Зад.", "Del.")} {buff.Delay:0.#}{secUnit}");
+            if (buff.Duration > 0f && buff.Duration < 7200f)
+                meta.Add($"{Loc.Eft("Dur.", "Длит.", "Dur.")} {buff.Duration:0.#}{secUnit}");
+
+            string metaStr = meta.Count > 0 ? $" <color=#9E9888>({string.Join(" / ", meta)})</color>" : "";
+            return $"• <color={col}>{name}</color>{valStr}{metaStr}";
+        }
+
         private static string FormatDamageEffectRu(EDamageEffectType eff) => eff switch
         {
-            EDamageEffectType.LightBleeding => Loc.T("Лёгкое кровотечение", "Light bleeding"),
-            EDamageEffectType.HeavyBleeding => Loc.T("Тяжёлое кровотечение", "Heavy bleeding"),
+            EDamageEffectType.LightBleeding => Loc.Eft("LightBleeding"),
+            EDamageEffectType.HeavyBleeding => Loc.Eft("HeavyBleeding"),
             EDamageEffectType.Fracture => Loc.Eft("BrokenBone"),
             EDamageEffectType.Pain => Loc.Eft("Pain"),
             EDamageEffectType.DestroyedPart => Loc.T("Уничтоженная часть тела", "Destroyed body part"),
             EDamageEffectType.Contusion => Loc.Eft("Contusion"),
             EDamageEffectType.Intoxication => Loc.Eft("DamageType_Poison"),
-            EDamageEffectType.LethalIntoxication => Loc.T("Тяжёлое отравление", "Lethal intoxication"),
-            EDamageEffectType.RadExposure => Loc.T("Радиация", "Radiation"),
+            EDamageEffectType.LethalIntoxication => Loc.Eft("REMOVES TOXICATION"),
+            EDamageEffectType.RadExposure => Loc.Eft("REMOVES RADIATION EXPOSURE"),
             _ => eff.ToString()
         };
 
@@ -1257,20 +1456,127 @@ namespace FastMenu
             _gridViews.Clear();
             if (_gridsHostRt != null)
             {
+                bool useModularVest = ModularInventoryLayout.IsModularContainer(_item) && packed != null && packed.Count > 0;
                 for (int i = _gridsHostRt.childCount - 1; i >= 0; i--)
-                    Destroy(_gridsHostRt.GetChild(i).gameObject);
-
-                if (packed != null && _item is CompoundItem container)
                 {
+                    var child = _gridsHostRt.GetChild(i);
+                    // Preserve polygonal fill/border graphics across refreshes so Unity's deferred Destroy never wipes them out
+                    if (useModularVest && (child.name == "ModularPolyFill" || child.name == "ModularPolyBorder"))
+                        continue;
+                    Destroy(child.gameObject);
+                }
+
+                var winBg = GetComponent<Image>();
+                var winOutl = GetComponent<Outline>();
+                var existingHost = _gridsHostRt.GetComponent<ModularLayoutHost>();
+
+                // Always hide outer rectangular window backdrop for structured items (including folded items showing only InfoHost)
+                // so each section (Info, Slots/Plates, Grids) is hugged cleanly by its own frame without extra background boxes.
+                bool hideOuterBox = _item is CompoundItem && (slots.Count > 0 || (packed != null && packed.Count > 0) || _showInfo);
+                if (hideOuterBox)
+                {
+                    if (winBg != null)
+                    {
+                        winBg.color = Color.clear;
+                        winBg.raycastTarget = false;
+                    }
+                    if (winOutl != null) winOutl.enabled = false;
+                }
+                else
+                {
+                    if (winBg != null)
+                    {
+                        winBg.color = new Color(0.05f, 0.055f, 0.06f, 0.98f);
+                        winBg.raycastTarget = true;
+                    }
+                    if (winOutl != null) winOutl.enabled = true;
+                }
+
+                if (useModularVest && packed != null && _item is CompoundItem vestContainer)
+                {
+                    var gHostBg = _gridsHostRt.GetComponent<Image>();
+                    var gHostOutl = _gridsHostRt.GetComponent<Outline>();
+                    if (gHostBg != null) gHostBg.color = Color.clear;
+                    if (gHostOutl != null) gHostOutl.enabled = false;
+
+                    var modHost = existingHost ?? _gridsHostRt.gameObject.AddComponent<ModularLayoutHost>();
+                    modHost.ScopeKey = !string.IsNullOrEmpty(_item.StringTemplateId) ? _item.StringTemplateId : _item.Id;
+                    modHost.FillColor = new Color(0.04f, 0.045f, 0.05f, 0.95f);
+                    modHost.BorderColor = FastMenuWidgets.BorderOlive;
+                    modHost.BorderThickness = 1.5f;
+                    modHost.OnEditStateChanged = isEditing => ModularInventoryLayout.ApplyEditButtonStyle(_modEditBtn, isEditing);
+                    var winRt = GetComponent<RectTransform>();
+                    int vestSlotCount = slots.Count;
+                    string vestBodyText = _baseBodyText;
+                    bool showInfoNow = _showInfo;
+                    modHost.OnBoundsChanged = bounds =>
+                    {
+                        if (winRt == null || _gridsHostRt == null) return;
+                        float topPad = Mathf.Max(0f, bounds.yMax);
+                        float gwTotal = Math.Max(1f, bounds.xMax);
+                        float ghTotal = Math.Max(1f, -bounds.yMin);
+                        float neededW = Math.Max(290f, gwTotal + 24f);
+
+                        // Dynamically reflow Info box & Plates/Slots flush against Header (pixel-exact edge-to-edge)
+                        float curY = -30f;
+                        if (showInfoNow && _infoHostRt != null && _descTxt != null)
+                        {
+                            float infoW = neededW - 24f;
+                            float textW = Math.Max(140f, infoW - 16f);
+                            float textH = Mathf.Ceil(_descTxt.GetPreferredValues(vestBodyText, textW, 0f).y) + 14f;
+                            _infoHostRt.anchoredPosition = new Vector2(0f, curY);
+                            _infoHostRt.sizeDelta = new Vector2(infoW, Math.Max(28f, textH));
+                            curY -= Math.Max(28f, textH);
+                        }
+
+                        if (vestSlotCount > 0 && _slotsHostRt != null && _slotsGlg != null)
+                        {
+                            const float scW = 92f;
+                            const float scH = 82f;
+                            const float sGap = 5f;
+                            float availW = Math.Max(scW + 12f, neededW - 24f);
+                            int fitCols = Math.Max(1, Mathf.FloorToInt((availW - 12f + sGap) / (scW + sGap)));
+                            int cols = Math.Clamp(fitCols, 1, Math.Min(8, vestSlotCount));
+                            if (vestSlotCount <= cols) cols = vestSlotCount;
+                            _slotsGlg.constraintCount = cols;
+                            int rows = (vestSlotCount + cols - 1) / cols;
+                            float sGridW = cols * scW + Math.Max(0, cols - 1) * sGap + 12f;
+                            float sGridH = rows * scH + Math.Max(0, rows - 1) * sGap + 12f;
+                            neededW = Math.Max(neededW, sGridW + 24f);
+                            _slotsHostRt.anchoredPosition = new Vector2(0f, curY);
+                            _slotsHostRt.sizeDelta = new Vector2(sGridW, sGridH);
+                            curY -= sGridH;
+                        }
+
+                        _gridsHostRt.anchoredPosition = new Vector2(0f, curY - topPad);
+                        _gridsHostRt.sizeDelta = new Vector2(gwTotal, ghTotal);
+                        float neededH = (-(curY - topPad)) + ghTotal + 6f;
+                        if (Mathf.Abs(winRt.sizeDelta.x - neededW) > 0.5f || Mathf.Abs(winRt.sizeDelta.y - neededH) > 0.5f)
+                        {
+                            winRt.sizeDelta = new Vector2(neededW, neededH);
+                            CustomWindowDragHeader.ClampToScreen(winRt);
+                        }
+                    };
+                    modHost.ClearBlocks();
+
+                    ModularInventoryLayout.ApplyEditButtonStyle(_modEditBtn, ModularInventoryLayout.IsEditMode(modHost.ScopeKey));
+
                     foreach (var (grid, gx, gy, gw, gh) in packed)
                     {
+                        var modGo = new GameObject($"ModBlock_{grid.ID}", typeof(RectTransform));
+                        modGo.transform.SetParent(_gridsHostRt, false);
+                        var modRt = modGo.GetComponent<RectTransform>();
+                        modRt.anchorMin = new Vector2(0f, 1f);
+                        modRt.anchorMax = new Vector2(0f, 1f);
+                        modRt.pivot = new Vector2(0f, 1f);
+
                         var gridGo = new GameObject($"Grid_{grid.ID}", typeof(RectTransform), typeof(Image), typeof(Outline));
-                        gridGo.transform.SetParent(_gridsHostRt, false);
+                        gridGo.transform.SetParent(modGo.transform, false);
                         var grt = gridGo.GetComponent<RectTransform>();
                         grt.anchorMin = new Vector2(0f, 1f);
                         grt.anchorMax = new Vector2(0f, 1f);
                         grt.pivot = new Vector2(0f, 1f);
-                        grt.anchoredPosition = new Vector2(gx, -gy);
+                        grt.anchoredPosition = Vector2.zero;
                         grt.sizeDelta = new Vector2(gw, gh);
 
                         var gimg = gridGo.GetComponent<Image>();
@@ -1292,7 +1598,7 @@ namespace FastMenu
                         }
 
                         foreach (var kv in grid.ItemCollection)
-                            SpawnGridItemTile(container, grid, grt, kv.Key, kv.Value);
+                            SpawnGridItemTile(vestContainer, grid, grt, kv.Key, kv.Value);
 
                         var prevGo = new GameObject("DropPreview", typeof(RectTransform), typeof(Image));
                         prevGo.transform.SetParent(grt, false);
@@ -1305,6 +1611,75 @@ namespace FastMenu
                         prevGo.SetActive(false);
 
                         _gridViews.Add((grid, grt, prt, pimg));
+
+                        modHost.RegisterBlock(grid.ID, modRt, new Vector2(gx, -gy), new Vector2(gw, gh));
+                    }
+
+                    modHost.FinalizeAndResolveOverlaps();
+                }
+                else
+                {
+                    if (existingHost != null) Destroy(existingHost);
+
+                    if (packed != null && _item is CompoundItem container)
+                    {
+                        float framePad = hideOuterBox ? ModularInventoryLayout.EffectivePadding : 0f;
+                        foreach (var (grid, gx, gy, gw, gh) in packed)
+                        {
+                            var gridGo = new GameObject($"Grid_{grid.ID}", typeof(RectTransform), typeof(Image), typeof(Outline));
+                            gridGo.transform.SetParent(_gridsHostRt, false);
+                            var grt = gridGo.GetComponent<RectTransform>();
+                            grt.anchorMin = new Vector2(0f, 1f);
+                            grt.anchorMax = new Vector2(0f, 1f);
+                            grt.pivot = new Vector2(0f, 1f);
+                            grt.anchoredPosition = new Vector2(gx + framePad, -(gy + framePad));
+                            grt.sizeDelta = new Vector2(gw, gh);
+
+                            var gimg = gridGo.GetComponent<Image>();
+                            gimg.sprite = CustomDragState.GetGridCellSprite();
+                            gimg.type = Image.Type.Tiled;
+                            gimg.pixelsPerUnitMultiplier = 64f / CellSize;
+                            gimg.color = Color.white;
+                            var goutl = gridGo.GetComponent<Outline>();
+                            if (goutl != null) goutl.enabled = false;
+                            FastMenuWidgets.AttachCrispRectBorder(gridGo.transform, FastMenuWidgets.SubGridBorder, 1f);
+
+                            if (_invController != null)
+                            {
+                                var capturedGrid = grid;
+                                gridGo.AddComponent<CustomDropZone>().OnDropAction = ped => TryDropInGrid(capturedGrid, grt, ped);
+                                var boxSel = gridGo.AddComponent<CustomBoxSelectArea>();
+                                boxSel.GridRect = grt;
+                                boxSel.InvController = _invController;
+                            }
+
+                            foreach (var kv in grid.ItemCollection)
+                                SpawnGridItemTile(container, grid, grt, kv.Key, kv.Value);
+
+                            var prevGo = new GameObject("DropPreview", typeof(RectTransform), typeof(Image));
+                            prevGo.transform.SetParent(grt, false);
+                            var prt = prevGo.GetComponent<RectTransform>();
+                            prt.anchorMin = new Vector2(0f, 1f);
+                            prt.anchorMax = new Vector2(0f, 1f);
+                            prt.pivot = new Vector2(0f, 1f);
+                            var pimg = prevGo.GetComponent<Image>();
+                            pimg.raycastTarget = false;
+                            prevGo.SetActive(false);
+
+                            _gridViews.Add((grid, grt, prt, pimg));
+                        }
+
+                        // Attach crisp outer border AFTER grid children with matching resolution-scaled padding
+                        if (hideOuterBox)
+                        {
+                            _gridsHostRt.sizeDelta = new Vector2(packW + framePad * 2f, packH + framePad * 2f);
+                            var gHostBg = _gridsHostRt.GetComponent<Image>() ?? _gridsHostRt.gameObject.AddComponent<Image>();
+                            gHostBg.color = new Color(0.04f, 0.045f, 0.05f, 0.95f);
+                            gHostBg.raycastTarget = false;
+                            var gHostOutl = _gridsHostRt.GetComponent<Outline>();
+                            if (gHostOutl != null) gHostOutl.enabled = false;
+                            FastMenuWidgets.AttachCrispRectBorder(_gridsHostRt, FastMenuWidgets.BorderOlive, 1.5f);
+                        }
                     }
                 }
             }
@@ -1357,10 +1732,14 @@ namespace FastMenu
             var irt = iconGo.GetComponent<RectTransform>();
             FastMenuWidgets.ApplyIconRotation(irt, loc.r, w, h, CellSize);
             var iconImg = iconGo.GetComponent<Image>();
-            iconImg.preserveAspect = true;
+            bool isFoldedSubTile = FoldableContainersSupport.IsFolded(item);
+            // Compress icon into the collapsed Width x 1 tile when folded
+            iconImg.preserveAspect = !isFoldedSubTile;
             iconImg.raycastTarget = false;
             bool examined = _invController == null || _invController.Examined(item);
             CustomDragState.BindItemIcon(iconImg, item);
+            if (isFoldedSubTile)
+                iconImg.color = new Color(0.82f, 0.88f, 0.92f, 0.95f);
             if (examined)
             {
                 FastMenuWidgets.AttachArmorClassBadge(tile.transform, item, _font);

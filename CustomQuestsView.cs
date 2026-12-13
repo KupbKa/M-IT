@@ -101,6 +101,14 @@ namespace FastMenu
                 new Vector2(0.14f, 0.945f), new Vector2(0.99f, 0.99f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
 
+            var acceptAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ВЗЯТЬ ВСЕ", "ACCEPT ALL"), 12.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, AcceptAllAvailableQuestsAsync);
+            var aabrt = acceptAllBtn.GetComponent<RectTransform>();
+            aabrt.anchorMin = new Vector2(0.008f, 0.12f);
+            aabrt.anchorMax = new Vector2(0.135f, 0.88f);
+            aabrt.offsetMin = Vector2.zero;
+            aabrt.offsetMax = Vector2.zero;
+
             var tasksBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.Eft("TASKS"), 13f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
                 {
@@ -111,13 +119,13 @@ namespace FastMenu
                 });
             _tasksOnlyBtnImg = tasksBtn.GetComponent<Image>();
             var tkrt = tasksBtn.GetComponent<RectTransform>();
-            tkrt.anchorMin = new Vector2(0.01f, 0.12f);
-            tkrt.anchorMax = new Vector2(0.16f, 0.88f);
+            tkrt.anchorMin = new Vector2(0.141f, 0.12f);
+            tkrt.anchorMax = new Vector2(0.258f, 0.88f);
             tkrt.offsetMin = Vector2.zero;
             tkrt.offsetMax = Vector2.zero;
 
             var sInput = FastMenuWidgets.CreateInputField(topBar.transform, _font, Loc.T("Поиск (название, карта, условие)...", "Search (quest, map, condition)..."), 13f,
-                new Vector2(0.17f, 0.12f), new Vector2(0.65f, 0.88f));
+                new Vector2(0.264f, 0.12f), new Vector2(0.65f, 0.88f));
             sInput.onValueChanged.AddListener(val =>
             {
                 _searchQuery = val?.Trim() ?? "";
@@ -1971,6 +1979,52 @@ namespace FastMenu
             BuildQuestGridSide(Loc.T("ПРЕДМЕТЫ ДЛЯ ЗАДАНИЙ В СХРОНЕ", "OFF-RAID QUEST STASH"), stashCont,
                 new Vector2(0.57f, 0.83f), new Vector2(0.93f, 0.96f),
                 new Vector2(0.515f, 0.02f), new Vector2(0.99f, 0.81f), scrollbarOnLeft: false);
+        }
+
+        private bool _isAcceptingAll;
+        private async void AcceptAllAvailableQuestsAsync()
+        {
+            if (_isAcceptingAll || _questController == null) return;
+            _isAcceptingAll = true;
+            CustomDragState.SuppressCharRefresh = true;
+            try
+            {
+                IEnumerable<Quest> qEnum = _questController.Quests
+                    .Where(q => q != null && q.QuestStatus == EQuestStatus.AvailableForStart && IsTraderUnlockedInProfile(q.Template?.TraderId));
+                if (!string.IsNullOrEmpty(_selectedTraderId))
+                    qEnum = qEnum.Where(q => string.Equals(q.Template?.TraderId, _selectedTraderId, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(_searchQuery) && _searchQuery.Length >= 2)
+                    qEnum = qEnum.Where(q => MatchesQuestSearch(q, _searchQuery));
+
+                var availList = qEnum.ToList();
+                int accepted = 0;
+                foreach (var q in availList)
+                {
+                    var res = await _questController.AcceptQuest(q, true);
+                    if (res.Succeed)
+                        accepted++;
+                    else
+                        Debug.LogWarning($"[FastMenu] AcceptAll AcceptQuest failed for {q.Id}: {res.Error}");
+                }
+
+                if (accepted > 0)
+                {
+                    StashMutationVersion++;
+                    FastMenuUI.MarkNavScanDirty();
+                    RefreshTraderReputationBadges();
+                    CustomDragState.OnRefreshRequested?.Invoke();
+                    Refresh(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[FastMenu] AcceptAllAvailableQuestsAsync error: {ex}");
+            }
+            finally
+            {
+                CustomDragState.SuppressCharRefresh = false;
+                _isAcceptingAll = false;
+            }
         }
 
         private bool _isCompletingAll;

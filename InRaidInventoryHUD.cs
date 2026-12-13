@@ -283,6 +283,15 @@ namespace FastMenu
 
         private static readonly HashSet<string> _rebuildingFloorLootIds = new();
 
+        public static void MarkFloorDirty()
+        {
+            if (_instance != null)
+            {
+                _instance._floorDirty = true;
+                _instance._dirty = true;
+            }
+        }
+
         public static void RefreshFloorItemVisuals(Item? rootItem)
         {
             if (rootItem == null) return;
@@ -395,7 +404,7 @@ namespace FastMenu
         private struct InRaidTileMeta
         {
             public GameObject TileGo;
-            public int X, Y, Stack, MagCount, BoundKey;
+            public int X, Y, W, H, Stack, MagCount, BoundKey;
             public ItemRotation Rot;
             public bool Examined, Unknown, Searching, HasChildren, CheckingMag, CheckedMag;
             public string DurKey;
@@ -853,8 +862,9 @@ namespace FastMenu
                     : (slotType == EquipmentSlot.Backpack ? "FastMenu_InRaid_EnemyBackpack" : null);
                 if (!string.IsNullOrEmpty(posKey) && !PlayerPrefs.HasKey($"{posKey}_X"))
                 {
-                    float defX = 410f;
-                    float defY = slotType == EquipmentSlot.TacticalVest ? 350f : 30f;
+                    // Place enemy rig/backpack directly to the left of the right-hand enemy column (center-anchored 1920x1080)
+                    float defX = 450f;
+                    float defY = slotType == EquipmentSlot.TacticalVest ? 280f : -160f;
                     PlayerPrefs.SetFloat($"{posKey}_X", defX);
                     PlayerPrefs.SetFloat($"{posKey}_Y", defY);
                     PlayerPrefs.Save();
@@ -947,7 +957,13 @@ namespace FastMenu
 
         private void ResetAllRaidLayoutToDefaults()
         {
-            foreach (var winId in new[] { "Gear", "Weapons", "Secured", "Rig", "Backpack", "EnemyGear", "EnemyWeapons", "Loot" })
+            // Clear tracked windows first so SaveSubWindowPositions() inside RebuildAll() doesn't write old coords back
+            _subWindowRts.Clear();
+            _lootPanelGo = null;
+            _savedSubPositions.Clear();
+            _savedLootPos = null;
+
+            foreach (var winId in new[] { "Gear", "Weapons", "Pockets", "SpecialSlots", "Secured", "Rig", "Backpack", "EnemyGear", "EnemyWeapons", "EnemyPockets", "Loot", "FloorVicinity" })
             {
                 PlayerPrefs.DeleteKey($"FastMenu_InRaid_{winId}_X");
                 PlayerPrefs.DeleteKey($"FastMenu_InRaid_{winId}_Y");
@@ -958,8 +974,6 @@ namespace FastMenu
                 PlayerPrefs.DeleteKey($"{pk}_X");
                 PlayerPrefs.DeleteKey($"{pk}_Y");
             }
-            _savedSubPositions.Clear();
-            _savedLootPos = null;
 
             foreach (var key in new[] { "Tasks", "HpHud", "Stamina", "QuickSlots", "MagLoad", "FireMode", "ActionPrompt" })
             {
@@ -976,6 +990,29 @@ namespace FastMenu
             PlayerPrefs.DeleteKey("FastMenu_AlwaysLimbHud");
             PlayerPrefs.DeleteKey("FastMenu_InRaidHideLocks");
             PlayerPrefs.Save();
+
+            if (_lootItem is InventoryEquipment curEnemy)
+            {
+                _autoOpenedEnemyId = null;
+                foreach (var st in new[] { EquipmentSlot.TacticalVest, EquipmentSlot.Backpack })
+                {
+                    if (curEnemy.GetSlot(st)?.ContainedItem is SearchableItem si && CustomInspectWindow.IsContainerOpen(si.Id))
+                    {
+                        var existing = transform.Find($"InspectWin_{si.Id}") as RectTransform;
+                        if (existing != null)
+                        {
+                            float defX = 450f;
+                            float defY = st == EquipmentSlot.TacticalVest ? 280f : -160f;
+                            string pk = st == EquipmentSlot.TacticalVest ? "FastMenu_InRaid_EnemyRig" : "FastMenu_InRaid_EnemyBackpack";
+                            existing.anchoredPosition = new Vector2(defX, defY);
+                            CustomWindowDragHeader.ClampToScreen(existing);
+                            PlayerPrefs.SetFloat($"{pk}_X", existing.anchoredPosition.x);
+                            PlayerPrefs.SetFloat($"{pk}_Y", existing.anchoredPosition.y);
+                        }
+                    }
+                }
+                PlayerPrefs.Save();
+            }
 
             InRaidTasksOverlay.Hide();
             InRaidTasksOverlay.Show();
@@ -1102,8 +1139,39 @@ namespace FastMenu
 
             if (Time.frameCount > _openedFrame && (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Tab)))
             {
+                if (Input.GetKeyDown(KeyCode.Escape) && CustomTradersView.IsQuantityPopupOpen)
+                {
+                    CustomTradersView.CloseQuantityPopup();
+                    return;
+                }
+                CustomBoxSelectArea.CleanupBox();
                 CloseHUD();
                 return;
+            }
+            CustomBoxSelectArea.TickActiveBoxSelection();
+
+            if (Time.frameCount > _openedFrame && Input.GetKeyDown(KeyCode.N) && _invController != null)
+            {
+                var sel = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+                if (sel == null || sel.GetComponent<TMP_InputField>() == null)
+                {
+                    var headItem = mp.Inventory?.Equipment?.GetSlot(EquipmentSlot.Headwear)?.ContainedItem;
+                    if (headItem != null)
+                    {
+                        var tog = headItem.GetItemComponent<TogglableComponent>() ??
+                            (headItem is CompoundItem hci
+                                ? hci.GetAllItems().Select(c => c?.GetItemComponent<TogglableComponent>()).FirstOrDefault(t => t != null)
+                                : null);
+                        if (tog != null)
+                        {
+                            var togRes = tog.Set(!tog.On, true, false);
+                            if (togRes.Succeeded)
+                            {
+                                _ = CustomDragState.RunToggleOrFoldAndRefreshAsync(headItem, _invController.TryRunNetworkTransaction(togRes, null), null);
+                            }
+                        }
+                    }
+                }
             }
 
             if (Time.frameCount > _openedFrame &&
@@ -1346,7 +1414,9 @@ namespace FastMenu
                     var hitItem = grid.GetItemAt(new LocationInGrid(cellX, cellY, ItemRotation.Horizontal));
                     if (hitItem != null && hitItem != dragged)
                     {
-                        if (dragged is Ammo da && hitItem is Magazine hm && hm.MaxCount > hm.Count && hm.CheckCompatibility(da))
+                        if (dragged is Ammo da && hitItem is Magazine hm && FastMenuWidgets.CanLoadAmmoIntoMag(hm, da))
+                            valid = true;
+                        else if (dragged is Ammo dwa && hitItem is Weapon hw && CustomDragState.CanAcceptDrop(dwa, hw))
                             valid = true;
                         else if (dragged is Magazine && hitItem is Weapon)
                             valid = true;
@@ -1628,7 +1698,9 @@ namespace FastMenu
             if (it is not CompoundItem comp) return "";
             var foldComp = it.GetItemComponent<FoldableComponent>();
             string foldTag = foldComp != null && foldComp.Folded ? ":F" : "";
-            return $"{it.StringTemplateId}{foldTag}:{string.Join(",", comp.GetAllItems().Where(c => c != null && c != it).Select(c => c.StringTemplateId).OrderBy(s => s))}";
+            bool hasTogOn = comp.GetAllItems().Any(c => c != null && c.GetItemComponent<TogglableComponent>()?.On == true);
+            string togTag = hasTogOn ? ":T" : "";
+            return $"{it.StringTemplateId}{foldTag}{togTag}:{string.Join(",", comp.GetAllItems().Where(c => c != null && c != it).Select(c => c.StringTemplateId).OrderBy(s => s))}";
         }
 
         private InRaidTileMeta BuildInRaidTileMeta(Item it, LocationInGrid loc, GameObject tileGo)
@@ -1643,11 +1715,16 @@ namespace FastMenu
                 else
                     durKey = FastMenuWidgets.GetItemBottomRightBadge(_invController, it)?.Text ?? "";
             }
+            var csz = it.CalculateCellSize();
+            int cw = loc.r == ItemRotation.Horizontal ? csz.X : csz.Y;
+            int ch = loc.r == ItemRotation.Horizontal ? csz.Y : csz.X;
             return new InRaidTileMeta
             {
                 TileGo = tileGo,
                 X = loc.x,
                 Y = loc.y,
+                W = cw,
+                H = ch,
                 Rot = loc.r,
                 Stack = it.StackObjectsCount,
                 Examined = examined,
@@ -1744,7 +1821,7 @@ namespace FastMenu
                                            prev.CheckedMag == meta.CheckedMag &&
                                            prev.DurKey == meta.DurKey &&
                                            prev.TagKey == meta.TagKey;
-                        if (contentSame && prev.X == meta.X && prev.Y == meta.Y && prev.Rot == meta.Rot)
+                        if (contentSame && prev.X == meta.X && prev.Y == meta.Y && prev.Rot == meta.Rot && prev.W == meta.W && prev.H == meta.H)
                         {
                             if (prev.IconKey != meta.IconKey && !meta.Unknown)
                             {
@@ -1891,6 +1968,7 @@ namespace FastMenu
             }
             prt.anchoredPosition = pos;
             prt.sizeDelta = new Vector2(w, h + 28f);
+            CustomWindowDragHeader.ClampToScreen(prt);
             _subWindowRts[winId] = prt;
             var cg = panel.GetComponent<CanvasGroup>() ?? panel.AddComponent<CanvasGroup>();
             cg.alpha = HideAllLockButtons ? 1f : 0.38f;
@@ -2087,44 +2165,86 @@ namespace FastMenu
             float bpMinH = bpSlotsCount > 0 ? (bpSlotUnderEquip ? (104f + bpSlotH) : bpSlotH) : 0f;
             float bpWinH = Math.Max(100f, 4f + Math.Max(bpH, bpMinH)) + 4f;
 
-            float curX = 12f;
+            float leftX = 12f;
             float gap = 8f;
+            float curY = InRaidMinimalHud.ShowAlwaysLimbHud ? 980f : 1070f;
 
-            // 1. Gear + HP
-            var gearBody = CreateInRaidSubWindow("Gear", Loc.Eft("INVENTORY", "ИНВЕНТАРЬ", "INVENTORY"), new Vector2(curX, 10f), gearW, gearH, includeControls: true);
+            // 1. Gear + HP (top-left, under HP HUD when enabled)
+            float gearY = curY - (gearH + 28f);
+            var gearBody = CreateInRaidSubWindow("Gear", Loc.Eft("INVENTORY", "ИНВЕНТАРЬ", "INVENTORY"), new Vector2(leftX, gearY), gearW, gearH, includeControls: true);
             _playerBodyRt = gearBody;
             BuildGearBlock(gearBody, equip, 0f, showHp: true);
-            curX += gearW + gap;
+            curY = gearY - gap;
 
-            // 2. Pockets + Special Slots + Weapons
-            var weapBody = CreateInRaidSubWindow("Weapons", Loc.T("ОРУЖИЕ И КАРМАНЫ", "WEAPONS & POCKETS"), new Vector2(curX, 10f), weapW, weapH, includeControls: false);
-            BuildPocketsBlock(weapBody, pockets, 0f, 0f, includeSpecialSlots: true);
-            CreateEquipSlot(weapBody, equip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, weapY, 4, 2);
-            CreateEquipSlot(weapBody, equip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, weapY, 2, 2);
-            CreateEquipSlot(weapBody, equip, Loc.Eft("ON BACK", "НА СПИНЕ", "ON BACK"), EquipmentSlot.SecondPrimaryWeapon, 0f, weapY - 104f, 4, 2);
-            CreateEquipSlot(weapBody, equip, Loc.Eft("SCABBARD", "НОЖНЫ", "SCABBARD"), EquipmentSlot.Scabbard, 206f, weapY - 104f, 2, 2);
-            curX += weapW + gap;
+            // 2. Separate Weapons, Pockets, and Special Slots windows (stacked vertically down the left edge)
+            float onlyPocketsW = 0f, onlyPocketsH = SubCell;
+            if (pockets?.Grids != null)
+            {
+                foreach (var g in pockets.Grids)
+                {
+                    if (onlyPocketsW > 0f) onlyPocketsW += 4f;
+                    onlyPocketsW += g.GridWidth * SubCell;
+                    onlyPocketsH = Math.Max(onlyPocketsH, g.GridHeight * SubCell);
+                }
+            }
+            float pockWinW = Math.Max(120f, onlyPocketsW) + 12f;
+            float pockWinH = onlyPocketsH + 8f;
 
-            // 3. Secured Container (hidden when playing as Scav)
+            int specCount = pockets?.Slots?.Length ?? 0;
+            float specWinW = Math.Max(100f, specCount > 0 ? specCount * (SubCell + 4f) - 4f : SubCell) + 12f;
+            float specWinH = SubCell + 8f;
+
+            float onlyWeapW = 314f;
+            float onlyWeapH = 208f;
+
+            float weapWinY = curY - (onlyWeapH + 28f);
+            var weapBody = CreateInRaidSubWindow("Weapons", Loc.T("ОРУЖИЕ", "WEAPONS"), new Vector2(leftX, weapWinY), onlyWeapW, onlyWeapH, includeControls: false);
+            CreateEquipSlot(weapBody, equip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, -4f, 4, 2);
+            CreateEquipSlot(weapBody, equip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, -4f, 2, 2);
+            CreateEquipSlot(weapBody, equip, Loc.Eft("ON BACK", "НА СПИНЕ", "ON BACK"), EquipmentSlot.SecondPrimaryWeapon, 0f, -108f, 4, 2);
+            CreateEquipSlot(weapBody, equip, Loc.Eft("SCABBARD", "НОЖНЫ", "SCABBARD"), EquipmentSlot.Scabbard, 206f, -108f, 2, 2);
+            curY = weapWinY - gap;
+
+            float pockY = curY - (pockWinH + 28f);
+            var pockBody = CreateInRaidSubWindow("Pockets", Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS"), new Vector2(leftX, pockY), pockWinW, pockWinH, includeControls: false);
+            HideSubWindowBackdrop(pockBody);
+            BuildPocketsOnlyBlock(pockBody, pockets, 0f, -4f);
+            curY = pockY - gap;
+
+            if (specCount > 0)
+            {
+                float specY = curY - (specWinH + 28f);
+                var specBody = CreateInRaidSubWindow("SpecialSlots", Loc.T("СПЕЦСЛОТЫ", "SPECIAL SLOTS"), new Vector2(leftX, specY), specWinW, specWinH, includeControls: false);
+                BuildSpecialSlotsBlock(specBody, pockets, 0f, -4f);
+                curY = specY - gap;
+            }
+
+            // 3. Secured Container (below Special Slots, hidden when playing as Scav)
             var mainPlayer = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance?.MainPlayer : null;
             bool isScav = mainPlayer != null && mainPlayer.Side == EPlayerSide.Savage;
             if (!isScav)
             {
                 string secTitle = Loc.Eft("POUCH", "ПОДСУМОК", "POUCH");
-                var secBody = CreateInRaidSubWindow("Secured", secTitle, new Vector2(curX, 10f), secWinW, secWinH, includeControls: false);
+                float secY = Math.Max(10f, curY - (secWinH + 28f));
+                var secBody = CreateInRaidSubWindow("Secured", secTitle, new Vector2(leftX, secY), secWinW, secWinH, includeControls: false);
                 BuildContainerBlock(secBody, equip, secTitle, EquipmentSlot.SecuredContainer, secPacked, 0f);
-                curX += secWinW + gap;
             }
 
-            // 4. Tactical Vest
+            // 4. Tactical Vest (second column from left, top-aligned)
+            float rigColX = leftX + gearW + gap;
+            float rigY = Math.Max(10f, 1070f - (rigWinH + 28f));
             string rigTitle = Loc.Eft("TACTICAL RIG", "РАЗГРУЗКА", "TACTICAL RIG");
-            var rigBody = CreateInRaidSubWindow("Rig", rigTitle, new Vector2(curX, 10f), rigWinW, rigWinH, includeControls: false);
+            var rigBody = CreateInRaidSubWindow("Rig", rigTitle, new Vector2(rigColX, rigY), rigWinW, rigWinH, includeControls: false);
+            if (rig != null && ModularInventoryLayout.IsModularContainer(rig))
+                HideSubWindowBackdrop(rigBody);
             BuildContainerBlock(rigBody, equip, rigTitle, EquipmentSlot.TacticalVest, rigPacked, 0f);
-            curX += rigWinW + gap;
 
-            // 5. Backpack
+            // 5. Backpack (directly below Tactical Vest)
+            float bpY = Math.Max(10f, rigY - gap - (bpWinH + 28f));
             string bpTitle = Loc.Eft("BACKPACK", "РЮКЗАК", "BACKPACK");
-            var bpBody = CreateInRaidSubWindow("Backpack", bpTitle, new Vector2(curX, 10f), bpWinW, bpWinH, includeControls: false);
+            var bpBody = CreateInRaidSubWindow("Backpack", bpTitle, new Vector2(rigColX, bpY), bpWinW, bpWinH, includeControls: false);
+            if (bp != null && ModularInventoryLayout.IsModularContainer(bp))
+                HideSubWindowBackdrop(bpBody);
             BuildContainerBlock(bpBody, equip, bpTitle, EquipmentSlot.Backpack, bpPacked, 0f);
         }
 
@@ -2282,13 +2402,24 @@ namespace FastMenu
                     OpenEnemyContainerAndSearch(EquipmentSlot.Backpack, bpSi);
             }
 
-            // 2. Enemy Weapons & Pockets (directly below Enemy Gear)
-            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", $"{Loc.Eft("WEAPONS", "ОРУЖИЕ", "WEAPONS")} & {Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS")} <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>", new Vector2(enemyWeapX, enemyWeapY), weapW, weapH, includeControls: false);
-            BuildPocketsBlock(enemyWeapBody, pockets, 0f, 0f, includeSpecialSlots: false);
-            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, weapY, 4, 2);
-            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, weapY, 2, 2);
-            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON BACK", "НА СПИНЕ", "ON BACK"), EquipmentSlot.SecondPrimaryWeapon, 0f, weapY - 104f, 4, 2);
-            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("SCABBARD", "НОЖНЫ", "SCABBARD"), EquipmentSlot.Scabbard, 206f, weapY - 104f, 2, 2);
+            // 2. Separate Enemy Weapons & Enemy Pockets windows (directly below Enemy Gear)
+            float eWeapW = 314f;
+            float eWeapH = 208f;
+            float eWeapX = 1920f - eWeapW - 12f;
+            float eWeapY = enemyGearY - (eWeapH + 28f) - gap;
+            var enemyWeapBody = CreateInRaidSubWindow("EnemyWeapons", $"{Loc.Eft("WEAPONS", "ОРУЖИЕ", "WEAPONS")} <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>", new Vector2(eWeapX, eWeapY), eWeapW, eWeapH, includeControls: false);
+            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON SLING", "НА РЕМНЕ", "ON SLING"), EquipmentSlot.FirstPrimaryWeapon, 0f, -4f, 4, 2);
+            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("HOLSTER", "КОБУРА", "HOLSTER"), EquipmentSlot.Holster, 206f, -4f, 2, 2);
+            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("ON BACK", "НА СПИНЕ", "ON BACK"), EquipmentSlot.SecondPrimaryWeapon, 0f, -108f, 4, 2);
+            CreateEquipSlot(enemyWeapBody, enemyEquip, Loc.Eft("SCABBARD", "НОЖНЫ", "SCABBARD"), EquipmentSlot.Scabbard, 206f, -108f, 2, 2);
+
+            float ePockW = Math.Max(120f, pocketsW) + 12f;
+            float ePockH = Math.Max(SubCell, pocketsH) + 8f;
+            float ePockX = 1920f - ePockW - 12f;
+            float ePockY = eWeapY - (ePockH + 28f) - gap;
+            var enemyPockBody = CreateInRaidSubWindow("EnemyPockets", $"{Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS")} <color=#E05050>({Loc.T("ВРАГ", "ENEMY")})</color>", new Vector2(ePockX, ePockY), ePockW, ePockH, includeControls: false);
+            HideSubWindowBackdrop(enemyPockBody);
+            BuildPocketsOnlyBlock(enemyPockBody, pockets, 0f, -4f, isEnemyGrid: true);
         }
 
         private static void ComputePocketsBounds(CompoundItem? pockets, bool includeSpecialSlots, out float width, out float height)
@@ -2902,6 +3033,104 @@ namespace FastMenu
             }
         }
 
+        private static void HideSubWindowBackdrop(RectTransform? bodyRt)
+        {
+            var winGo = bodyRt?.parent?.gameObject;
+            if (winGo == null) return;
+            var bg = winGo.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.color = Color.clear;
+                bg.raycastTarget = false;
+            }
+            var outl = winGo.GetComponent<Outline>();
+            if (outl != null) outl.enabled = false;
+            var bodyBg = bodyRt?.GetComponent<Image>();
+            if (bodyBg != null) bodyBg.raycastTarget = false;
+        }
+
+        private void BuildPocketsOnlyBlock(Transform parent, CompoundItem? pockets, float baseX, float baseY, bool isEnemyGrid = false)
+        {
+            if (pockets?.Grids == null || pockets.Grids.Length == 0) return;
+
+            var hostGo = new GameObject("ModularPocketsHost", typeof(RectTransform));
+            hostGo.transform.SetParent(parent, false);
+            var hostRt = hostGo.GetComponent<RectTransform>();
+            hostRt.anchorMin = new Vector2(0f, 1f);
+            hostRt.anchorMax = new Vector2(0f, 1f);
+            hostRt.pivot = new Vector2(0f, 1f);
+            hostRt.anchoredPosition = new Vector2(baseX, baseY);
+            hostRt.sizeDelta = Vector2.zero;
+
+            var modHost = hostGo.AddComponent<ModularLayoutHost>();
+            modHost.ScopeKey = "";
+            modHost.FillColor = new Color(0.04f, 0.045f, 0.05f, 0.94f);
+            modHost.BorderColor = FastMenuWidgets.BorderOlive;
+            modHost.BorderThickness = 1.5f;
+
+            float x = 0f;
+            foreach (var g in pockets.Grids)
+            {
+                float gw = g.GridWidth * SubCell;
+                float gh = g.GridHeight * SubCell;
+
+                var modGo = new GameObject($"ModBlock_{g.ID}", typeof(RectTransform));
+                modGo.transform.SetParent(hostGo.transform, false);
+                var modRt = modGo.GetComponent<RectTransform>();
+                modRt.anchorMin = new Vector2(0f, 1f);
+                modRt.anchorMax = new Vector2(0f, 1f);
+                modRt.pivot = new Vector2(0f, 1f);
+
+                RenderSubGrid(g, modGo.transform, Vector2.zero, gw, gh, EquipmentSlot.Pockets, isEnemyGrid);
+                modHost.RegisterBlock(g.ID, modRt, new Vector2(x, 0f), new Vector2(gw, gh));
+                x += gw + 4f;
+            }
+            modHost.FinalizeAndResolveOverlaps();
+        }
+
+        private void BuildSpecialSlotsBlock(Transform parent, CompoundItem? pockets, float baseX, float baseY)
+        {
+            if (pockets?.Slots == null) return;
+            float x = baseX;
+            foreach (var sp in pockets.Slots)
+            {
+                var sGo = FastMenuWidgets.CreatePanel($"Spec_{sp.Name}", parent,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f), FastMenuWidgets.SlotBg, FastMenuWidgets.BorderOlive);
+                var srt = sGo.GetComponent<RectTransform>();
+                srt.pivot = new Vector2(0f, 1f);
+                srt.anchoredPosition = new Vector2(x, baseY);
+                srt.sizeDelta = new Vector2(SubCell, SubCell);
+
+                var captured = sp;
+                var sh = sGo.AddComponent<CustomSlotDragHighlight>();
+                sh.Slot = captured;
+                sh.InvController = _invController;
+                sh.TargetBg = sGo.GetComponent<Image>();
+                sh.TargetOutline = sGo.GetComponent<Outline>();
+                sh.NormalColor = FastMenuWidgets.SlotBg;
+                sh.NormalBorderColor = FastMenuWidgets.BorderOlive;
+                sGo.AddComponent<CustomDropZone>().OnDropAction = _ =>
+                {
+                    var dragged = CustomDragState.DraggedItem;
+                    if (dragged != null && CustomDragState.TryMove(_invController, dragged, captured.CreateItemAddress()))
+                    {
+                        CustomDragState.EndDrag();
+                        MarkDirtyIfOpen();
+                        RebuildAll();
+                    }
+                };
+                int spTrackedIdx = _trackedSlots.Count;
+                _trackedSlots.Add((captured, captured.ContainedItem?.Id, GetItemIconSignature(captured.ContainedItem), null));
+                if (sp.ContainedItem != null)
+                {
+                    var spTileGo = SpawnTileItem(sGo.transform, sp.ContainedItem);
+                    var spIconImg = spTileGo.GetComponent<CustomDraggableItem>()?.IconImage;
+                    _trackedSlots[spTrackedIdx] = (captured, sp.ContainedItem.Id, GetItemIconSignature(sp.ContainedItem), spIconImg);
+                }
+                x += SubCell + 4f;
+            }
+        }
+
         private void BuildPocketsBlock(Transform parent, CompoundItem? pockets, float baseX, float baseY, bool includeSpecialSlots)
         {
             FastMenuWidgets.CreateText(parent, _font, includeSpecialSlots ? Loc.T("КАРМАНЫ                СПЕЦ СЛОТЫ", "POCKETS                SPECIAL SLOTS") : Loc.Eft("POCKETS", "КАРМАНЫ", "POCKETS"), 12f,
@@ -2989,9 +3218,93 @@ namespace FastMenu
             }
 
             CreateEquipSlot(parent, equip, title, slotType, baseX, -4f, 2, 2);
-            foreach (var (grid, gx, gy, gw, gh) in packed)
+            var slotContainerItem = equip.GetSlot(slotType)?.ContainedItem as CompoundItem;
+            if (slotContainerItem != null && ModularInventoryLayout.IsModularContainer(slotContainerItem) && packed.Count > 0)
             {
-                RenderSubGrid(grid, parent, new Vector2(baseX + 106f + gx, -4f - gy), gw, gh, slotType, equip == _lootItem);
+                var rigItem = slotContainerItem;
+                string scopeKey = !string.IsNullOrEmpty(rigItem.StringTemplateId) ? rigItem.StringTemplateId : rigItem.Id;
+                bool isEnemy = equip == _lootItem;
+
+                var hostGo = new GameObject("ModularRigHost", typeof(RectTransform));
+                hostGo.transform.SetParent(parent, false);
+                var hostRt = hostGo.GetComponent<RectTransform>();
+                hostRt.anchorMin = new Vector2(0f, 1f);
+                hostRt.anchorMax = new Vector2(0f, 1f);
+                hostRt.pivot = new Vector2(0f, 1f);
+                hostRt.anchoredPosition = new Vector2(baseX + 106f, -4f);
+                hostRt.sizeDelta = Vector2.zero;
+
+                var modHost = hostGo.AddComponent<ModularLayoutHost>();
+                modHost.ScopeKey = scopeKey;
+                modHost.FillColor = new Color(0.04f, 0.045f, 0.05f, 0.94f);
+                modHost.BorderColor = FastMenuWidgets.BorderOlive;
+                modHost.BorderThickness = 1.5f;
+
+                // Add Edit/Done toggle button in the Rig sub-window header (next to lock button)
+                Button? rigEditBtn = null;
+                var rigWinHeader = parent.parent != null ? parent.parent.Find("Header") : null;
+                if (rigWinHeader != null && rigWinHeader.Find("ModEditBtn") == null)
+                {
+                    rigEditBtn = FastMenuWidgets.CreateButton(rigWinHeader, _font,
+                        Loc.T("СЕТКА", "EDIT"), 10f,
+                        FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold,
+                        () => ModularInventoryLayout.ToggleEditMode(scopeKey));
+                    rigEditBtn.gameObject.name = "ModEditBtn";
+                    var ebrt = rigEditBtn.GetComponent<RectTransform>();
+                    ebrt.anchorMin = new Vector2(1f, 0.1f);
+                    ebrt.anchorMax = new Vector2(1f, 0.9f);
+                    ebrt.pivot = new Vector2(1f, 0.5f);
+                    ebrt.offsetMin = new Vector2(-28f - 54f, 0f);
+                    ebrt.offsetMax = new Vector2(-28f, 0f);
+                    ModularInventoryLayout.ApplyEditButtonStyle(rigEditBtn, ModularInventoryLayout.IsEditMode(scopeKey));
+                    ModularInventoryLayout.AttachRightClickReset(rigEditBtn, scopeKey, transform, _font);
+                }
+                else if (rigWinHeader != null)
+                {
+                    rigEditBtn = rigWinHeader.Find("ModEditBtn")?.GetComponent<Button>();
+                    ModularInventoryLayout.ApplyEditButtonStyle(rigEditBtn, ModularInventoryLayout.IsEditMode(scopeKey));
+                    ModularInventoryLayout.AttachRightClickReset(rigEditBtn, scopeKey, transform, _font);
+                }
+                modHost.OnEditStateChanged = isEditing => ModularInventoryLayout.ApplyEditButtonStyle(rigEditBtn, isEditing);
+
+                // Dynamically resize InRaidWin_Rig frame to hug all expanded compartments (keeping top edge anchored and on-screen)
+                var rigWinRt = parent.parent as RectTransform;
+                modHost.OnBoundsChanged = bounds =>
+                {
+                    if (rigWinRt == null) return;
+                    float neededW = Math.Max(124f, baseX + 106f + bounds.xMax + 18f);
+                    float neededH = Math.Max(100f, 4f + (-bounds.yMin) + 12f) + 28f;
+                    if (Mathf.Abs(rigWinRt.sizeDelta.x - neededW) > 0.5f || Mathf.Abs(rigWinRt.sizeDelta.y - neededH) > 0.5f)
+                    {
+                        float prevTopY = rigWinRt.anchoredPosition.y + rigWinRt.sizeDelta.y;
+                        rigWinRt.sizeDelta = new Vector2(neededW, neededH);
+                        rigWinRt.anchoredPosition = new Vector2(rigWinRt.anchoredPosition.x, prevTopY - neededH);
+                        CustomWindowDragHeader.ClampToScreen(rigWinRt);
+                    }
+                };
+
+                foreach (var (grid, gx, gy, gw, gh) in packed)
+                {
+                    var modGo = new GameObject($"ModBlock_{grid.ID}", typeof(RectTransform));
+                    modGo.transform.SetParent(hostGo.transform, false);
+                    var modRt = modGo.GetComponent<RectTransform>();
+                    modRt.anchorMin = new Vector2(0f, 1f);
+                    modRt.anchorMax = new Vector2(0f, 1f);
+                    modRt.pivot = new Vector2(0f, 1f);
+
+                    RenderSubGrid(grid, modGo.transform, Vector2.zero, gw, gh, slotType, isEnemy);
+
+                    modHost.RegisterBlock(grid.ID, modRt, new Vector2(gx, -gy), new Vector2(gw, gh));
+                }
+
+                modHost.FinalizeAndResolveOverlaps();
+            }
+            else
+            {
+                foreach (var (grid, gx, gy, gw, gh) in packed)
+                {
+                    RenderSubGrid(grid, parent, new Vector2(baseX + 106f + gx, -4f - gy), gw, gh, slotType, equip == _lootItem);
+                }
             }
             if (FastMenuWidgets.IsBackpackGunSlotModInstalled && slotType == EquipmentSlot.Backpack)
             {
@@ -3178,7 +3491,7 @@ namespace FastMenu
                         _dirty = false;
                     }
                 }
-                else if (dragged is Magazine && slot.ContainedItem is Weapon)
+                else if ((dragged is Magazine || dragged is Ammo) && slot.ContainedItem is Weapon)
                 {
                     if (CustomDragState.TryDropOnItem(_invController, dragged, slot.ContainedItem))
                     {
@@ -3212,35 +3525,10 @@ namespace FastMenu
                         }
                         return;
                     }
-                    var swapRes = ItemManipulator.Swap(dragged, slot.CreateItemAddress(), existing, dragged.CurrentAddress, _invController, true);
-                    if (swapRes.Succeeded)
+                    if (CustomDragState.TryEquipOrSwapSlot(_invController, dragged, slot))
                     {
-                        CustomDragState.EndDrag();
-                        _ = _invController.TryRunNetworkTransaction(swapRes, null);
                         RebuildAll();
                         _dirty = false;
-                    }
-                    else
-                    {
-                        // If direct swap with enemy slot failed, try stashing old item into player containers first, then equipping dragged item
-                        var oldItem = slot.ContainedItem;
-                        var eq = _invController.Inventory?.Equipment;
-                        var targets = new[]
-                        {
-                            eq?.GetSlot(EquipmentSlot.Backpack)?.ContainedItem as CompoundItem,
-                            eq?.GetSlot(EquipmentSlot.TacticalVest)?.ContainedItem as CompoundItem,
-                            eq?.GetSlot(EquipmentSlot.Pockets)?.ContainedItem as CompoundItem
-                        }.Where(c => c != null).Cast<CompoundItem>().ToArray();
-                        if (oldItem != null && targets.Length > 0)
-                        {
-                            var stashOld = ItemManipulator.QuickFindAppropriatePlace(oldItem, _invController, targets, ItemManipulator.EMoveItemOrder.PickUp, true);
-                            if (stashOld.Succeeded)
-                            {
-                                _ = _invController.TryRunNetworkTransaction(stashOld, null);
-                                if (CustomDragState.TryMove(_invController, dragged, slot.CreateItemAddress()))
-                                    RebuildAll();
-                            }
-                        }
                     }
                 }
             };
@@ -3259,7 +3547,8 @@ namespace FastMenu
                     btn.onClick.AddListener(() =>
                     {
                         if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
-                            Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                            Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ||
+                            Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))
                             return;
                         OpenEnemyContainerAndSearch(slotType, contained as SearchableItem);
                     });
@@ -3296,8 +3585,11 @@ namespace FastMenu
             var spriteGo = FastMenuWidgets.CreateRect("IconSprite", go.transform,
                 Vector2.zero, Vector2.one, Color.white);
             var img = spriteGo.GetComponent<Image>();
-            img.preserveAspect = true;
+            bool isFoldedTile = FoldableContainersSupport.IsFolded(item);
+            img.preserveAspect = !isFoldedTile;
             img.raycastTarget = false;
+            if (isFoldedTile)
+                img.color = new Color(0.82f, 0.88f, 0.92f, 0.95f);
             bool examined = _invController == null || _invController.Examined(item);
             CustomDragState.BindItemIcon(img, item);
             if (examined)
@@ -3535,8 +3827,11 @@ namespace FastMenu
             var irt = iconGo.GetComponent<RectTransform>();
             FastMenuWidgets.ApplyIconRotation(irt, loc.r, cw, ch, SubCell);
             var iimg = iconGo.GetComponent<Image>();
-            iimg.preserveAspect = true;
+            bool isFoldedSub = FoldableContainersSupport.IsFolded(it);
+            iimg.preserveAspect = !isFoldedSub;
             iimg.raycastTarget = false;
+            if (isFoldedSub)
+                iimg.color = new Color(0.82f, 0.88f, 0.92f, 0.95f);
             bool subExamined = _invController == null || _invController.Examined(it);
             CustomDragState.BindItemIcon(iimg, it);
             if (subExamined)
@@ -5584,6 +5879,14 @@ namespace FastMenu
                 InRaidMagLoader.TryQuickLoadHeldWeapon(mainPlayer);
             }
 
+            if (!InRaidPauseOverlay.IsOpen && !typingInField &&
+                !CustomSettingsView.IsListeningForKey &&
+                Input.GetKeyDown(FastMenuPlugin.MagazinePresetQuickLoadKey.Value) &&
+                !InRaidMagLoader.IsLoading)
+            {
+                MagazinePresetController.TryQuickLoadByActivePreset(mainPlayer);
+            }
+
             InRaidMinimalHud.EnsureAndTick(mainPlayer);
 
             if (!InRaidInventoryHUD.IsOpen &&
@@ -5884,6 +6187,8 @@ namespace FastMenu
         private readonly Queue<Magazine> _unloadQueue = new();
         private readonly Queue<Magazine> _loadQueue = new();
         private string? _loadQueueAmmoTpl;
+        private readonly Queue<(Magazine Mag, string AmmoTplId)> _presetLoadQueue = new();
+        private string? _activePresetLabel;
         private float _holsterWait;
         private float _holsterSafetyTimer;
         private float _timer;
@@ -5997,11 +6302,39 @@ namespace FastMenu
             }
         }
 
+        public static void StartPresetLoadingQueue(InventoryController invController, Queue<(Magazine Mag, string AmmoTplId)> steps, string? presetName = null)
+        {
+            if (invController == null || steps == null || steps.Count == 0) return;
+            if (IsLoading || IsHandsBusyForMagAction()) return;
+
+            while (steps.Count > 0)
+            {
+                var (firstMag, firstTpl) = steps.Dequeue();
+                if (firstMag == null || firstMag.Count >= firstMag.MaxCount || firstMag.Parent?.Container == null)
+                    continue;
+                var firstAmmo = MagazinePresetController.FindAmmoStacksGlobally(invController, firstMag, firstTpl, inRaid: true)
+                    .FirstOrDefault(a => a != null && a.StackObjectsCount > 0 && a.Parent?.Container != null);
+                if (firstAmmo == null) continue;
+
+                StartLoading(invController, firstAmmo, firstMag);
+                if (_instance != null)
+                {
+                    _instance._presetLoadQueue.Clear();
+                    while (steps.Count > 0)
+                        _instance._presetLoadQueue.Enqueue(steps.Dequeue());
+                    _instance._activePresetLabel = presetName;
+                    if (_instance._hudText != null)
+                        _instance._hudText.text = _instance.FormatMagProgressText();
+                }
+                return;
+            }
+        }
+
         public static void StartLoading(InventoryController invController, Ammo ammo, Magazine mag, Weapon? queueWeapon = null)
         {
             if (IsLoading || IsHandsBusyForMagAction()) return;
             if (invController == null || ammo == null || mag == null) return;
-            if (mag.Count >= mag.MaxCount || ammo.StackObjectsCount <= 0 || !mag.CheckCompatibility(ammo)) return;
+            if (mag.Count >= mag.MaxCount || ammo.StackObjectsCount <= 0 || !FastMenuWidgets.CanLoadAmmoIntoMag(mag, ammo)) return;
             CustomTradersView.CloseSharedQuantityPopup();
 
             EnsureInstance();
@@ -6012,6 +6345,8 @@ namespace FastMenu
             _instance._unloadQueue.Clear();
             _instance._loadQueue.Clear();
             _instance._loadQueueAmmoTpl = null;
+            _instance._presetLoadQueue.Clear();
+            _instance._activePresetLabel = null;
             _instance._holsterWait = 0f;
             _instance._autoQueueWeapon = queueWeapon;
             _instance._timer = 0f;
@@ -6197,6 +6532,27 @@ namespace FastMenu
 
         private bool TryAdvanceLoadQueue(Player? mp)
         {
+            if (_presetLoadQueue.Count > 0 && _invController != null)
+            {
+                while (_presetLoadQueue.Count > 0)
+                {
+                    var (nextMag, nextTpl) = _presetLoadQueue.Dequeue();
+                    if (nextMag == null || nextMag.Count >= nextMag.MaxCount || nextMag.Parent?.Container == null)
+                        continue;
+                    var nextAmmo = MagazinePresetController.FindAmmoStacksGlobally(_invController, nextMag, nextTpl, inRaid: true)
+                        .FirstOrDefault(a => a != null && a.StackObjectsCount > 0 && a.Parent?.Container != null);
+                    if (nextAmmo != null)
+                    {
+                        _mag = nextMag;
+                        _ammo = nextAmmo;
+                        _timer = 0f;
+                        if (_hudText != null)
+                            _hudText.text = FormatMagProgressText();
+                        return true;
+                    }
+                }
+                return false;
+            }
             if (_mag != null && _mag.Count < _mag.MaxCount && _loadQueueAmmoTpl != null && _invController != null)
             {
                 var sameMagNextAmmo = FindLooseEquipmentAmmoForMag(_invController, _mag, _loadQueueAmmoTpl);
@@ -6260,6 +6616,8 @@ namespace FastMenu
             _instance._unloadQueue.Clear();
             _instance._loadQueue.Clear();
             _instance._loadQueueAmmoTpl = null;
+            _instance._presetLoadQueue.Clear();
+            _instance._activePresetLabel = null;
             _instance.EndHandsAndSpeedLimit();
             if (_instance._hudBarGo != null) _instance._hudBarGo.SetActive(false);
             if (hadActive) CustomDragState.OnRefreshRequested?.Invoke();
@@ -6674,7 +7032,7 @@ namespace FastMenu
                 {
                     int beforeMagCount = _mag.Count;
                     int beforeAmmoCount = _ammo != null ? _ammo.StackObjectsCount : 0;
-                    var res = _mag.Apply(_invController, _ammo!, 1, true);
+                    var res = FastMenuWidgets.ApplyAmmoToMag(_invController, _mag, _ammo!, 1, true);
                     if (res.Succeeded)
                     {
                         var capMag = _mag;
@@ -6684,6 +7042,12 @@ namespace FastMenu
                             InRaidInventoryHUD.MarkDirtyIfOpen();
                         });
                         InRaidInventoryHUD.MarkDirtyIfOpen();
+                        if (_presetLoadQueue.Count > 0)
+                        {
+                            if (TryAdvanceLoadQueue(mp)) return;
+                            StopLoading();
+                            return;
+                        }
                         if (beforeMagCount + 1 >= _mag.MaxCount || beforeAmmoCount - 1 <= 0 ||
                             _ammo == null || _ammo.Parent == null || _ammo.CurrentAddress == null)
                         {
@@ -6771,6 +7135,7 @@ namespace FastMenu
         private InRaidOverlayEditFrame? _healthEditFrame;
         private TMP_FontAsset? _hudFont;
         private float _nextHealthTick;
+        private EBodyPart? _hoveredLimbPart;
         private readonly Dictionary<EBodyPart, (RectTransform BarRoot, RectTransform Fill, Image FillImg, TextMeshProUGUI HpTxt, string Label, string LastEffKey)> _limbRows = new();
         private GameObject? _centerDotGo;
         private Image? _centerDotImg;
@@ -7530,6 +7895,28 @@ namespace FastMenu
                 _healthGo.SetActive(showHealth);
             if (showHealth)
                 _healthEditFrame?.SetEditMode(InRaidInventoryHUD.IsOpen);
+            bool canHoverLimb = showHealth && (InRaidInventoryHUD.IsOpen || Cursor.visible);
+            EBodyPart? newHovered = null;
+            if (canHoverLimb)
+            {
+                Vector2 mpos = Input.mousePosition;
+                foreach (var kv in _limbRows)
+                {
+                    if (kv.Value.BarRoot != null && RectTransformUtility.RectangleContainsScreenPoint(kv.Value.BarRoot, mpos, null))
+                    {
+                        newHovered = kv.Key;
+                        break;
+                    }
+                }
+            }
+            if (newHovered != _hoveredLimbPart)
+            {
+                if (_hoveredLimbPart.HasValue && _limbRows.TryGetValue(_hoveredLimbPart.Value, out var prevRow))
+                    FastMenuWidgets.SetBodyPartTooltipHovered(prevRow.BarRoot, false);
+                if (newHovered.HasValue && _limbRows.TryGetValue(newHovered.Value, out var curRow))
+                    FastMenuWidgets.SetBodyPartTooltipHovered(curRow.BarRoot, true);
+                _hoveredLimbPart = newHovered;
+            }
             if (showHealth && Time.unscaledTime >= _nextHealthTick)
             {
                 _nextHealthTick = Time.unscaledTime + 0.12f;
@@ -7727,23 +8114,35 @@ namespace FastMenu
                 _instance.CloseOverlay();
         }
 
+        private static void EnsureInstance()
+        {
+            if (_instance != null) return;
+            var go = new GameObject("FastMenu_InRaidPauseOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            DontDestroyOnLoad(go);
+            var c = go.GetComponent<Canvas>();
+            c.renderMode = RenderMode.ScreenSpaceOverlay;
+            c.overrideSorting = true;
+            c.sortingOrder = 32760;
+            var sc = go.GetComponent<CanvasScaler>();
+            sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            sc.referenceResolution = new Vector2(1920f, 1080f);
+            sc.matchWidthOrHeight = 0.5f;
+            _instance = go.AddComponent<InRaidPauseOverlay>();
+            _instance.BuildUI();
+        }
+
+        public static void OpenSettingsOnly()
+        {
+            EnsureInstance();
+            if (_instance == null) return;
+            _instance.OpenOverlay();
+            _instance.OpenSettings();
+        }
+
         public static void Toggle()
         {
-            if (_instance == null)
-            {
-                var go = new GameObject("FastMenu_InRaidPauseOverlay", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-                DontDestroyOnLoad(go);
-                var c = go.GetComponent<Canvas>();
-                c.renderMode = RenderMode.ScreenSpaceOverlay;
-                c.overrideSorting = true;
-                c.sortingOrder = 32760;
-                var sc = go.GetComponent<CanvasScaler>();
-                sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                sc.referenceResolution = new Vector2(1920f, 1080f);
-                sc.matchWidthOrHeight = 0.5f;
-                _instance = go.AddComponent<InRaidPauseOverlay>();
-                _instance.BuildUI();
-            }
+            EnsureInstance();
+            if (_instance == null) return;
 
             if (_instance._settingsHost != null && _instance._settingsHost.activeSelf)
             {

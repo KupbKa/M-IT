@@ -397,12 +397,9 @@ namespace FastMenu
 
         public void OnPointerDown(PointerEventData eventData) { }
 
-        private static bool IsCtrlHeld() =>
-            Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-
         public void OnBeginDrag(PointerEventData eventData)
         {
-            if (eventData.button == PointerEventData.InputButton.Left && IsCtrlHeld())
+            if (eventData.button == PointerEventData.InputButton.Left)
                 IsDragging = true;
         }
 
@@ -429,7 +426,7 @@ namespace FastMenu
 
         public void OnDrag(PointerEventData eventData)
         {
-            if (!IsDragging || !IsCtrlHeld() || Weapon == null || ModItem == null || Bone == null || Cam == null)
+            if (!IsDragging || Weapon == null || ModItem == null || Bone == null || Cam == null)
                 return;
 
             AttachmentOffsetStore.TryGetOffset(Weapon.StringTemplateId, SlotPath, ModItem.StringTemplateId, out var cur);

@@ -1,5 +1,32 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.1.0] — 2026-12-13
+
+### New Features
+- **Consumable Merging (Drag-and-Drop):** Optional toggle (`EnableConsumableMerge`, default on) to merge matching items with remaining charges — **medkits/pills/stimulators**, **food/drink**, **keys/keycards**, and **repair kits** — in both stash (synced via `MITMergeServer`) and raid (including vanilla `GridView`). Target highlights green, empty sources are removed, and merging FiR with non-FiR strips the FiR mark.
+- **Foldable Backpacks & Rigs:** Optional toggle (`EnableFoldableContainers`, default on) to fold empty backpacks and rigs (height > 1) into **`Width × 1`** via **RMB → `FOLD`/`UNFOLD`** or **MMB**. Blocks folding equipped or non-empty containers (including plates/inserts/mods), prevents dropping items inside folded containers, checks free space before unfolding, and auto-unfolds when equipped. Fully synced with `MITMergeServer`.
+- **Modular Rig & Pocket Layout:** Freely arrange grid sections on tactical rigs, multi-grid containers (2+ grids), and in-raid pockets via **`EDIT`** (RMB to reset). Supports click, `Shift`-click, box selection, group dragging, magnetic snapping, AABB collision prevention, union-polygon borders, and persistent `PlayerPrefs` positions synced across open windows.
+- **Magazine Loadout Presets:** New **`Magazine Loadout`** editor (`520×636`) backed by native profile `MagBuildsStorage` presets (up to 30, search, create/rename/delete/save). Includes a 5-slot tape (`Top` / `Loop` / `Bottom`) with `▲`/`▼` reordering, 4-column ammo picker with stock counts, `±1` (`Shift` `±5`) / manual input, smart partial magazine top-up (`Bottom → Loop → Top`), and one-click missing ammo purchasing outside raid. Accessible via **RMB → `Magazine Loadout ▸`** and the in-raid quick-load hotkey **`K`**.
+- **Server Mod (`MITMergeServer`, SPT 4.1.x):** Added companion server plugin (`SPT/user/mods/MITMergeServer/`) handling persistent `MergeConsumable` and `FoldContainer` item events and folded container sizing.
+
+### Inventory, Character & Raid HUD
+- **Non-Extractable Magazines & Revolvers:** Prevented removing revolver cylinders (`CylinderMagazine`), enabled direct ammo drag-and-drop and unlimited **`LOAD AMMO ▸`** context submenus for internal/tubular/cylinder magazines, and disabled low-mag warnings/auto-buy for them.
+- **One-Click Healing & Quick-Equip Swap:** Added **`HEAL ALL`** in the out-of-raid meds context menu. Equipping into an occupied slot now cleanly swaps, relocates to free space (both orientations), or moves the old item out (`TryEquipOrSwapSlot`); unexamined items cannot be quick-equipped in raid.
+- **Expanded Inspect Windows:** Separated item descriptions/stats into a bordered `InfoHost` panel; added **knife** stats, **repair kit** resources, detailed **med** effects (`UseTime`, colored `HealthEffects`), and line-by-line **stimulator** buff breakdowns using native `Loc.Eft(...)` localization.
+- **In-Raid HUD Split & Hotkeys:** Split player windows into **`Weapons`**, **`Pockets`** (modular), and **`SpecialSlots`** (and enemy **`Weapons`/`Pockets`**); added **`N`** to toggle helmet night-vision/visor/modules and **`K`** for preset mag loading. Added `SETTINGS` button to the vanilla pause menu when custom raid HUD is disabled; `EnableInRaidUI` now latches at raid start and applies on the next raid.
+- **Character, Clothing & Weapon Customizer:** Clothing preview hint and **`RESET ✕`** moved to header with RMB try-on and async load guards; Medicine window adds **`i`** inspect buttons, armor class badges, and detailed hover tooltips; Character `NO GRENADES` badge supports list tooltip and click auto-equip/buy; attachment sliding now uses plain **LMB** (no `Ctrl` needed).
+
+### Quests, Flea Market, Traders & Messages
+- **Weapon Parts Sale Toggle (`Parts`):** Added a **`Parts`** checkbox next to `Flea` in the header to globally choose whether weapons are sold disassembled or whole across all sell actions.
+- **Flea Auto-Sell Progress Bar:** Header now displays live Flea auto-sell progress (`sold/total`, remaining count) with a cancel (**`✕`**) button.
+- **Flea Market Upgrades:** Added box selection, configurable page size (`10–300`, default `100`), server re-query for hiding locked offers, improved paged filtering, removed `Valuables` category and `Lv.0` armor filter (row auto-hides if empty), added currency-aware undercut conversion (`$`/`€`), return dragging & currency symbols, unified return collection across all Flea dialogs, and detailed listing restriction tooltips (up to 4 blocked nested items/ammo or missing FiR).
+- **Traders, Quests & Messages:** Added **`ACCEPT ALL`** in Quests (respecting selected trader & search filter); added **MMB** examining in Traders; unified cursor-anchored quantity popup (`Enter`/`Space` confirm, `Escape`/outside click cancel) across Traders and Flea.
+
+### UI, Localization & Fixes
+- **Cascading RMB Submenus & Cleaner Grids:** Moved ammo loading and magazine loadout actions into right-side submenus, changed context menu text from gold to beige, and removed background grid lines in Builds, Hideout crafts, Messages attachments, Traders assort, and Flea offers.
+- **Language Sync & Instant Examine Updates:** `Mod Language` now syncs EFT game language and `LocalizationManager` culture; examining items instantly updates icons, names, and `?` overlays across all open views via `OnItemExamined`.
+- **Fixes & Cleanup:** Fixed box selection state on mouse hold, Hideout tooltip restoration, nested `TogglableComponent` (`:T`) icon signatures, Build mod scroll auto-hide, and `Escape` handling; disabled dev hotkey (`Alt+Shift+F9`).
+
 ## [2.0.9] — 2026-12-10
 
 ### Fixes & Stability

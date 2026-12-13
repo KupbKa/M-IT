@@ -144,7 +144,7 @@ namespace FastMenu
             var attachGridHost = FastMenuWidgets.CreateRect("AttachGridHost", attachPanel.transform,
                 new Vector2(0.01f, 0.01f), new Vector2(0.99f, 0.95f), Color.clear);
             _attachGridHost = attachGridHost;
-            FastMenuWidgets.CreateStashStyleGrid(attachGridHost.transform, "MsgAttachmentsGrid", CustomDragState.CurrentStashCellSize, out _attachContent);
+            FastMenuWidgets.CreateStashStyleGrid(attachGridHost.transform, "MsgAttachmentsGrid", CustomDragState.CurrentStashCellSize, out _attachContent, showGridLines: false);
             var attachBox = _attachContent.gameObject.AddComponent<CustomBoxSelectArea>();
             attachBox.GridRect = _attachContent;
             attachBox.InvController = _invController;
@@ -1104,6 +1104,44 @@ namespace FastMenu
                     return true;
             }
             return false;
+        }
+
+        public static async System.Threading.Tasks.Task<List<Item>> GetRagfairUnclaimedItemsAsync(SocialNetwork? social)
+        {
+            var result = new List<Item>();
+            if (social?.Dialogues == null) return result;
+
+            var seenMsgItems = new HashSet<string>();
+            var candidates = social.Dialogues.Where(d => d != null && (
+                d.Type == ChatShared.EMessageType.FleamarketMessage ||
+                string.Equals(d._id, "5ac3b934156ae10c4430e83c", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(d.Name, "Барахольщик", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(d.Name, "Ragman", StringComparison.OrdinalIgnoreCase)
+            )).ToList();
+
+            foreach (var dlg in candidates)
+            {
+                var tcs = new System.Threading.Tasks.TaskCompletionSource<ChatShared.DialogueChatMessage[]?>();
+                social.AllAttachmentsFromDialog(dlg._id, msgs => tcs.TrySetResult(msgs));
+                var msgs = await tcs.Task;
+                if (msgs == null) continue;
+                foreach (var m in msgs)
+                {
+                    if (m == null) continue;
+                    // SPT sends Flea Market sales/returns as MessageWithItems (13), not FleamarketMessage (4); quest rewards are 10/11/12.
+                    if (m.Type != ChatShared.EMessageType.FleamarketMessage &&
+                        m.Type != ChatShared.EMessageType.MessageWithItems)
+                        continue;
+                    var items = m.Items?.Stash?.Grid?.Items;
+                    if (items == null) continue;
+                    foreach (var it in items)
+                    {
+                        if (it != null && seenMsgItems.Add(it.Id))
+                            result.Add(it);
+                    }
+                }
+            }
+            return result;
         }
 
         public static async System.Threading.Tasks.Task<List<Item>> GetDialogueUnclaimedItemsAsync(

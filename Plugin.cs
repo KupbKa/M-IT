@@ -20,7 +20,7 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.0.9";
+        public const string PluginVersion = "2.1.0";
         internal const bool EnableDevTools = false;
 
         internal static ManualLogSource Log = null!;
@@ -34,11 +34,14 @@ namespace FastMenu
         internal static ConfigEntry<string> PriceDisplayMode = null!;
         internal static ConfigEntry<bool> EnableMultiSelectAndSwap = null!;
         internal static ConfigEntry<bool> EnableWeaponCustomizer = null!;
+        internal static ConfigEntry<bool> EnableConsumableMerge = null!;
+        internal static ConfigEntry<bool> EnableFoldableContainers = null!;
         internal static ConfigEntry<string> InRaidModdingMode = null!;
         internal static ConfigEntry<bool> EnableMemoryCleanupOptimization = null!;
         internal static ConfigEntry<string> FloorVicinityMode = null!;
         internal static ConfigEntry<bool> FloorVicinityUseAttention = null!;
         internal static ConfigEntry<UnityEngine.KeyCode> FloorVicinityKey = null!;
+        internal static ConfigEntry<UnityEngine.KeyCode> MagazinePresetQuickLoadKey = null!;
         internal static ConfigEntry<bool> ShowModItemSource = null!;
 
         internal static int GetFloorVicinityMode()
@@ -66,9 +69,11 @@ namespace FastMenu
         }
         internal static bool? ChosenUseMod;
         internal static bool VanillaDoubleTapO;
+        private static bool? _raidUiForCurrentRaid;
+        internal static void LatchRaidUiForCurrentRaid() => _raidUiForCurrentRaid = EnableInRaidUI.Value;
         internal static bool IsModActive => Enabled.Value && ChosenUseMod != false;
         internal static bool IsMenuActive => IsModActive && EnableCustomMenu.Value;
-        internal static bool IsRaidUiActive => IsModActive && EnableInRaidUI.Value;
+        internal static bool IsRaidUiActive => IsModActive && (CustomDragState.IsActuallyInRaid ? (_raidUiForCurrentRaid ?? EnableInRaidUI.Value) : EnableInRaidUI.Value);
         internal static FastMenuPlugin? Instance { get; private set; }
         internal static readonly Stopwatch BootTimer = Stopwatch.StartNew();
         private float _lastOKeyTime = -10f;
@@ -110,17 +115,14 @@ namespace FastMenu
                 ru ? "Включить UI в рейде" : "Enable UI in raid",
                 true,
                 ru
-                    ? "Включает кастомный интерфейс в рейде (HUD здоровья/стамины, инвентарь по Tab, быстрые слоты, задачи, селекторы гранат и магазинов). Если выключено — используется стандартный интерфейс игры."
-                    : "Enables a custom interface in raids (health/stamina HUD, inventory tab, quick slots, tasks, grenade and magazine selectors). When disabled, the default game interface is used."
+                    ? "Включает кастомный интерфейс в рейде (HUD здоровья/стамины, инвентарь по Tab, быстрые слоты, задачи, селекторы гранат и магазинов). Если выключено — используется стандартный интерфейс игры. Изменение вступает в силу в следующем рейде."
+                    : "Enables a custom interface in raids (health/stamina HUD, inventory tab, quick slots, tasks, grenade and magazine selectors). When disabled, the default game interface is used. Takes effect in the next raid."
             );
 
             EnableInRaidUI.SettingChanged += (_, __) =>
             {
-                if (!CustomDragState.IsActuallyInRaid) return;
-                if (IsRaidUiActive)
-                    GameWorldStartedPatch.EnableCustomRaidUiLive();
-                else
-                    GameWorldStartedPatch.DisableCustomRaidUiLive();
+                if (CustomDragState.IsActuallyInRaid)
+                    Log?.LogInfo("FastMenu: EnableInRaidUI changed during raid; will apply in the next raid.");
             };
 
             WorkWithProfileDuringLoading = Config.Bind(
@@ -245,6 +247,34 @@ namespace FastMenu
                 CustomDragState.OnRefreshRequested?.Invoke();
             };
 
+            EnableConsumableMerge = Config.Bind(
+                secInv,
+                ru ? "Объединение расходников (Drag-and-Drop)" : "Consumable merge (Drag-and-Drop)",
+                true,
+                ru
+                    ? "Позволяет перетаскивать один предмет с ограниченным ресурсом на другой такой же (одинаковый TemplateId) для объединения остатков:\n" +
+                      "• Медицина (MedKit, Drugs, Stimulator), еда/вода (FoodDrink), ключи и ключ-карты, ремнаборы.\n" +
+                      "• При смешивании FIR и не-FIR статус «Найдено в рейде» снимается с результата и остатка.\n" +
+                      "• В схроне синхронизируется через серверный мод MITMergeServer.dll, в рейде работает локально."
+                    : "Allows dragging one limited-resource item onto another identical item (same TemplateId) to combine remaining uses:\n" +
+                      "• Meds (MedKit, Drugs, Stimulator), Food/Drink, Keys/Keycards, Repair Kits.\n" +
+                      "• Mixing FIR and non-FIR clears Found-In-Raid on both result and remainder.\n" +
+                      "• In stash syncs via MITMergeServer.dll; in raid runs locally."
+            );
+
+            EnableFoldableContainers = Config.Bind(
+                secInv,
+                ru ? "Складывание рюкзаков и разгрузок" : "Collapsible backpacks and rigs",
+                true,
+                ru
+                    ? "Позволяет складывать пустые рюкзаки и разгрузки (без лута, бронеплит и вставок) в размер Width×1:\n" +
+                      "• СКМ по предмету или пункт «Сложить / Разложить» в контекстном меню (ПКМ).\n" +
+                      "• В меню синхронизируется через серверный мод MITMergeServer.dll, в рейде работает локально."
+                    : "Allows folding empty backpacks and rigs (no loot, plates, or soft inserts) to Width×1:\n" +
+                      "• Middle-click or Fold / Unfold in right-click context menu.\n" +
+                      "• In menu syncs via MITMergeServer.dll; in raid runs locally."
+            );
+
             string[] raidModdingModes = ru
                 ? new[] { "Выкл. (как в оригинале)", "Только с мультитулом", "Всегда (без мультитула)" }
                 : new[] { "Off (Vanilla)", "With Multitool", "Always (No Multitool)" };
@@ -301,6 +331,15 @@ namespace FastMenu
                 ru
                     ? "Клавиша для открытия инвентаря с окном предметов рядом на полу (по умолчанию H — рядом с WASD, не занята в оригинале). Можно также переназначить в Настройки -> Управление."
                     : "Hotkey to open inventory with nearby floor loot (default H — near WASD, unbound in vanilla). Can also be rebound in Settings -> Controls."
+            );
+
+            MagazinePresetQuickLoadKey = Config.Bind(
+                secRaid,
+                ru ? "Клавиша зарядки магазина по пресету" : "Magazine preset quick-load hotkey",
+                UnityEngine.KeyCode.K,
+                ru
+                    ? "Клавиша для запуска непрерывной зарядки выбранного/текущего магазина по активному пресету в рейде (по умолчанию K)."
+                    : "Hotkey to start loading the selected or current magazine using the active preset in raid (default K)."
             );
 
             if (!Enabled.Value) return;

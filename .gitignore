@@ -1,7 +1,31 @@
+# Build & IDE
 bin/
 obj/
 .vs/
+node_modules/
+output/
+_archive/
+release/
+screenshots/
+temp/
 *.user
 *.suo
 *.dll
 *.pdb
+
+# Media (exclude from code git)
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.mp4
+*.mov
+*.avi
+*.mp3
+*.wav
+*.ogg
+*.bundle
+*.assets
+
+# Keep embedded build resources required by FastMenu.csproj
+!Resources/*.png

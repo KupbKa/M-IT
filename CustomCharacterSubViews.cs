@@ -45,7 +45,10 @@ namespace FastMenu
         private Profile? _clothingProf;
         private MongoID? _clothingPreviewBody;
         private MongoID? _clothingPreviewFeet;
-        private GameObject? _clothingPreviewBanner;
+        private GameObject? _clothingPreviewHint;
+        private Button? _clothingPreviewResetBtn;
+        private bool _clothingPreviewLoading;
+        private bool _clothingPreviewPending;
 
         private void Update()
         {
@@ -1183,6 +1186,8 @@ namespace FastMenu
             modelBox.AddComponent<RectMask2D>();
             _clothingModelHost = modelBox.transform;
             _clothingProf = prof;
+            _clothingPreviewLoading = false;
+            _clothingPreviewPending = false;
             RenderClothing3DPreview();
 
             // Vanilla-style Upper & Lower selector dropdowns right underneath the 3D character model
@@ -1234,8 +1239,28 @@ namespace FastMenu
 
             FastMenuWidgets.CreateText(rightCol.transform, _font,
                 Loc.T("УСЛУГИ БАРАХОЛЬЩИКА — ПОКУПКА И ПРИМЕРКА ТАКТИЧЕСКОЙ ОДЕЖДЫ", "RAGMAN SERVICES — BUY & PREVIEW TACTICAL CLOTHING"), 12f,
-                new Vector2(0.02f, 0.93f), new Vector2(0.98f, 0.99f),
+                new Vector2(0.02f, 0.93f), new Vector2(0.62f, 0.99f),
                 TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+
+            _clothingPreviewHint = FastMenuWidgets.CreateText(rightCol.transform, _font,
+                Loc.T("Нажмите ПКМ по одежде для примерки", "Right-click clothing to preview"), 12f,
+                new Vector2(0.62f, 0.93f), new Vector2(0.985f, 0.99f),
+                TextAlignmentOptions.MidlineRight, FastMenuWidgets.TextDim).gameObject;
+
+            _clothingPreviewResetBtn = FastMenuWidgets.CreateButton(rightCol.transform, _font,
+                $"{Loc.Eft("RESET", "СБРОСИТЬ", "RESET")} ✕", 12f,
+                FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () =>
+                {
+                    _clothingPreviewBody = null;
+                    _clothingPreviewFeet = null;
+                    RenderClothing3DPreview();
+                });
+            var rbrt = _clothingPreviewResetBtn.GetComponent<RectTransform>();
+            rbrt.anchorMin = new Vector2(0.81f, 0.936f);
+            rbrt.anchorMax = new Vector2(0.985f, 0.984f);
+            rbrt.offsetMin = Vector2.zero;
+            rbrt.offsetMax = Vector2.zero;
+            UpdateClothingPreviewHeaderControls();
 
             var listHost = FastMenuWidgets.CreatePanel("ClothingScrollHost", rightCol.transform,
                 new Vector2(0.015f, 0.015f), new Vector2(0.985f, 0.92f),
@@ -1263,14 +1288,46 @@ namespace FastMenu
             RenderClothing3DPreview();
         }
 
+        private void UpdateClothingPreviewHeaderControls()
+        {
+            bool isPreviewing = _clothingPreviewBody.HasValue || _clothingPreviewFeet.HasValue;
+            if (_clothingPreviewHint != null) _clothingPreviewHint.SetActive(!isPreviewing);
+            if (_clothingPreviewResetBtn != null) _clothingPreviewResetBtn.gameObject.SetActive(isPreviewing);
+        }
+
+        private void OnClothingPreviewLoaded()
+        {
+            _clothingPreviewLoading = false;
+            if (this == null || !gameObject.activeInHierarchy || _clothingModelHost == null)
+            {
+                _clothingPreviewPending = false;
+                return;
+            }
+            if (_clothingPreviewPending)
+            {
+                _clothingPreviewPending = false;
+                RenderClothing3DPreview();
+            }
+        }
+
         private void RenderClothing3DPreview()
         {
             if (_clothingModelHost == null || _clothingProf == null) return;
-            if (_clothingPreviewBanner != null) { DestroyImmediate(_clothingPreviewBanner); _clothingPreviewBanner = null; }
+            UpdateClothingPreviewHeaderControls();
+
+            if (_clothingPreviewLoading)
+            {
+                _clothingPreviewPending = true;
+                return;
+            }
+
+            _clothingPreviewLoading = true;
+            _clothingPreviewPending = false;
 
             var cust = _clothingProf.Customization;
             bool hasBody = false, hasFeet = false;
             MongoID oldBody = default, oldFeet = default;
+            GameObject? created = null;
             try
             {
                 if (cust != null)
@@ -1280,7 +1337,7 @@ namespace FastMenu
                     if (_clothingPreviewBody.HasValue) cust[EFT.EBodyModelPart.Body] = _clothingPreviewBody.Value;
                     if (_clothingPreviewFeet.HasValue) cust[EFT.EBodyModelPart.Feet] = _clothingPreviewFeet.Value;
                 }
-                FastMenuWidgetsHelper.CreateCharacter3DPreview(_clothingModelHost, _clothingProf, _invController, _font);
+                created = FastMenuWidgetsHelper.CreateCharacter3DPreview(_clothingModelHost, _clothingProf, _invController, _font, onLoaded: OnClothingPreviewLoaded);
             }
             finally
             {
@@ -1291,27 +1348,10 @@ namespace FastMenu
                 }
             }
 
-            if (_clothingPreviewBody.HasValue || _clothingPreviewFeet.HasValue)
+            if (created == null)
             {
-                _clothingPreviewBanner = FastMenuWidgets.CreatePanel("ClothingPreviewBanner", _clothingModelHost,
-                    new Vector2(0.04f, 0.91f), new Vector2(0.96f, 0.985f),
-                    new Color(0.16f, 0.14f, 0.08f, 0.94f), FastMenuWidgets.BorderOlive);
-                FastMenuWidgets.CreateText(_clothingPreviewBanner.transform, _font, Loc.T("РЕЖИМ ПРИМЕРКИ (ПКМ)", "PREVIEW MODE (RMB)"), 12f,
-                    new Vector2(0.03f, 0f), new Vector2(0.66f, 1f),
-                    TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
-                var resetBtn = FastMenuWidgets.CreateButton(_clothingPreviewBanner.transform, _font, Loc.T("СБРОСИТЬ ✕", "RESET ✕"), 12f,
-                    FastMenuWidgets.BtnDanger, FastMenuWidgets.TextBeige, () =>
-                    {
-                        _clothingPreviewBody = null;
-                        _clothingPreviewFeet = null;
-                        RenderClothing3DPreview();
-                    });
-                var rbrt = resetBtn.GetComponent<RectTransform>();
-                rbrt.anchorMin = new Vector2(0.67f, 0.12f);
-                rbrt.anchorMax = new Vector2(0.98f, 0.88f);
-                rbrt.offsetMin = Vector2.zero;
-                rbrt.offsetMax = Vector2.zero;
-                _clothingPreviewBanner.transform.SetAsLastSibling();
+                _clothingPreviewLoading = false;
+                _clothingPreviewPending = false;
             }
         }
 
@@ -1572,6 +1612,8 @@ namespace FastMenu
                                 _ = ApplyClothingSuiteAsync(prof, capturedSuite);
                         });
                     eqBtn.interactable = !isEquipped && capturedSuite != null;
+                    if (capturedSuite != null)
+                        eqBtn.gameObject.AddComponent<ClothingOfferRightClickPreview>().OnRightClick = () => PreviewClothingSuite(capturedSuite);
                     var ebrt = eqBtn.GetComponent<RectTransform>();
                     ebrt.anchorMin = new Vector2(0.75f, 0.12f);
                     ebrt.anchorMax = new Vector2(0.98f, 0.88f);
@@ -1653,6 +1695,8 @@ namespace FastMenu
                             catch { }
                         });
                     wearBtn.interactable = reqMet;
+                    if (capturedSuite != null)
+                        wearBtn.gameObject.AddComponent<ClothingOfferRightClickPreview>().OnRightClick = () => PreviewClothingSuite(capturedSuite);
                     var wbrt = wearBtn.GetComponent<RectTransform>();
                     wbrt.anchorMin = new Vector2(0.75f, 0.12f);
                     wbrt.anchorMax = new Vector2(0.98f, 0.88f);

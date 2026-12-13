@@ -91,6 +91,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="server\**" />
+    <None Remove="server\**" />
+    <EmbeddedResource Remove="server\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Resources\splash_5.png" />
     <EmbeddedResource Include="Resources\boosty.png" />
   </ItemGroup>

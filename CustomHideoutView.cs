@@ -466,7 +466,7 @@ namespace FastMenu
             var gridHost = FastMenuWidgets.CreateRect("CraftsGridHost", rightPanel.transform,
                 new Vector2(0.01f, 0.01f), new Vector2(0.99f, 0.91f), Color.clear);
             _gridHostRt = gridHost.GetComponent<RectTransform>();
-            var craftsScrollGo = FastMenuWidgets.CreateStashStyleGrid(gridHost.transform, "HideoutCraftsGrid", CustomDragState.CurrentStashCellSize, out _craftsContent);
+            var craftsScrollGo = FastMenuWidgets.CreateStashStyleGrid(gridHost.transform, "HideoutCraftsGrid", CustomDragState.CurrentStashCellSize, out _craftsContent, showGridLines: false);
             _craftsScrollRect = craftsScrollGo.GetComponent<ScrollRect>();
             if (_craftsScrollRect != null)
             {
@@ -1753,6 +1753,7 @@ namespace FastMenu
 
         public void RefreshAllAfterExamine()
         {
+            if (!gameObject.activeInHierarchy) return;
             var selType = (EAreaType)_selectedAreaType;
             var curArea = _session?.GetHideoutAreasInfo()?.FirstOrDefault(a => a != null && a.AreaType == selType);
             if (curArea != null) RefreshZoneControlsPanel(curArea);
@@ -6651,6 +6652,7 @@ namespace FastMenu
         public string Text = "";
         public Transform CanvasRoot = null!;
         public TMP_FontAsset? Font;
+        public RagfairOfferHover? RestoreCardHover;
         private static GameObject? _tip;
 
         public static void Hide()
@@ -6661,6 +6663,7 @@ namespace FastMenu
         public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
         {
             Hide();
+            FastMenuWidgets.HideTooltip();
             if (CanvasRoot == null || string.IsNullOrEmpty(Text)) return;
             _tip = FastMenuWidgets.CreatePanel("HideoutReqTip", CanvasRoot, Vector2.zero, Vector2.zero,
                 new Color(0.04f, 0.045f, 0.055f, 0.97f), FastMenuWidgets.BorderOlive);
@@ -6711,6 +6714,11 @@ namespace FastMenu
         public void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
         {
             Hide();
+            if (RestoreCardHover != null && eventData?.pointerEnter != null &&
+                eventData.pointerEnter.transform.IsChildOf(RestoreCardHover.transform))
+            {
+                RestoreCardHover.OnPointerEnter(eventData);
+            }
         }
 
         private void OnDisable()

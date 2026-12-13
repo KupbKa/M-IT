@@ -70,6 +70,38 @@ namespace FastMenu
             CustomDragState.EndDrag();
         }
 
+        internal bool NeedsExamineVisualUpdate;
+
+        internal void ApplyExaminedVisual()
+        {
+            if (Item == null || IconImage == null || !NeedsExamineVisualUpdate) return;
+            NeedsExamineVisualUpdate = false;
+
+            bool inoperableWep = FastMenuWidgets.IsWeaponInoperable(Item, out _);
+            Color targetColor = inoperableWep
+                ? (Locked ? new Color(0.85f, 0.20f, 0.20f, 0.55f) : new Color(0.85f, 0.20f, 0.20f, 1f))
+                : (Locked ? new Color(1f, 1f, 1f, 0.45f) : Color.white);
+            IconImage.color = targetColor;
+            CustomDragState.BindItemIcon(IconImage, Item, targetColor);
+
+            if (!IsBarter && inoperableWep && TryGetComponent<Outline>(out var outl))
+                outl.effectColor = new Color(0.88f, 0.20f, 0.20f, 1f);
+
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var ch = transform.GetChild(i);
+                if (ch == null || !ch.TryGetComponent<TextMeshProUGUI>(out var tmp)) continue;
+                string txt = tmp.text;
+                if (txt == "?")
+                    ch.gameObject.SetActive(false);
+                else if (txt == "Не изучено" || txt == "Not examined")
+                    tmp.text = Loc.ItemShortName(Item);
+            }
+
+            FastMenuWidgets.AttachArmorClassBadge(transform, Item, Font);
+            FastMenuWidgets.AttachFirBadge(transform, Item, Font);
+        }
+
         public void OnPointerClick(PointerEventData eventData)
         {
             if (eventData.dragging || Item == null) return;
@@ -77,6 +109,23 @@ namespace FastMenu
             {
                 FastMenuWidgets.HideTooltip();
                 FastMenuWidgets.ShowItemContextMenu(CanvasRoot, Font, CustomDragState.InvController, Item, eventData.position, false, hideManageOptions: true, readOnlyShopItem: true);
+                return;
+            }
+            if (eventData.button == PointerEventData.InputButton.Middle && CustomDragState.InvController != null)
+            {
+                var inv = CustomDragState.InvController;
+                if (!inv.Examined(Item) && GetComponent<ExamineProgressOverlay>() == null)
+                {
+                    var overlay = gameObject.AddComponent<ExamineProgressOverlay>();
+                    overlay.Duration = Mathf.Clamp(Item.ExamineTime, 0.45f, 1.5f);
+                    string tplId = Item.StringTemplateId;
+                    inv.Examine(Item, _ =>
+                    {
+                        if (overlay != null) overlay.Finish();
+                        CustomDragState.NotifyItemExamined(tplId);
+                        CustomDragState.OnRefreshRequested?.Invoke();
+                    });
+                }
                 return;
             }
             if (Locked || eventData.button != PointerEventData.InputButton.Left) return;
@@ -169,6 +218,8 @@ namespace FastMenu
 
             CustomDragState.OnTraderItemDroppedToStash = item => BuyTraderItemAtCell(item, -1, -1, ItemRotation.Horizontal);
             CustomDragState.OnTraderItemDroppedAtCell = (item, x, y, rot) => BuyTraderItemAtCell(item, x, y, rot);
+            CustomDragState.OnItemExamined -= RefreshExaminedItem;
+            CustomDragState.OnItemExamined += RefreshExaminedItem;
 
             string? prevSelectedId = _selectedTrader?.Id;
             var allTradeTraders = GetTradeTraders(onlyUnlocked: false);
@@ -220,6 +271,8 @@ namespace FastMenu
 
             CustomDragState.OnTraderItemDroppedToStash = item => BuyTraderItemAtCell(item, -1, -1, ItemRotation.Horizontal);
             CustomDragState.OnTraderItemDroppedAtCell = (item, x, y, rot) => BuyTraderItemAtCell(item, x, y, rot);
+            CustomDragState.OnItemExamined -= RefreshExaminedItem;
+            CustomDragState.OnItemExamined += RefreshExaminedItem;
 
             BuildLayout();
             PopulateTraders();
@@ -253,6 +306,7 @@ namespace FastMenu
 
         private void OnDestroy()
         {
+            CustomDragState.OnItemExamined -= RefreshExaminedItem;
             _traderColumn?.Dispose();
         }
 
@@ -388,10 +442,9 @@ namespace FastMenu
             _assortContent.anchoredPosition = Vector2.zero;
 
             _assortBgImg = contentGo.GetComponent<Image>();
-            _assortBgImg.sprite = CustomDragState.GetGridCellSprite();
-            _assortBgImg.type = Image.Type.Tiled;
-            _assortBgImg.pixelsPerUnitMultiplier = 64f / CellSize;
-            _assortBgImg.color = Color.white;
+            _assortBgImg.sprite = null;
+            _assortBgImg.type = Image.Type.Simple;
+            _assortBgImg.color = Color.clear;
             contentGo.GetComponent<CustomDropZone>().OnDropAction = _ => SellDraggedPlayerItem();
 
             // Visible Scrollbar
@@ -473,6 +526,18 @@ namespace FastMenu
         internal void RefreshTraderStatusUI()
         {
             _traderColumn?.RefreshStatus();
+        }
+
+        internal void RefreshExaminedItem(string? templateId)
+        {
+            if (!gameObject.activeInHierarchy || string.IsNullOrEmpty(templateId)) return;
+            foreach (var tile in _spawnedAssortTiles.Values)
+            {
+                if (tile == null) continue;
+                if (!tile.TryGetComponent<CustomTraderDraggable>(out var drag) || drag.Item == null) continue;
+                if (string.Equals(drag.Item.StringTemplateId, templateId, StringComparison.Ordinal))
+                    drag.ApplyExaminedVisual();
+            }
         }
 
         private async void SelectAllTraders()
@@ -932,6 +997,7 @@ namespace FastMenu
             drag.Font = _font;
             drag.Locked = locked;
             drag.IsBarter = isBarter;
+            drag.NeedsExamineVisualUpdate = !examined;
             drag.OnQuickBuy = it => BuyTraderItemAtCell(it, -1, -1, ItemRotation.Horizontal);
             var capturedScheme = scheme;
             var capturedIsBarter = isBarter;
@@ -1198,10 +1264,31 @@ namespace FastMenu
             }
         }
 
+        public static bool IsQuantityPopupOpen => _sharedQtyPopup != null;
+
+        public static void CloseQuantityPopup()
+        {
+            if (_sharedQtyPopup != null)
+            {
+                UnityEngine.Object.Destroy(_sharedQtyPopup);
+                _sharedQtyPopup = null;
+            }
+        }
+
         private sealed class QtyAutoFocusHelper : MonoBehaviour
         {
             public TMP_InputField? TargetInput;
+            public RectTransform? PopupRt;
+            public Action? OnConfirm;
+            public Action? OnCancel;
             private bool _done;
+            private int _openedFrame;
+
+            private void Awake()
+            {
+                _openedFrame = Time.frameCount;
+            }
+
             private void LateUpdate()
             {
                 if (_done || TargetInput == null) return;
@@ -1212,6 +1299,36 @@ namespace FastMenu
                 TargetInput.ActivateInputField();
                 TargetInput.selectionAnchorPosition = 0;
                 TargetInput.selectionFocusPosition = TargetInput.text?.Length ?? 0;
+            }
+
+            private void Update()
+            {
+                if (Time.frameCount <= _openedFrame) return;
+
+                if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+                {
+                    OnConfirm?.Invoke();
+                    return;
+                }
+
+                if (Input.GetKeyDown(KeyCode.Escape))
+                {
+                    OnCancel?.Invoke();
+                    return;
+                }
+
+                if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))
+                {
+                    if (PopupRt != null)
+                    {
+                        var canvas = PopupRt.GetComponentInParent<Canvas>();
+                        Camera? cam = (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay) ? canvas.worldCamera : null;
+                        if (!RectTransformUtility.RectangleContainsScreenPoint(PopupRt, Input.mousePosition, cam))
+                        {
+                            OnCancel?.Invoke();
+                        }
+                    }
+                }
             }
         }
 
@@ -1227,6 +1344,29 @@ namespace FastMenu
                 new Color(0.05f, 0.055f, 0.065f, 0.99f), new Color(0.36f, 0.34f, 0.27f, 1f));
             var prt = popup.GetComponent<RectTransform>();
             prt.sizeDelta = new Vector2(280f, 155f);
+            if (host is RectTransform hostRt && hostRt.rect.width > 50f && hostRt.rect.height > 50f)
+            {
+                var canvas = hostRt.GetComponentInParent<Canvas>();
+                Camera? cam = (canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay) ? canvas.worldCamera : null;
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(hostRt, Input.mousePosition, cam, out var localPt))
+                {
+                    var hRect = hostRt.rect;
+                    float halfW = prt.sizeDelta.x * 0.5f;
+                    float halfH = prt.sizeDelta.y * 0.5f;
+                    float pad = 12f;
+                    float x = localPt.x + halfW + 14f;
+                    if (x + halfW + pad > hRect.xMax)
+                        x = localPt.x - halfW - 14f;
+                    float y = localPt.y - halfH * 0.25f;
+                    float minX = hRect.xMin + halfW + pad;
+                    float maxX = hRect.xMax - halfW - pad;
+                    float minY = hRect.yMin + halfH + pad;
+                    float maxY = hRect.yMax - halfH - pad;
+                    x = minX <= maxX ? Mathf.Clamp(x, minX, maxX) : hRect.center.x;
+                    y = minY <= maxY ? Mathf.Clamp(y, minY, maxY) : hRect.center.y;
+                    prt.position = hostRt.TransformPoint(new Vector3(x, y, 0f));
+                }
+            }
             popup.transform.SetAsLastSibling();
             _sharedQtyPopup = popup;
 
@@ -1266,7 +1406,9 @@ namespace FastMenu
             if (inp.textComponent != null)
                 inp.textComponent.alignment = TextAlignmentOptions.Center;
             inp.text = initQty.ToString();
-            popup.AddComponent<QtyAutoFocusHelper>().TargetInput = inp;
+            var qtyHelper = popup.AddComponent<QtyAutoFocusHelper>();
+            qtyHelper.TargetInput = inp;
+            qtyHelper.PopupRt = prt;
 
             var sliderGo = new GameObject("QtySlider", typeof(RectTransform), typeof(Slider));
             sliderGo.transform.SetParent(popup.transform, false);
@@ -1324,24 +1466,29 @@ namespace FastMenu
                 }
             });
 
-            var yesBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("Yes"), 12f, new Color(0.24f, 0.30f, 0.18f, 1f), FastMenuWidgets.TextBeige, () =>
+            void ConfirmAndClose()
             {
                 int q = Mathf.Clamp(Mathf.RoundToInt(slider.value), 1, maxCount);
                 if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
                 UnityEngine.Object.Destroy(popup);
                 onConfirm(q);
-            });
+            }
+            void CancelAndClose()
+            {
+                if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
+                UnityEngine.Object.Destroy(popup);
+            }
+            qtyHelper.OnConfirm = ConfirmAndClose;
+            qtyHelper.OnCancel = CancelAndClose;
+
+            var yesBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("Yes"), 12f, new Color(0.24f, 0.30f, 0.18f, 1f), FastMenuWidgets.TextBeige, ConfirmAndClose);
             var yrt = yesBtn.GetComponent<RectTransform>();
             yrt.anchorMin = new Vector2(0.10f, 0.06f);
             yrt.anchorMax = new Vector2(0.46f, 0.22f);
             yrt.offsetMin = Vector2.zero;
             yrt.offsetMax = Vector2.zero;
 
-            var noBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("No"), 12f, new Color(0.16f, 0.17f, 0.19f, 1f), FastMenuWidgets.TextBeige, () =>
-            {
-                if (_sharedQtyPopup == popup) _sharedQtyPopup = null;
-                UnityEngine.Object.Destroy(popup);
-            });
+            var noBtn = FastMenuWidgets.CreateButton(popup.transform, font, Loc.Eft("No"), 12f, new Color(0.16f, 0.17f, 0.19f, 1f), FastMenuWidgets.TextBeige, CancelAndClose);
             var nrt = noBtn.GetComponent<RectTransform>();
             nrt.anchorMin = new Vector2(0.54f, 0.06f);
             nrt.anchorMax = new Vector2(0.90f, 0.22f);
@@ -1550,7 +1697,7 @@ namespace FastMenu
         public static void EnqueueSellBestPrice(IEnumerable<Item> items, InventoryController? invCtrl, bool expandNested = true, Trader? targetTrader = null)
         {
             if (items == null || invCtrl == null) return;
-            var sourceList = expandNested ? CustomDragState.ExpandNestedItemsBottomUp(items) : items.ToList();
+            var sourceList = expandNested ? CustomDragState.ExpandItemsForSale(items) : items.ToList();
             var existingIds = new HashSet<string>(_bestSellQueue.Where(x => x.Item != null).Select(x => x.Item.Id));
             int added = 0;
             foreach (var it in sourceList)
@@ -1851,8 +1998,8 @@ namespace FastMenu
                     .ToList();
                 if (rawMarked.Count == 0) return (0, 0);
 
-                // Expand nested parts (weapon mods/mags/ammo & container contents) bottom-up into the shared sell queue
-                var expanded = CustomDragState.ExpandNestedItemsBottomUp(rawMarked);
+                // Respect global "Parts" toggle: expand nested parts or keep weapons whole
+                var expanded = CustomDragState.ExpandItemsForSale(rawMarked);
                 foreach (var rm in rawMarked)
                     FastMenuWidgets.UnmarkForSale(rm.Id);
                 EnqueueSellBestPrice(expanded, _invController, expandNested: false);

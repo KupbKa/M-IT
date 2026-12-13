@@ -660,7 +660,7 @@ namespace FastMenu
 
             var guidedModsHost = FastMenuWidgets.CreateRect("GuidedModsHost", botStrip.transform,
                 new Vector2(0.01f, 0.03f), new Vector2(0.99f, 0.80f), Color.clear);
-            FastMenuWidgets.CreateStashStyleGrid(guidedModsHost.transform, "GuidedModsGrid", CustomDragState.CurrentStashCellSize, out _guidedModsContent);
+            FastMenuWidgets.CreateStashStyleGrid(guidedModsHost.transform, "GuidedModsGrid", CustomDragState.CurrentStashCellSize, out _guidedModsContent, showGridLines: false);
             _guidedModsScroll = guidedModsHost.GetComponentInChildren<ScrollRect>(true);
 
             var iconBox = FastMenuWidgets.CreatePanel("WeaponIconBox", topRight.transform,
@@ -670,7 +670,7 @@ namespace FastMenu
             var slotsHost = FastMenuWidgets.CreatePanel("WeaponSlotsBox", topRight.transform,
                 new Vector2(0.47f, 0.03f), new Vector2(0.98f, 0.86f),
                 FastMenuWidgets.PanelDark, FastMenuWidgets.BorderOlive);
-            FastMenuWidgets.CreateStashStyleGrid(slotsHost.transform, "EquippedModsGrid", CustomDragState.CurrentStashCellSize, out _slotsContent);
+            FastMenuWidgets.CreateStashStyleGrid(slotsHost.transform, "EquippedModsGrid", CustomDragState.CurrentStashCellSize, out _slotsContent, showGridLines: false);
 
             // Legacy bottom right (kept hidden for now)
             _legacyBotRight = FastMenuWidgets.CreatePanel("CompatibleModsStash", transform,
@@ -680,7 +680,7 @@ namespace FastMenu
             botRight.SetActive(false);
             var modsHost = FastMenuWidgets.CreateRect("ModsScrollHost", botRight.transform,
                 new Vector2(0.01f, 0.02f), new Vector2(0.99f, 0.87f), Color.clear);
-            FastMenuWidgets.CreateStashStyleGrid(modsHost.transform, "ModsGrid", CustomDragState.CurrentStashCellSize, out _modsContent);
+            FastMenuWidgets.CreateStashStyleGrid(modsHost.transform, "ModsGrid", CustomDragState.CurrentStashCellSize, out _modsContent, showGridLines: false);
 
             _leftPanel.SetActive(false);
             _leftPanel.transform.SetAsLastSibling();
@@ -2419,8 +2419,22 @@ namespace FastMenu
                 foreach (var u in unavailableMods) combined.Add((u.Mod, u.Label, u.Border, false));
 
             FastMenuWidgets.ComputeFullWidthGridMetrics(_guidedModsContent, CustomDragState.CurrentStashCellSize, 12, out int mCols, out float mCell, out float mViewW);
-            var packedMods = FastMenuWidgets.PackItemsTight(combined, x => x.Mod, mCols, out int mRows);
-            _guidedModsContent.sizeDelta = new Vector2(mViewW, Math.Max(2, mRows) * mCell);
+            var packedMods = FastMenuWidgets.PackItemsTight(combined, x => x.Mod, mCols, out _);
+            int actualRows = packedMods.Count == 0 ? 0 : packedMods.Max(p => p.Y + p.H);
+            float contentH = actualRows * mCell;
+            _guidedModsContent.sizeDelta = new Vector2(mViewW, contentH);
+            if (_guidedModsScroll != null)
+            {
+                _guidedModsScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+                float vpH = _guidedModsScroll.viewport != null
+                    ? _guidedModsScroll.viewport.rect.height
+                    : ((RectTransform)_guidedModsScroll.transform).rect.height;
+                bool needsScroll = vpH > 1f && contentH > vpH + 1f;
+                _guidedModsScroll.vertical = needsScroll;
+                if (!needsScroll) _guidedModsScroll.verticalNormalizedPosition = 1f;
+                if (_guidedModsScroll.verticalScrollbar != null)
+                    _guidedModsScroll.verticalScrollbar.gameObject.SetActive(needsScroll);
+            }
 
             foreach (var p in packedMods)
             {

@@ -2060,7 +2060,7 @@ namespace FastMenu
             _isCheckingRagfairBlink = true;
             try
             {
-                var items = await CustomMessagesView.GetDialogueUnclaimedItemsAsync(social, "579dc571d53a0658a154fbec", "Барахольщик");
+                var items = await CustomMessagesView.GetRagfairUnclaimedItemsAsync(social);
                 _ragfairReturnCount = items.Count;
                 _blinkRagfair = _ragfairReturnCount > 0;
             }
@@ -2563,7 +2563,8 @@ namespace FastMenu
                 {
                     if (UnityEngine.Object.FindObjectOfType<ItemPreview3DRotator>() == null)
                     {
-                        if (FastMenuWidgets.IsContextMenuOpen) FastMenuWidgets.CloseContextMenu();
+                        if (CustomTradersView.IsQuantityPopupOpen) CustomTradersView.CloseQuantityPopup();
+                        else if (FastMenuWidgets.IsContextMenuOpen) FastMenuWidgets.CloseContextMenu();
                         else if (CustomMissingBuyWindow.IsOpen) CustomMissingBuyWindow.CloseActive();
                         else if (CustomMedicineWindow.IsOpen) CustomMedicineWindow.CloseActive();
                         else CustomInspectWindow.CloseTopOpen();
@@ -2573,6 +2574,7 @@ namespace FastMenu
             CustomDragState.UpdateGhost();
             if (CustomRagfairView.AutoSellQueueItemIds.Count > 0)
                 _ = CustomRagfairView.ProcessAutoSellQueueTickAsync(CustomDragState.EftSession, CustomDragState.InvController, ShowBottomRightToast);
+            UpdateRagfairAutoSellBar();
 
             if ((_raidLoadingActive || IsTransitLoading || (_loadingRoot != null && _loadingRoot.activeSelf)) &&
                 EFT.UI.PreloaderUI.Instantiated && EFT.UI.PreloaderUI.Instance?.MenuTaskBar != null &&
@@ -3537,10 +3539,62 @@ namespace FastMenu
             _sellJunkBlinkHover.CanvasRoot = transform;
             _sellJunkBlinkHover.Font = _tarkovFont;
             _sellJunkToRagfair = PlayerPrefs.GetInt("FastMenu_SellJunkRagfair", 0) == 1;
-            _sellJunkRagfairChkBtn = CreateNavButton(leftRow.transform, _sellJunkToRagfair ? Loc.T("☑ Барах.", "☑ Flea") : Loc.T("☐ Барах.", "☐ Flea"), 64f,
+            _sellJunkWeaponParts = PlayerPrefs.GetInt("FastMenu_SellJunkWeaponParts", 0) == 1;
+            SellJunkWeaponParts = _sellJunkWeaponParts;
+            var fleaPartsCol = new GameObject("FleaPartsStack", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(LayoutElement));
+            fleaPartsCol.transform.SetParent(leftRow.transform, false);
+            var fpLe = fleaPartsCol.GetComponent<LayoutElement>();
+            fpLe.preferredWidth = 76f;
+            fpLe.minWidth = 76f;
+            fpLe.flexibleWidth = 0f;
+            fpLe.preferredHeight = 32f;
+            var fpVlg = fleaPartsCol.GetComponent<VerticalLayoutGroup>();
+            fpVlg.spacing = 2f;
+            fpVlg.childControlWidth = true;
+            fpVlg.childControlHeight = true;
+            fpVlg.childForceExpandWidth = true;
+            fpVlg.childForceExpandHeight = true;
+
+            _sellJunkWeaponPartsChkBtn = CreateNavButton(fleaPartsCol.transform,
+                _sellJunkWeaponParts ? Loc.T("☑ Детали", "☑ Parts") : Loc.T("☐ Детали", "☐ Parts"), 76f,
+                BtnNormal,
+                _sellJunkWeaponParts ? FastMenuWidgets.TextGreen : TextDim,
+                ToggleSellJunkWeaponParts);
+            var wpLe = _sellJunkWeaponPartsChkBtn.GetComponent<LayoutElement>();
+            wpLe.preferredWidth = 76f;
+            wpLe.minWidth = 76f;
+            wpLe.flexibleWidth = 0f;
+            wpLe.preferredHeight = 15f;
+            var wpTxt = _sellJunkWeaponPartsChkBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (wpTxt != null)
+            {
+                wpTxt.enableAutoSizing = false;
+                wpTxt.fontSize = 12f;
+                wpTxt.margin = new Vector4(2f, 0f, 2f, 0f);
+            }
+            _sellJunkWeaponPartsHover = _sellJunkWeaponPartsChkBtn.gameObject.AddComponent<HideoutReqHover>();
+            _sellJunkWeaponPartsHover.CanvasRoot = transform;
+            _sellJunkWeaponPartsHover.Font = _tarkovFont;
+            UpdateSellJunkWeaponPartsHoverText();
+
+            _sellJunkRagfairChkBtn = CreateNavButton(fleaPartsCol.transform, _sellJunkToRagfair ? Loc.T("☑ Барах.", "☑ Flea") : Loc.T("☐ Барах.", "☐ Flea"), 76f,
                 BtnNormal,
                 _sellJunkToRagfair ? FastMenuWidgets.TextGreen : TextDim,
-                ToggleSellJunkToRagfair);
+                ToggleSellJunkWeaponParts);
+            _sellJunkRagfairChkBtn.onClick.RemoveAllListeners();
+            _sellJunkRagfairChkBtn.onClick.AddListener(ToggleSellJunkToRagfair);
+            var rfLe = _sellJunkRagfairChkBtn.GetComponent<LayoutElement>();
+            rfLe.preferredWidth = 76f;
+            rfLe.minWidth = 76f;
+            rfLe.flexibleWidth = 0f;
+            rfLe.preferredHeight = 15f;
+            var rfTxt = _sellJunkRagfairChkBtn.GetComponentInChildren<TextMeshProUGUI>();
+            if (rfTxt != null)
+            {
+                rfTxt.enableAutoSizing = false;
+                rfTxt.fontSize = 12f;
+                rfTxt.margin = new Vector4(2f, 0f, 2f, 0f);
+            }
             _sellJunkRagfairHover = _sellJunkRagfairChkBtn.gameObject.AddComponent<HideoutReqHover>();
             _sellJunkRagfairHover.CanvasRoot = transform;
             _sellJunkRagfairHover.Font = _tarkovFont;
@@ -3554,6 +3608,8 @@ namespace FastMenu
 
             var rightRow = CreateHorizontalRow("RightNav", topBar.transform, new Vector2(0.50f, 0f), new Vector2(1f, 1f), 4f);
             rightRow.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleRight;
+
+            BuildRagfairAutoSellBar(rightRow.transform);
 
             _raidBannerGo = FastMenuWidgets.CreateRect("RaidLoadingBanner", rightRow.transform, Vector2.zero, Vector2.one, Color.clear);
             _raidBannerGo.GetComponent<Image>().raycastTarget = false;
@@ -3644,6 +3700,19 @@ namespace FastMenu
                 if (txt != null) txt.text = _sellJunkToRagfair ? Loc.T("☑ Барах.", "☑ Flea") : Loc.T("☐ Барах.", "☐ Flea");
             }
             UpdateSellJunkRagfairHoverText();
+            if (_sellJunkWeaponPartsChkBtn != null)
+            {
+                var txt = _sellJunkWeaponPartsChkBtn.GetComponentInChildren<TextMeshProUGUI>();
+                if (txt != null) txt.text = _sellJunkWeaponParts ? Loc.T("☑ Детали", "☑ Parts") : Loc.T("☐ Детали", "☐ Parts");
+            }
+            UpdateSellJunkWeaponPartsHoverText();
+            if (_ragfairAutoSellHover != null)
+            {
+                _ragfairAutoSellHover.Text = Loc.T(
+                    "Пока идёт продажа на барахолке через «Продать мусор», инвентарь может лагать.",
+                    "While selling items on the Flea Market via Sell Junk, the inventory may lag.");
+            }
+            _lastAutoSellBarKey = "";
             if (_mapBtnText != null && _menuOp != null)
             {
                 var rs = AccessTools.Field(typeof(MainMenuShowOperation), "raidSettings_0")?.GetValue(_menuOp) as RaidSettings;
@@ -3676,6 +3745,103 @@ namespace FastMenu
         private bool _sellJunkToRagfair;
         private Button? _sellJunkRagfairChkBtn;
         private HideoutReqHover? _sellJunkRagfairHover;
+        public static bool SellJunkWeaponParts { get; private set; }
+        private bool _sellJunkWeaponParts;
+        private Button? _sellJunkWeaponPartsChkBtn;
+        private HideoutReqHover? _sellJunkWeaponPartsHover;
+
+        private GameObject? _ragfairAutoSellBarGo;
+        private Image? _ragfairAutoSellFillImg;
+        private TextMeshProUGUI? _ragfairAutoSellTxt;
+        private HideoutReqHover? _ragfairAutoSellHover;
+        private string _lastAutoSellBarKey = "";
+
+        private void BuildRagfairAutoSellBar(Transform parent)
+        {
+            _ragfairAutoSellBarGo = new GameObject("RagfairAutoSellBar", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            _ragfairAutoSellBarGo.transform.SetParent(parent, false);
+            var le = _ragfairAutoSellBarGo.GetComponent<LayoutElement>();
+            le.preferredWidth = 225f;
+            le.minWidth = 175f;
+            le.preferredHeight = 28f;
+
+            var hlg = _ragfairAutoSellBarGo.GetComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 3f;
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = true;
+
+            var barPanel = FastMenuWidgets.CreatePanel("ProgressPanel", _ragfairAutoSellBarGo.transform,
+                Vector2.zero, Vector2.one, new Color(0.08f, 0.09f, 0.11f, 0.96f), BorderOlive);
+            barPanel.AddComponent<LayoutElement>().flexibleWidth = 1f;
+
+            var fillGo = FastMenuWidgets.CreateRect("Fill", barPanel.transform, Vector2.zero, new Vector2(0f, 1f),
+                new Color(0.22f, 0.52f, 0.22f, 0.85f));
+            _ragfairAutoSellFillImg = fillGo.GetComponent<Image>();
+            _ragfairAutoSellFillImg.raycastTarget = false;
+
+            _ragfairAutoSellTxt = CreateText(barPanel.transform, "", 11f, Vector2.zero, Vector2.one,
+                TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+            _ragfairAutoSellTxt.raycastTarget = false;
+
+            _ragfairAutoSellHover = barPanel.AddComponent<HideoutReqHover>();
+            _ragfairAutoSellHover.CanvasRoot = transform;
+            _ragfairAutoSellHover.Font = _tarkovFont;
+            _ragfairAutoSellHover.Text = Loc.T(
+                "Пока идёт продажа на барахолке через «Продать мусор», инвентарь может лагать.",
+                "While selling items on the Flea Market via Sell Junk, the inventory may lag.");
+
+            var cancelBtn = FastMenuWidgets.CreateButton(_ragfairAutoSellBarGo.transform, _tarkovFont, "✕", 12f,
+                BtnDanger, Color.white, () =>
+                {
+                    CustomRagfairView.CancelAutoSellQueue();
+                    UpdateRagfairAutoSellBar();
+                    ShowBottomRightToast(Loc.T("Продажа на барахолке отменена", "Flea Market auto-sell cancelled"));
+                });
+            cancelBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 26f;
+
+            _ragfairAutoSellBarGo.SetActive(false);
+        }
+
+        private void UpdateRagfairAutoSellBar()
+        {
+            if (_ragfairAutoSellBarGo == null) return;
+            int rem = CustomRagfairView.AutoSellQueueItemIds.Count;
+            bool active = rem > 0 || CustomRagfairView.IsAutoSellInFlight;
+            if (!active)
+            {
+                if (_ragfairAutoSellBarGo.activeSelf)
+                {
+                    _ragfairAutoSellBarGo.SetActive(false);
+                    _lastAutoSellBarKey = "";
+                }
+                return;
+            }
+
+            if (!_ragfairAutoSellBarGo.activeSelf)
+                _ragfairAutoSellBarGo.SetActive(true);
+
+            int sold = CustomRagfairView.AutoSellSoldCount;
+            int total = Math.Max(CustomRagfairView.AutoSellTotalCount, sold + rem);
+            string key = $"{sold}/{rem}/{total}";
+            if (key == _lastAutoSellBarKey) return;
+            _lastAutoSellBarKey = key;
+
+            if (_ragfairAutoSellFillImg != null)
+            {
+                float frac = total > 0 ? Mathf.Clamp01((float)sold / total) : 0f;
+                var frt = _ragfairAutoSellFillImg.rectTransform;
+                frt.anchorMax = new Vector2(frac, 1f);
+            }
+            if (_ragfairAutoSellTxt != null)
+            {
+                _ragfairAutoSellTxt.text = Loc.T(
+                    $"Барах: {sold}/{total} (ост. {rem})",
+                    $"Flea: {sold}/{total} (left {rem})");
+            }
+        }
 
         private void UpdateSellJunkRagfairHoverText()
         {
@@ -3683,6 +3849,33 @@ namespace FastMenu
             _sellJunkRagfairHover.Text = Loc.T(
                 "Продается на барахолке: отмеченный мусор (F) выставляется по мин. цене -1 ₽ с очередью при занятых слотах.",
                 "Sell on Flea Market: items marked as junk (F) are listed at min price -1 ₽ with queuing when slots are full.");
+        }
+
+        private void UpdateSellJunkWeaponPartsHoverText()
+        {
+            if (_sellJunkWeaponPartsHover == null) return;
+            _sellJunkWeaponPartsHover.Text = Loc.T(
+                "Продажа оружия по деталям (действует на все продажи — у торговцев и на барахолке, кнопка мусора, перенос одного предмета или группы и ПКМ): если включено — съёмные детали продаются отдельно, затем само оружие. Если выключено — оружие продаётся целиком.",
+                "Sell weapon parts separately (applies to all sales — traders and Flea Market, junk button, dragging single items or groups, and right-click): when enabled, detachable parts are sold first, then the weapon. When disabled, weapons are sold whole.");
+        }
+
+        private void ToggleSellJunkWeaponParts()
+        {
+            _sellJunkWeaponParts = !_sellJunkWeaponParts;
+            SellJunkWeaponParts = _sellJunkWeaponParts;
+            PlayerPrefs.SetInt("FastMenu_SellJunkWeaponParts", _sellJunkWeaponParts ? 1 : 0);
+            PlayerPrefs.Save();
+            if (_sellJunkWeaponPartsChkBtn != null)
+            {
+                var txt = _sellJunkWeaponPartsChkBtn.GetComponentInChildren<TextMeshProUGUI>();
+                if (txt != null)
+                {
+                    txt.text = _sellJunkWeaponParts ? Loc.T("☑ Детали", "☑ Parts") : Loc.T("☐ Детали", "☐ Parts");
+                    txt.color = _sellJunkWeaponParts ? FastMenuWidgets.TextGreen : TextDim;
+                }
+                var img = _sellJunkWeaponPartsChkBtn.GetComponent<Image>();
+                if (img != null) img.color = BtnNormal;
+            }
         }
 
         private void ToggleSellJunkToRagfair()
@@ -3729,7 +3922,7 @@ namespace FastMenu
                     if (CustomTradersView.IsItemSoldOrPending(it.Id)) continue;
                     rawMarked.Add(it);
                 }
-                var expanded = CustomDragState.ExpandNestedItemsBottomUp(rawMarked);
+                List<Item> expanded = CustomDragState.ExpandItemsForSale(rawMarked);
                 var marked = new List<string>();
                 foreach (var it in expanded)
                 {
@@ -4723,23 +4916,36 @@ namespace FastMenu
             if (_instance == null || string.IsNullOrEmpty(locationId)) return false;
             try
             {
+                var menuRaidSettings = _instance._menuOp != null
+                    ? AccessTools.Field(typeof(MainMenuShowOperation), "raidSettings_0")?.GetValue(_instance._menuOp) as RaidSettings
+                    : null;
                 var app = Comfort.Common.Singleton<EFT.TarkovApplication>.Instance;
-                var raidSettings = app?.CurrentRaidSettings;
+                var appRaidSettings = app?.CurrentRaidSettings;
                 var locs = CustomDragState.EftSession?.LocationSettings?.locations?.Values;
                 if (locs == null) return false;
                 var match = locs.FirstOrDefault(l => l != null && l.Enabled && !l.Locked &&
                     string.Equals(l.Id, locationId, StringComparison.OrdinalIgnoreCase));
                 if (match == null) return false;
 
-                if (raidSettings != null)
+                if (menuRaidSettings != null)
                 {
-                    raidSettings.SelectedLocation = match;
-                    raidSettings.LocationId = match.Id;
+                    menuRaidSettings.SelectedLocation = match;
+                    menuRaidSettings.LocationId = match.Id;
+                    try { _instance._playersCtrl?.ApplyRaidSettings(menuRaidSettings); } catch { }
+                }
+                if (appRaidSettings != null)
+                {
+                    appRaidSettings.SelectedLocation = match;
+                    appRaidSettings.LocationId = match.Id;
                 }
                 PlayerPrefs.SetString("FastMenu_LastLocationId", match.Id);
                 PlayerPrefs.Save();
                 mapName = Loc.LocationName(match);
-                if (_instance._mapBtnText != null) _instance._mapBtnText.text = mapName;
+                if (_instance._mapBtnText != null)
+                {
+                    _instance._mapBtnText.enableWordWrapping = true;
+                    _instance._mapBtnText.text = mapName;
+                }
                 return true;
             }
             catch { return false; }

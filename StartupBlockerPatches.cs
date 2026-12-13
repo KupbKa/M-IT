@@ -1106,6 +1106,7 @@ namespace FastMenu
         private static void OnGameStartedPostfix()
         {
             if (!CustomDragState.IsActuallyInRaid) return;
+            FastMenuPlugin.LatchRaidUiForCurrentRaid();
             FastMenuUI.HideAllForRaid();
             InRaidExfilPrompt.ResetState();
             if (FastMenuPlugin.IsRaidUiActive)
@@ -1497,10 +1498,15 @@ namespace FastMenu
         }
     }
 
-    // 9b. Block vanilla in-raid MenuScreen (Escape pause menu) and show lightweight InRaidPauseOverlay instead
+    // 9b. Block vanilla in-raid MenuScreen (Escape pause menu) and show lightweight InRaidPauseOverlay instead;
+    // when custom in-raid UI is disabled, place a compact SETTINGS button in the bottom-right corner.
     [HarmonyPatch(typeof(EFT.UI.MenuScreen))]
     internal static class MenuScreenInRaidBlockerPatch
     {
+        private const string InjectedSettingsBtnName = "FastMenu_VanillaPauseSettingsBtn";
+        private static readonly System.Reflection.FieldInfo? _screenControllerField =
+            AccessTools.Field(typeof(EFT.UI.MenuScreen), "ScreenController");
+
         [HarmonyPatch(nameof(EFT.UI.MenuScreen.ShowInRaid))]
         [HarmonyPrefix]
         private static bool ShowInRaidPrefix(EFT.UI.MenuScreen __instance)
@@ -1510,6 +1516,66 @@ namespace FastMenu
             if (Time.frameCount > InRaidPauseOverlay.LastClosedFrame + 1)
                 InRaidPauseOverlay.Toggle();
             return false;
+        }
+
+        [HarmonyPatch(nameof(EFT.UI.MenuScreen.ShowInRaid))]
+        [HarmonyPostfix]
+        private static void ShowInRaidPostfix(EFT.UI.MenuScreen __instance)
+        {
+            if (!FastMenuPlugin.IsMenuActive || FastMenuPlugin.IsRaidUiActive || __instance == null) return;
+            try
+            {
+                string label = Loc.Eft("SETTINGS", "НАСТРОЙКИ", "SETTINGS");
+                var existing = __instance.transform.Find(InjectedSettingsBtnName);
+                if (existing != null)
+                {
+                    var txt = existing.GetComponentInChildren<TMPro.TMP_Text>();
+                    if (txt != null) txt.text = label;
+                    existing.SetAsLastSibling();
+                    existing.gameObject.SetActive(true);
+                    return;
+                }
+
+                var btn = FastMenuWidgets.CreateButton(
+                    __instance.transform,
+                    FastMenuWidgets.GetTarkovFont(),
+                    label,
+                    14f,
+                    FastMenuWidgets.BtnNormal,
+                    FastMenuWidgets.TextGold,
+                    () => OpenCustomSettingsAndCloseMenu(__instance));
+                btn.name = InjectedSettingsBtnName;
+                var rt = btn.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(1f, 0f);
+                rt.anchorMax = new Vector2(1f, 0f);
+                rt.pivot = new Vector2(1f, 0f);
+                rt.sizeDelta = new Vector2(180f, 42f);
+                rt.anchoredPosition = new Vector2(-28f, 28f);
+                btn.transform.SetAsLastSibling();
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogError($"FastMenu ShowInRaidPostfix error: {ex}");
+            }
+        }
+
+        private static void OpenCustomSettingsAndCloseMenu(EFT.UI.MenuScreen menuScreen)
+        {
+            try
+            {
+                var sc = _screenControllerField?.GetValue(menuScreen) as EFT.UI.MenuScreen.MainMenuBaseScreenController;
+                if (sc != null)
+                    sc.CloseScreen();
+                else if (menuScreen != null)
+                    menuScreen.gameObject.SetActive(false);
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log.LogWarning($"FastMenu close vanilla MenuScreen warning: {ex.Message}");
+                try { if (menuScreen != null) menuScreen.gameObject.SetActive(false); } catch { }
+            }
+
+            InRaidPauseOverlay.OpenSettingsOnly();
         }
 
         [HarmonyPatch(nameof(EFT.UI.MenuScreen.Show), new[] { typeof(EFT.UI.MenuScreen.MainMenuBaseScreenController) })]
@@ -1625,6 +1691,13 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool TranslateExitScreenInputPrefix(EFT.InputSystem.ECommand command, ref bool __result)
         {
+            if (CustomDragState.IsActuallyInRaid &&
+                command == EFT.InputSystem.ECommand.Escape &&
+                (InRaidPauseOverlay.IsOpen || Time.frameCount <= InRaidPauseOverlay.LastClosedFrame + 1))
+            {
+                __result = true;
+                return false;
+            }
             if (!FastMenuPlugin.IsRaidUiActive || !CustomDragState.IsActuallyInRaid) return true;
             if (command != EFT.InputSystem.ECommand.Escape)
             {

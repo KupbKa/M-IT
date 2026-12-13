@@ -163,8 +163,8 @@ namespace FastMenu
 
         public static Dictionary<string, int> GetRequiredMedCounts(Profile? profile, bool isAmmoMags = false)
         {
+            if (isAmmoMags) return GetRequiredGrenadeCounts(profile);
             var result = new Dictionary<string, int>();
-            if (isAmmoMags) return result;
             var qtyMap = LoadQtyMap(profile, false);
             foreach (var tpl in GetRequiredMedTemplates(profile, false))
                 result[tpl] = qtyMap.TryGetValue(tpl, out int q) && q > 0 ? q : 1;
@@ -568,8 +568,30 @@ namespace FastMenu
 
             if (_mode == WindowMode.AmmoMags)
             {
+                string ammoMagsTip = Loc.T(
+                    "<color=#E0C060>Требования к магазинам и патронам</color>\n" +
+                    "Эти значения используются для предупреждений <color=#E05050>«МАЛО: МАГАЗИНЫ»</color> и <color=#E05050>«МАЛО: ПАТРОНЫ»</color>.\n" +
+                    "• <b>Магазинов</b> — минимальное число запасных магазинов к основному оружию.\n" +
+                    "• <b>Патронов</b> — минимальная общая сумма патронов при себе.\n" +
+                    "• Кнопка <color=#7CC850>«Быстрый сбор»</color> также учитывает эти правила.",
+                    "<color=#E0C060>Magazine & Ammo Requirements</color>\n" +
+                    "These values are used for the <color=#E05050>\"LOW: MAGS\"</color> and <color=#E05050>\"LOW: AMMO\"</color> warnings.\n" +
+                    "• <b>Mags</b> — minimum number of spare magazines for your primary weapon.\n" +
+                    "• <b>Ammo</b> — minimum total rounds to carry.\n" +
+                    "• <color=#7CC850>\"Quick Gather\"</color> also follows these rules.");
+
+                void AttachTopBarHover(GameObject target)
+                {
+                    var h = target.AddComponent<HideoutReqHover>();
+                    h.CanvasRoot = transform.root;
+                    h.Font = _font;
+                    h.Text = ammoMagsTip;
+                }
+
                 var magLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Магазинов:", "Mags:"), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+                magLbl.raycastTarget = true;
+                AttachTopBarHover(magLbl.gameObject);
                 var mlLe = magLbl.gameObject.AddComponent<LayoutElement>();
                 mlLe.preferredWidth = 68f;
                 mlLe.preferredHeight = 24f;
@@ -585,12 +607,15 @@ namespace FastMenu
                         if (magValTxt != null) magValTxt.text = next.ToString();
                         _onChanged?.Invoke();
                     });
+                AttachTopBarHover(magMinus.gameObject);
                 var mmLe = magMinus.gameObject.AddComponent<LayoutElement>();
                 mmLe.preferredWidth = 22f;
                 mmLe.preferredHeight = 24f;
 
                 magValTxt = FastMenuWidgets.CreateText(topBar.transform, _font, curMags.ToString(), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.Center, FastMenuWidgets.TextGold);
+                magValTxt.raycastTarget = true;
+                AttachTopBarHover(magValTxt.gameObject);
                 var mvLe = magValTxt.gameObject.AddComponent<LayoutElement>();
                 mvLe.preferredWidth = 24f;
                 mvLe.preferredHeight = 24f;
@@ -603,12 +628,15 @@ namespace FastMenu
                         if (magValTxt != null) magValTxt.text = next.ToString();
                         _onChanged?.Invoke();
                     });
+                AttachTopBarHover(magPlus.gameObject);
                 var mpLe = magPlus.gameObject.AddComponent<LayoutElement>();
                 mpLe.preferredWidth = 22f;
                 mpLe.preferredHeight = 24f;
 
                 var ammoLbl = FastMenuWidgets.CreateText(topBar.transform, _font, Loc.T("Патронов:", "Ammo:"), 12f,
                     Vector2.zero, Vector2.one, TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextBeige);
+                ammoLbl.raycastTarget = true;
+                AttachTopBarHover(ammoLbl.gameObject);
                 var alLe = ammoLbl.gameObject.AddComponent<LayoutElement>();
                 alLe.preferredWidth = 62f;
                 alLe.preferredHeight = 24f;
@@ -618,6 +646,7 @@ namespace FastMenu
                 ammoInput.characterLimit = 4;
                 ammoInput.text = GetRequiredAmmoCount(_profile).ToString();
                 if (ammoInput.textComponent != null) ammoInput.textComponent.alignment = TextAlignmentOptions.Center;
+                AttachTopBarHover(ammoInput.gameObject);
                 var aiLe = ammoInput.gameObject.AddComponent<LayoutElement>();
                 aiLe.preferredWidth = 46f;
                 aiLe.preferredHeight = 24f;
@@ -1205,8 +1234,6 @@ namespace FastMenu
             if (it is Magazine mg) return $"{mg.Count}/{mg.MaxCount}";
             if (it is Ammo am) return $"{am.StackObjectsCount}/{am.StackMaxSize}";
             if (it is AmmoBox ab) return $"{ab.Count}/{ab.MaxCount}";
-            int armorCls = GetItemArmorClass(it);
-            if (armorCls > 0) return Loc.T($"Кл.{armorCls}", $"Cl.{armorCls}");
             return "";
         }
 
@@ -1896,7 +1923,7 @@ namespace FastMenu
 
                 bool showReqQtyBox = _mode == WindowMode.Medicine || isGrenadeCard;
                 FastMenuWidgets.CreateText(card.transform, _font, Loc.ItemShortName(v.Item), 12f,
-                    new Vector2(0.03f, 0.80f), new Vector2(showReqQtyBox ? 0.62f : 0.97f, 0.98f),
+                    new Vector2(0.03f, 0.80f), new Vector2(showReqQtyBox ? 0.50f : 0.84f, 0.98f),
                     TextAlignmentOptions.MidlineLeft, isReq ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige);
 
                 if (showReqQtyBox)
@@ -1919,13 +1946,13 @@ namespace FastMenu
                             _onChanged?.Invoke();
                         });
                     var mbrt = minusBtn.GetComponent<RectTransform>();
-                    mbrt.anchorMin = new Vector2(0.63f, 0.81f);
-                    mbrt.anchorMax = new Vector2(0.75f, 0.97f);
+                    mbrt.anchorMin = new Vector2(0.51f, 0.81f);
+                    mbrt.anchorMax = new Vector2(0.63f, 0.97f);
                     mbrt.offsetMin = Vector2.zero;
                     mbrt.offsetMax = Vector2.zero;
 
                     qtyValTxt = FastMenuWidgets.CreateText(card.transform, _font, curQty.ToString(), 12f,
-                        new Vector2(0.75f, 0.81f), new Vector2(0.86f, 0.97f),
+                        new Vector2(0.63f, 0.81f), new Vector2(0.73f, 0.97f),
                         TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
 
                     var plusBtn = FastMenuWidgets.CreateButton(card.transform, _font, "►", 12f,
@@ -1939,11 +1966,60 @@ namespace FastMenu
                             _onChanged?.Invoke();
                         });
                     var pbrt = plusBtn.GetComponent<RectTransform>();
-                    pbrt.anchorMin = new Vector2(0.86f, 0.81f);
-                    pbrt.anchorMax = new Vector2(0.98f, 0.97f);
+                    pbrt.anchorMin = new Vector2(0.73f, 0.81f);
+                    pbrt.anchorMax = new Vector2(0.85f, 0.97f);
                     pbrt.offsetMin = Vector2.zero;
                     pbrt.offsetMax = Vector2.zero;
+
+                    string qtyTip = isGrenadeCard
+                        ? Loc.T(
+                            "<color=#E0C060>Требуемое количество гранат</color>\n" +
+                            "Стрелки задают, сколько таких гранат должно быть при себе.\n" +
+                            "• <color=#E0C060>ПКМ по карточке</color> — выделить или снять жёлтую рамку.\n" +
+                            "• При нажатии на <color=#E05050>«МАЛО: ГРАНАТЫ»</color> или <color=#7CC850>«Быстрый сбор»</color> мод автоматически возьмёт из схрона или купит все гранаты в жёлтой рамке в указанном количестве.",
+                            "<color=#E0C060>Required Grenades Quantity</color>\n" +
+                            "Use these arrows to set how many of this grenade you want to carry.\n" +
+                            "• <color=#E0C060>RMB on card</color> — toggle the yellow border.\n" +
+                            "• Clicking <color=#E05050>\"LOW: GRENADES\"</color> or <color=#7CC850>\"Quick Gather\"</color> automatically takes from stash or buys all yellow-bordered grenades in the specified quantity.")
+                        : Loc.T(
+                            "<color=#E0C060>Требуемое количество медицины</color>\n" +
+                            "Стрелки задают, сколько штук этого предмета должно быть при себе.\n" +
+                            "• <color=#E0C060>ПКМ по карточке</color> — выделить или снять жёлтую рамку.\n" +
+                            "• При нажатии на <color=#E05050>«НЕТ МЕДИЦИНЫ»</color> или <color=#7CC850>«Быстрый сбор»</color> мод автоматически возьмёт из схрона или купит все предметы в жёлтой рамке в указанном количестве.",
+                            "<color=#E0C060>Required Medicine Quantity</color>\n" +
+                            "Use these arrows to set how many units of this item you want to carry.\n" +
+                            "• <color=#E0C060>RMB on card</color> — toggle the yellow border.\n" +
+                            "• Clicking <color=#E05050>\"NO MEDS\"</color> or <color=#7CC850>\"Quick Gather\"</color> automatically takes from stash or buys all yellow-bordered items in the specified quantity.");
+
+                    qtyValTxt.raycastTarget = true;
+                    foreach (var targetGo in new[] { minusBtn.gameObject, qtyValTxt.gameObject, plusBtn.gameObject })
+                    {
+                        var qh = targetGo.AddComponent<HideoutReqHover>();
+                        qh.CanvasRoot = transform.root;
+                        qh.Font = _font;
+                        qh.Text = qtyTip;
+                        qh.RestoreCardHover = cardHover;
+                    }
                 }
+
+                var capInspectItem = v.Item;
+                var infoBtn = FastMenuWidgets.CreateButton(card.transform, _font, "i", 12f,
+                    FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () =>
+                    {
+                        if (capInspectItem == null) return;
+                        FastMenuWidgets.HideTooltip();
+                        CustomInspectWindow.Open(capInspectItem, transform.root, _font, invController: null);
+                    });
+                var ibrt = infoBtn.GetComponent<RectTransform>();
+                ibrt.anchorMin = new Vector2(0.86f, 0.81f);
+                ibrt.anchorMax = new Vector2(0.98f, 0.97f);
+                ibrt.offsetMin = Vector2.zero;
+                ibrt.offsetMax = Vector2.zero;
+                var infoHover = infoBtn.gameObject.AddComponent<HideoutReqHover>();
+                infoHover.CanvasRoot = transform.root;
+                infoHover.Font = _font;
+                infoHover.Text = Loc.T("Информация о предмете", "Item information");
+                infoHover.RestoreCardHover = cardHover;
 
                 string usesStr = FormatUses(v.Item);
                 if (!string.IsNullOrEmpty(usesStr))
@@ -1960,6 +2036,8 @@ namespace FastMenu
                         new Vector2(0.06f, 0.20f), new Vector2(0.94f, 0.34f),
                         TextAlignmentOptions.BottomLeft, FastMenuWidgets.TextGold);
                 }
+
+                FastMenuWidgets.AttachArmorClassBadge(card.transform, v.Item, _font);
 
                 string bottomTxt = v.IsUnavailable
                     ? Loc.T("Нет такого предмета", "No such item")
