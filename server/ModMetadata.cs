@@ -4,7 +4,7 @@ namespace MITMergeServer;
 
 public sealed record ModMetadata : IModMetadata
 {
-    public string ModGuid { get; init; } = "com.spt.fastmenu.mergeserver";
+    public string ModGuid { get; init; } = "com.spt.fastmenu";
     public string Name { get; init; } = "MITMergeServer";
     public string Author { get; init; } = "M&IT";
     public List<string>? Contributors { get; init; }
