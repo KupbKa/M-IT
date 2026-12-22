@@ -26,6 +26,230 @@ namespace FastMenu
         public static readonly Color BorderInsured = new(0.96f, 0.84f, 0.14f, 1f);
         public static readonly Color SubGridBorder = new(0.29f, 0.30f, 0.32f, 0.92f);
 
+        private static readonly Dictionary<string, Sprite?> _emptySlotSpriteCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static bool _eqSlotAtlasLoaded;
+        private static readonly Dictionary<string, Sprite> _eqSlotAtlas = new(StringComparer.OrdinalIgnoreCase);
+
+        private static void EnsureEquipmentSlotAtlasLoaded()
+        {
+            if (_eqSlotAtlasLoaded) return;
+            _eqSlotAtlasLoaded = true;
+            try
+            {
+                var loaded = Resources.LoadAll<Sprite>("Slots/Equipment");
+                if (loaded != null)
+                {
+                    foreach (var sp in loaded)
+                    {
+                        if (sp != null && !string.IsNullOrEmpty(sp.name) && !_eqSlotAtlas.ContainsKey(sp.name))
+                            _eqSlotAtlas[sp.name] = sp;
+                    }
+                }
+                var loadedRoot = Resources.LoadAll<Sprite>("Slots");
+                if (loadedRoot != null)
+                {
+                    foreach (var sp in loadedRoot)
+                    {
+                        if (sp != null && !string.IsNullOrEmpty(sp.name) && !_eqSlotAtlas.ContainsKey("ROOT/" + sp.name))
+                            _eqSlotAtlas["ROOT/" + sp.name] = sp;
+                    }
+                }
+                FastMenuPlugin.Log?.LogInfo($"[SlotBackIcons] Loaded {_eqSlotAtlas.Count} sprites from Slots/Equipment & Slots. Names: {string.Join(", ", _eqSlotAtlas.Keys.Take(40))}");
+            }
+            catch (Exception ex)
+            {
+                FastMenuPlugin.Log?.LogWarning($"[SlotBackIcons] LoadAll failed: {ex.Message}");
+            }
+        }
+
+        public static Sprite? GetEquipmentSlotBackSprite(EquipmentSlot slotType, string? realSlotName = null)
+        {
+            string name = !string.IsNullOrEmpty(realSlotName) ? realSlotName : slotType.ToString();
+            string cacheKey = $"EQ|{slotType}|{name}";
+            if (_emptySlotSpriteCache.TryGetValue(cacheKey, out var cached) && cached != null)
+                return cached;
+
+            EnsureEquipmentSlotAtlasLoaded();
+
+            Sprite? found = null;
+            try
+            {
+                var candidates = new List<string>();
+                if (!string.IsNullOrEmpty(realSlotName)) candidates.Add(realSlotName);
+                candidates.Add(slotType.ToString());
+                candidates.Add(slotType.ToString().ToLowerInvariant());
+
+                switch (slotType)
+                {
+                    case EquipmentSlot.FirstPrimaryWeapon:
+                        candidates.AddRange(new[] { "On sling", "On belt", "FirstPrimaryWeapon", "PrimaryWeapon", "weapon_primary", "primary_weapon", "ak" });
+                        break;
+                    case EquipmentSlot.SecondPrimaryWeapon:
+                        candidates.AddRange(new[] { "On back", "On belt", "SecondPrimaryWeapon", "PrimaryWeapon", "weapon_secondary", "secondary_weapon", "ak" });
+                        break;
+                    case EquipmentSlot.FaceCover:
+                        candidates.AddRange(new[] { "Face cover", "face cover", "FaceCover", "Face_Cover", "face_cover", "facecover" });
+                        break;
+                    case EquipmentSlot.ArmorVest:
+                        candidates.AddRange(new[] { "Bodyarmor", "bodyarmor", "ArmorVest", "Armor_Vest", "armor_vest" });
+                        break;
+                    case EquipmentSlot.TacticalVest:
+                        candidates.AddRange(new[] { "TacticalVest", "Tactical_Vest", "tactical_vest" });
+                        break;
+                    case EquipmentSlot.SecuredContainer:
+                        candidates.AddRange(new[] { "SecuredContainer", "Secured_Container", "secured_container" });
+                        break;
+                    case EquipmentSlot.Scabbard:
+                        candidates.AddRange(new[] { "Scabbard", "scabbard", "Sheath", "sheath" });
+                        break;
+                    case EquipmentSlot.Backpack:
+                        candidates.AddRange(new[] { "Backpack", "backpack" });
+                        break;
+                    case EquipmentSlot.Headwear:
+                        candidates.AddRange(new[] { "Headwear", "headwear" });
+                        break;
+                    case EquipmentSlot.Earpiece:
+                        candidates.AddRange(new[] { "Earpiece", "earpiece" });
+                        break;
+                    case EquipmentSlot.Eyewear:
+                        candidates.AddRange(new[] { "Eyewear", "eyewear", "Goggles" });
+                        break;
+                    case EquipmentSlot.Holster:
+                        candidates.AddRange(new[] { "Holster", "holster" });
+                        break;
+                    case EquipmentSlot.ArmBand:
+                        candidates.AddRange(new[] { "ArmBand", "armband" });
+                        break;
+                }
+
+                // 1. Exact match in preloaded atlas
+                foreach (var c in candidates)
+                {
+                    if (string.IsNullOrEmpty(c)) continue;
+                    if (_eqSlotAtlas.TryGetValue(c, out found) && found != null) break;
+                    if (_eqSlotAtlas.TryGetValue("ROOT/" + c, out found) && found != null) break;
+                }
+
+                // 2. Direct ResourcesCache.Pop
+                if (found == null)
+                {
+                    foreach (var c in candidates)
+                    {
+                        if (string.IsNullOrEmpty(c)) continue;
+                        found = EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/Equipment/{c}")
+                             ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/Equipment/{c.ToLowerInvariant()}")
+                             ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/{c}");
+                        if (found != null) break;
+                    }
+                }
+
+                // 3. Partial match in preloaded atlas (never match Backpack for weapons)
+                if (found == null && _eqSlotAtlas.Count > 0 &&
+                    slotType != EquipmentSlot.FirstPrimaryWeapon &&
+                    slotType != EquipmentSlot.SecondPrimaryWeapon)
+                {
+                    foreach (var c in candidates)
+                    {
+                        if (string.IsNullOrEmpty(c) || c.Length < 4) continue;
+                        var hit = _eqSlotAtlas.FirstOrDefault(kv =>
+                            !kv.Key.StartsWith("ROOT/", StringComparison.Ordinal) &&
+                            kv.Key.IndexOf(c, StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (hit.Value != null) { found = hit.Value; break; }
+                    }
+                }
+            }
+            catch { }
+
+            _emptySlotSpriteCache[cacheKey] = found;
+            return found;
+        }
+
+        public static Sprite? GetEmptySlotIconSprite(Slot? slot)
+        {
+            if (slot == null) return null;
+            string cacheKey = $"{slot.ID}|{slot.Name}|{slot.ParentItem?.TemplateId}";
+            if (_emptySlotSpriteCache.TryGetValue(cacheKey, out var cached))
+                return cached;
+
+            Sprite? found = null;
+            try
+            {
+                // 0. Exact vanilla EFT paths from ModSlotView.Show & SearchableSlotView.Show
+                string slotName = slot.Name ?? slot.ID ?? "";
+                if (!string.IsNullOrEmpty(slotName))
+                {
+                    if (slotName.IndexOf("plate", StringComparison.OrdinalIgnoreCase) >= 0)
+                        found = EFT.Utilities.ResourcesCache.Pop<Sprite>("Slots/armor_plate");
+
+                    found ??= EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/{slotName}")
+                          ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/{slotName.ToLowerInvariant()}")
+                          ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Slots/Equipment/{slotName}");
+                }
+
+                // 1. Check slot filters using EFT's ItemViewFactory mod / item type icon loaders
+                if (found == null)
+                {
+                    var filters = slot.Filters;
+                    if (filters != null)
+                    {
+                        var factory = Comfort.Common.Singleton<EFT.ItemFactory>.Instantiated
+                            ? Comfort.Common.Singleton<EFT.ItemFactory>.Instance
+                            : null;
+                        if (factory != null)
+                        {
+                            foreach (var f in filters)
+                            {
+                                if (f?.Filter == null) continue;
+                                foreach (var tplId in f.Filter)
+                                {
+                                    if (!factory.ItemTemplates.TryGetValue(tplId, out var tpl) || tpl == null) continue;
+                                    var itemType = tpl.GetType();
+                                    found = EFT.UI.DragAndDrop.ItemViewFactory.LoadModIconSprite(itemType)
+                                         ?? EFT.UI.DragAndDrop.ItemViewFactory.LoadModClassIconSprite(itemType);
+                                    if (found != null) break;
+                                }
+                                if (found != null) break;
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback by slot ID for weapon mods / helmet / armor slots
+                if (found == null && !string.IsNullOrEmpty(slot.ID))
+                {
+                    string id = slot.ID.ToLowerInvariant();
+                    string? modName = id.Contains("scope") || id.Contains("optic") ? "scope"
+                        : id.Contains("tactical") || id.Contains("light") || id.Contains("laser") ? "tactical"
+                        : id.Contains("mount") || id.Contains("rail") ? "mount"
+                        : id.Contains("muzzle") || id.Contains("silencer") ? "muzzle"
+                        : id.Contains("foregrip") ? "foregrip"
+                        : id.Contains("pistol_grip") ? "pistol_grip"
+                        : id.Contains("stock") ? "stock"
+                        : id.Contains("magazine") || id.Contains("mag") ? "magazine"
+                        : id.Contains("handguard") ? "handguard"
+                        : id.Contains("barrel") ? "barrel"
+                        : id.Contains("receiver") ? "receiver"
+                        : id.Contains("sight_front") ? "sight_front"
+                        : id.Contains("sight_rear") ? "sight_rear"
+                        : id.Contains("charge") ? "charge"
+                        : id.Contains("gas_block") ? "gas_block"
+                        : id.Contains("nvg") || id.Contains("helmet") ? "nvg"
+                        : id.Contains("plate") ? "gear"
+                        : null;
+                    if (modName != null)
+                    {
+                        found = EFT.Utilities.ResourcesCache.Pop<Sprite>($"Mod Tactical Types/icon_mod_{modName}")
+                             ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Mod Types/icon_type_mod_{modName}");
+                    }
+                }
+            }
+            catch { }
+
+            _emptySlotSpriteCache[cacheKey] = found;
+            return found;
+        }
+
         private static TMP_FontAsset? _cachedTarkovFont;
         public static TMP_FontAsset? GetTarkovFont()
         {
@@ -229,7 +453,7 @@ namespace FastMenu
             if (item != null && item.BackgroundColor != JsonType.TaxonomyColor.@default)
             {
                 if (item.BackgroundColor == JsonType.TaxonomyColor.black)
-                    return new Color(0.03f, 0.03f, 0.035f, 0.96f);
+                    return new Color(0.10f, 0.11f, 0.12f, 0.96f);
                 Color c = JsonType.TaxonomyColorExtension.ToColor(item.BackgroundColor);
                 Color clamped = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
                 Color tinted = Color.Lerp(new Color(0.08f, 0.09f, 0.10f, 1f), clamped, 0.38f);
@@ -511,6 +735,143 @@ namespace FastMenu
             }
         }
 
+        private static readonly Dictionary<string, Sprite?> _ctxIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static Sprite? LoadEftContextIcon(string iconName)
+        {
+            if (string.IsNullOrEmpty(iconName)) return null;
+            if (_ctxIconCache.TryGetValue(iconName, out var cached)) return cached;
+            Sprite? sp = null;
+            try
+            {
+                sp = EFT.Utilities.ResourcesCache.Pop<Sprite>($"Characteristics/Icons/{iconName}")
+                  ?? EFT.Utilities.ResourcesCache.Pop<Sprite>($"Characteristics/Icons/{iconName.ToLowerInvariant()}");
+            }
+            catch { }
+            _ctxIconCache[iconName] = sp;
+            return sp;
+        }
+
+        private static Sprite? TryGetContextActionIcon(string label)
+        {
+            if (string.IsNullOrEmpty(label)) return null;
+            string s = label.ToUpperInvariant();
+            string? key = s.Contains("INSPECT") || s.Contains("ОСМОТР") || s.Contains("EXAMINE") || s.Contains("ИЗУЧ") ? "Inspect"
+                : s.Contains("UNLOAD AMMO") || s.Contains("ДОСТАТЬ ПАТРОНЫ") || s.Contains("РАЗРЯДИТЬ ПАТРОНЫ") ? "UnloadAmmo"
+                : s.Contains("LOAD AMMO") || s.Contains("ЗАРЯДИТЬ") ? "LoadAmmo"
+                : s.Contains("UNLOAD") || s.Contains("РАЗРЯДИТЬ") || s.Contains("СНЯТЬ МАГАЗИН") ? "Unload"
+                : s.Contains("RELOAD") || s.Contains("ПЕРЕЗАРЯД") ? "Reload"
+                : s.Contains("CHECK MAG") || s.Contains("ПРОВЕРИТЬ МАГ") ? "CheckMagazine"
+                : s.Contains("UNINSTALL") || s.Contains("СНЯТЬ") ? "Uninstall"
+                : s.Contains("INSTALL") || s.Contains("УСТАНОВ") ? "Install"
+                : s.Contains("INSURE") || s.Contains("ЗАСТРАХ") || s.Contains("СТРАХ") ? "Insure"
+                : s.Contains("REPAIR") || s.Contains("ПОЧИН") || s.Contains("РЕМОНТ") ? "Repair"
+                : s.Contains("EQUIP") && !s.Contains("UNEQUIP") || s.Contains("НАДЕТЬ") ? "Equip"
+                : s.Contains("UNEQUIP") || s.Contains("РАЗОРУЖ") ? "Unequip"
+                : s.Contains("MODDING") || s.Contains("МОДИФ") ? "Modding"
+                : s.Contains("EDIT BUILD") || s.Contains("СБОРК") ? "EditBuild"
+                : s.Contains("DISASSEMBLE") || s.Contains("РАЗОБР") ? "Disassemble"
+                : s.Contains("FILTER") || s.Contains("ФИЛЬТР") || s.Contains("БАРАХОЛК") ? "FilterSearch"
+                : s.Contains("LINKED") || s.Contains("СВЯЗАН") ? "LinkedSearch"
+                : s.Contains("REQUIRED") || s.Contains("NEEDED") || s.Contains("НЕОБХОДИМ") ? "NeededSearch"
+                : s.Contains("RESET TAG") || s.Contains("СБРОС ТЕГ") ? "ResetTag"
+                : s.Contains("TAG") || s.Contains("ТЕГ") || s.Contains("МЕТК") ? "Tag"
+                : s.Contains("WISHLIST") || s.Contains("ЖЕЛАЕМ") ? "AddToWishlist"
+                : s.Contains("DISCARD") || s.Contains("DELETE") || s.Contains("ВЫБРОС") || s.Contains("ВЫКИН") || s.Contains("УДАЛ") ? "Discard"
+                : s.Contains("USE ALL") || s.Contains("ИСПОЛЬЗ. ВС") ? "UseAll"
+                : s.Contains("USE") || s.Contains("ИСПОЛЬЗ") || s.Contains("ПРИМЕН") ? "Use"
+                : s.Contains("HEAL") || s.Contains("ВЫЛЕЧ") ? "HealAll"
+                : s.Contains("OPEN") || s.Contains("ОТКРЫТ") ? "Open"
+                : s.Contains("UNPACK") || s.Contains("РАСПАК") ? "Unpack"
+                : s.Contains("TOP UP") || s.Contains("ПОПОЛН") ? "TopUp"
+                : s.Contains("UNFOLD") || s.Contains("РАЗЛОЖ") ? "Unfold"
+                : s.Contains("FOLD") || s.Contains("СЛОЖ") ? "Fold"
+                : s.Contains("UNPIN") || s.Contains("ОТКРЕП") ? "SetUnPin"
+                : s.Contains("PIN") || s.Contains("ЗАКРЕП") ? "SetPin"
+                : s.Contains("UNLOCK") || s.Contains("РАЗБЛОК") ? "SetUnLock"
+                : s.Contains("LOCK") || s.Contains("ЗАБЛОК") ? "SetLock"
+                : s.Contains("TURN ON") || s.Contains("ВКЛЮЧ") ? "TurnOn"
+                : s.Contains("TURN OFF") || s.Contains("ВЫКЛЮЧ") ? "TurnOff"
+                : s.Contains("PRESET") || s.Contains("СНАРЯЖЕНИЕ МАГАЗИН") ? "ApplyMagPreset"
+                : null;
+            return key != null ? LoadEftContextIcon(key) : null;
+        }
+
+        private static Button CreateContextMenuButton(Transform parent, TMP_FontAsset? font, string label, Color textColor, Action? onClick)
+        {
+            string upper = (label ?? "").ToUpperInvariant();
+            bool isDiscard = upper.Contains("DISCARD") || upper.Contains("DELETE") || upper.Contains("ВЫБРОС") || upper.Contains("ВЫКИН") || upper.Contains("УДАЛИТЬ");
+            bool isWishlist = upper.Contains("WISHLIST") || upper.Contains("ЖЕЛАЕМ") || upper.Contains("ИЗБРАН");
+            bool hasSubmenu = label != null && (label.Contains("▸") || label.Contains(">"));
+
+            Color bgNormal = isDiscard ? new Color(0.24f, 0.065f, 0.065f, 0.96f)
+                           : isWishlist ? new Color(0.075f, 0.17f, 0.23f, 0.96f)
+                           : new Color(0.105f, 0.115f, 0.125f, 0.96f);
+            Color bgHover = isDiscard ? new Color(0.36f, 0.10f, 0.10f, 0.98f)
+                          : isWishlist ? new Color(0.11f, 0.25f, 0.34f, 0.98f)
+                          : new Color(0.175f, 0.195f, 0.215f, 0.98f);
+            Color bgPressed = isDiscard ? new Color(0.45f, 0.12f, 0.12f, 1f)
+                            : isWishlist ? new Color(0.14f, 0.30f, 0.40f, 1f)
+                            : new Color(0.22f, 0.245f, 0.27f, 1f);
+
+            var go = new GameObject("CtxBtn_" + label, typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+            go.transform.SetParent(parent, false);
+            var img = go.GetComponent<Image>();
+            img.color = bgNormal;
+            img.canvasRenderer.SetColor(bgNormal);
+
+            var btn = go.GetComponent<Button>();
+            btn.targetGraphic = img;
+            btn.transition = Selectable.Transition.ColorTint;
+            var cb = btn.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = new Color(bgHover.r / Mathf.Max(0.01f, bgNormal.r), bgHover.g / Mathf.Max(0.01f, bgNormal.g), bgHover.b / Mathf.Max(0.01f, bgNormal.b), 1f);
+            cb.pressedColor = new Color(bgPressed.r / Mathf.Max(0.01f, bgNormal.r), bgPressed.g / Mathf.Max(0.01f, bgNormal.g), bgPressed.b / Mathf.Max(0.01f, bgNormal.b), 1f);
+            cb.selectedColor = cb.highlightedColor;
+            cb.colorMultiplier = 1f;
+            cb.fadeDuration = 0f;
+            btn.colors = cb;
+            if (onClick != null) btn.onClick.AddListener(() => onClick());
+
+            go.GetComponent<LayoutElement>().preferredHeight = 25f;
+
+            // Thin bottom separator line like vanilla EFT context menu
+            CreateRect("Sep", go.transform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Color(0.03f, 0.035f, 0.04f, 0.95f))
+                .GetComponent<RectTransform>().offsetMax = new Vector2(0f, 1f);
+
+            // Left icon column (original EFT Characteristics/Icons/* sprite)
+            var iconSprite = TryGetContextActionIcon(label ?? "");
+            if (iconSprite != null)
+            {
+                var icGo = CreateRect("Icon", go.transform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Color(0.86f, 0.88f, 0.90f, 0.92f));
+                var irt = icGo.GetComponent<RectTransform>();
+                irt.pivot = new Vector2(0.5f, 0.5f);
+                irt.anchoredPosition = new Vector2(14f, 0f);
+                irt.sizeDelta = new Vector2(17f, 17f);
+                var iImg = icGo.GetComponent<Image>();
+                iImg.sprite = iconSprite;
+                iImg.preserveAspect = true;
+                iImg.raycastTarget = false;
+            }
+
+            string cleanText = (label ?? "").Replace("  ▸", "").Replace("▸", "").Trim();
+            Color finalTextColor = isDiscard ? new Color(0.95f, 0.82f, 0.82f, 1f) : new Color(0.87f, 0.89f, 0.91f, 1f);
+            var txt = CreateText(go.transform, font, cleanText, 12f, new Vector2(0f, 0f), new Vector2(1f, 1f),
+                TextAlignmentOptions.MidlineLeft, finalTextColor);
+            txt.rectTransform.offsetMin = new Vector2(30f, 0f);
+            txt.rectTransform.offsetMax = new Vector2(hasSubmenu ? -20f : -6f, 0f);
+
+            if (hasSubmenu)
+            {
+                var arrow = CreateText(go.transform, font, ">", 12f, new Vector2(1f, 0f), new Vector2(1f, 1f),
+                    TextAlignmentOptions.MidlineRight, new Color(0.75f, 0.78f, 0.82f, 0.95f));
+                arrow.rectTransform.offsetMin = new Vector2(-18f, 0f);
+                arrow.rectTransform.offsetMax = new Vector2(-6f, 0f);
+            }
+
+            return btn;
+        }
+
         private static void OpenContextSubmenu(
             Transform blockerTransform,
             RectTransform parentBtnRt,
@@ -543,8 +904,8 @@ namespace FastMenu
             srt.position = new Vector2(posX, posY);
 
             var svlg = sub.AddComponent<VerticalLayoutGroup>();
-            svlg.padding = new RectOffset(4, 4, 4, 4);
-            svlg.spacing = 3f;
+            svlg.padding = new RectOffset(1, 1, 1, 1);
+            svlg.spacing = 0f;
             svlg.childControlWidth = true;
             svlg.childControlHeight = true;
             svlg.childForceExpandWidth = true;
@@ -553,12 +914,11 @@ namespace FastMenu
             foreach (var entry in entries)
             {
                 var cap = entry.OnClick;
-                var b = CreateButton(sub.transform, font, entry.Label, 12f, BtnNormal, entry.Color, () =>
+                CreateContextMenuButton(sub.transform, font, entry.Label, entry.Color, () =>
                 {
                     CloseContextMenu();
                     cap();
                 });
-                b.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
             }
 
             _activeSubmenu = sub;
@@ -652,12 +1012,11 @@ namespace FastMenu
             void AddOption(string label, Color textColor, Action action)
             {
                 optionCount++;
-                var btn = CreateButton(menu.transform, font, label, 12f, BtnNormal, textColor, () =>
+                CreateContextMenuButton(menu.transform, font, label, textColor, () =>
                 {
                     CloseContextMenu();
                     action();
                 });
-                btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
             }
 
             bool inRaid = CustomDragState.IsActuallyInRaid;
@@ -881,13 +1240,12 @@ namespace FastMenu
 
                         optionCount++;
                         Button? loadAmmoBtn = null;
-                        loadAmmoBtn = CreateButton(menu.transform, font,
-                            Loc.Eft("LOAD AMMO", "Зарядить патроны", "Load ammo").ToUpperInvariant() + "  ▸", 12f, BtnNormal, TextBeige, () =>
+                        loadAmmoBtn = CreateContextMenuButton(menu.transform, font,
+                            Loc.Eft("LOAD AMMO", "Зарядить патроны", "Load ammo").ToUpperInvariant() + "  ▸", TextBeige, () =>
                             {
                                 if (loadAmmoBtn != null)
                                     OpenContextSubmenu(blocker.transform, loadAmmoBtn.GetComponent<RectTransform>(), font, ammoSubEntries);
                             });
-                        loadAmmoBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
                     }
                 }
                 if (mag.Count > 0)
@@ -935,13 +1293,12 @@ namespace FastMenu
 
                     optionCount++;
                     Button? presetMenuBtn = null;
-                    presetMenuBtn = CreateButton(menu.transform, font,
-                        Loc.Eft("MagPreset/WindowCaption", "Снаряжение магазинов", "Magazine Loadout").ToUpperInvariant() + "  ▸", 12f, BtnNormal, TextBeige, () =>
+                    presetMenuBtn = CreateContextMenuButton(menu.transform, font,
+                        Loc.Eft("MagPreset/WindowCaption", "Снаряжение магазинов", "Magazine Loadout").ToUpperInvariant() + "  ▸", TextBeige, () =>
                         {
                             if (presetMenuBtn != null)
                                 OpenContextSubmenu(blocker.transform, presetMenuBtn.GetComponent<RectTransform>(), font, presetSubEntries, 236f);
                         });
-                    presetMenuBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
                 }
             }
             else if (!hideManageOptions && item is Weapon wep)
@@ -1059,13 +1416,12 @@ namespace FastMenu
 
                         optionCount++;
                         Button? wepLoadAmmoBtn = null;
-                        wepLoadAmmoBtn = CreateButton(menu.transform, font,
-                            Loc.Eft("LOAD AMMO", "Зарядить патроны", "Load ammo").ToUpperInvariant() + "  ▸", 12f, BtnNormal, TextBeige, () =>
+                        wepLoadAmmoBtn = CreateContextMenuButton(menu.transform, font,
+                            Loc.Eft("LOAD AMMO", "Зарядить патроны", "Load ammo").ToUpperInvariant() + "  ▸", TextBeige, () =>
                             {
                                 if (wepLoadAmmoBtn != null)
                                     OpenContextSubmenu(blocker.transform, wepLoadAmmoBtn.GetComponent<RectTransform>(), font, wepAmmoSubEntries);
                             });
-                        wepLoadAmmoBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
                     }
                 }
                 if (!inRaid && ((wepMag != null && wepMag.Count > 0) || chamberAmmo != null))
@@ -1356,12 +1712,11 @@ namespace FastMenu
             void AddOption(string label, Color textColor, Action action)
             {
                 optionCount++;
-                var btn = CreateButton(menu.transform, font, label, 12f, BtnNormal, textColor, () =>
+                CreateContextMenuButton(menu.transform, font, label, textColor, () =>
                 {
                     CloseContextMenu();
                     action();
                 });
-                btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
             }
 
             bool inRaid = CustomDragState.IsActuallyInRaid;
@@ -1490,14 +1845,13 @@ namespace FastMenu
 
                 optionCount++;
                 Button? grpPresetBtn = null;
-                grpPresetBtn = CreateButton(menu.transform, font,
+                grpPresetBtn = CreateContextMenuButton(menu.transform, font,
                     Loc.Eft("MagPreset/WindowCaption", "Снаряжение магазинов", "Magazine Loadout").ToUpperInvariant() + $" ({selectedPresetMags.Count})  ▸",
-                    12f, BtnNormal, TextBeige, () =>
+                    TextBeige, () =>
                     {
                         if (grpPresetBtn != null)
                             OpenContextSubmenu(blocker.transform, grpPresetBtn.GetComponent<RectTransform>(), font, grpSubEntries, 236f);
                     });
-                grpPresetBtn.gameObject.AddComponent<LayoutElement>().preferredHeight = 25f;
             }
 
             var unloadMags = items.OfType<Magazine>().Where(m => m.PinLockState != EItemPinLockState.Locked && m.Count > 0).ToList();
@@ -2968,7 +3322,7 @@ namespace FastMenu
                 {
                     if (Part != EBodyPart.Common && Hc.IsBodyPartDestroyed(Part) &&
                         (string.IsNullOrEmpty(FilterEffectType) || FilterEffectType == "__DESTROYED__"))
-                        lines.Add("<color=#E04040>• Часть тела уничтожена</color>");
+                        lines.Add($"<color=#E04040>• {Loc.T("Часть тела уничтожена", "Body part destroyed")}</color>");
                     bool isOffline = Hc is EFT.HealthSystem.OfflineHealthController;
                     foreach (var eff in Hc.GetAllActiveEffects(Part))
                     {
@@ -2979,22 +3333,27 @@ namespace FastMenu
                         if (tName.IndexOf("Existence", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                         if (!string.IsNullOrEmpty(FilterEffectType) && !string.Equals(tName, FilterEffectType, StringComparison.Ordinal))
                             continue;
-                        string ru = tName switch
+                        string label = tName switch
                         {
-                            _ when tName.IndexOf("HeavyBleeding", StringComparison.OrdinalIgnoreCase) >= 0 => "Тяж. кровотечение",
-                            _ when tName.IndexOf("LightBleeding", StringComparison.OrdinalIgnoreCase) >= 0 => "Лёгк. кровотечение",
-                            _ when tName.IndexOf("Fracture", StringComparison.OrdinalIgnoreCase) >= 0 => "Перелом",
-                            _ when tName.IndexOf("PainKiller", StringComparison.OrdinalIgnoreCase) >= 0 => "Обезболивающее",
-                            _ when tName.IndexOf("Pain", StringComparison.OrdinalIgnoreCase) >= 0 => "Боль",
-                            _ when tName.IndexOf("Tremor", StringComparison.OrdinalIgnoreCase) >= 0 => "Тремор",
-                            _ when tName.IndexOf("Contusion", StringComparison.OrdinalIgnoreCase) >= 0 => "Контузия",
-                            _ when tName.IndexOf("Wound", StringComparison.OrdinalIgnoreCase) >= 0 => "Свежая рана",
+                            _ when tName.IndexOf("HeavyBleeding", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("HeavyBleeding"),
+                            _ when tName.IndexOf("LightBleeding", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("LightBleeding"),
+                            _ when tName.IndexOf("Fracture", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("BrokenBone"),
+                            _ when tName.IndexOf("SevereMusclePain", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("SevereMusclePain"),
+                            _ when tName.IndexOf("MildMusclePain", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   tName.IndexOf("MusclePain", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("MildMusclePain"),
+                            _ when tName.IndexOf("PainKiller", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Painkiller"),
+                            _ when tName.IndexOf("Pain", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Pain"),
+                            _ when tName.IndexOf("Tremor", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Tremor"),
+                            _ when tName.IndexOf("TunnelVision", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("tunnelvision"),
+                            _ when tName.IndexOf("Contusion", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Contusion"),
+                            _ when tName.IndexOf("Wound", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Wound"),
+                            _ when tName.IndexOf("Intoxication", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Intoxication"),
                             _ when tName.IndexOf("Stimulator", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                   tName.IndexOf("Buff", StringComparison.OrdinalIgnoreCase) >= 0 => "Бафф стимулятора",
-                            _ when tName.IndexOf("Regen", StringComparison.OrdinalIgnoreCase) >= 0 => "Регенерация",
-                            _ when tName.IndexOf("HealthGain", StringComparison.OrdinalIgnoreCase) >= 0 => "Восстановление",
-                            _ when tName.IndexOf("Dehydration", StringComparison.OrdinalIgnoreCase) >= 0 => "Обезвоживание",
-                            _ when tName.IndexOf("Exhaustion", StringComparison.OrdinalIgnoreCase) >= 0 => "Истощение",
+                                   tName.IndexOf("Buff", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.T("Бафф стимулятора", "Stimulator buff"),
+                            _ when tName.IndexOf("Regen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   tName.IndexOf("HealthGain", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("HealthRate"),
+                            _ when tName.IndexOf("Dehydration", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Dehydration"),
+                            _ when tName.IndexOf("Exhaustion", StringComparison.OrdinalIgnoreCase) >= 0 => Loc.Eft("Exhaustion"),
                             _ => tName
                         };
                         bool isBuff = tName.IndexOf("PainKiller", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -3010,7 +3369,7 @@ namespace FastMenu
                             ? $" ({TimeSpan.FromSeconds(tl):mm\\:ss})"
                             : "";
                         string colHex = isBuff ? "#F5D12E" : "#F05050";
-                        lines.Add($"<color={colHex}>• {ru}{timeStr}</color>");
+                        lines.Add($"<color={colHex}>• {label}{timeStr}</color>");
                     }
                 }
                 catch { }

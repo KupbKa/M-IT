@@ -288,8 +288,7 @@ namespace FastMenu
             int keyCount = tempSrc.keyCode?.Count ?? 0;
             bool finished = tempSrc.isAxis
                 || kp == EFT.InputSystem.EKeyPress.Up
-                || (kp == EFT.InputSystem.EKeyPress.Down && keyCount >= 3)
-                || (kp == EFT.InputSystem.EKeyPress.None && keyCount > 0);
+                || (kp == EFT.InputSystem.EKeyPress.Down && keyCount >= 3);
 
             if (finished)
             {

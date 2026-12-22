@@ -20,7 +20,7 @@ namespace FastMenu
     {
         public const string PluginGuid = "com.spt.fastmenu";
         public const string PluginName = "M&IT";
-        public const string PluginVersion = "2.1.0";
+        public const string PluginVersion = "2.1.1";
         internal const bool EnableDevTools = false;
 
         internal static ManualLogSource Log = null!;

@@ -547,6 +547,7 @@ namespace FastMenu
                 {
                     _cachedHideoutRear.gameObject.SetActive(true);
                     Sync3DHideoutAreaStashes();
+                    CustomHideoutView.ApplySavedLightingToHideoutController(CustomDragState.EftSession?.Profile?.Id);
                     _cachedHideoutOwner.enabled = true;
                     EFT.GamePlayerOwner.SetIgnoreInput(false);
                     TeleportPlayerNearHideoutArea(_cachedHideoutOwner, TargetFirstPersonArea);
@@ -682,7 +683,7 @@ namespace FastMenu
             _mutedHideoutAudio.Clear();
         }
 
-        public static async void ExitFirstPersonHideoutAsync()
+        public static async void ExitFirstPersonHideoutAsync(EAreaType? openAreaType = null)
         {
             if (_exitingHideout) return;
             _exitingHideout = true;
@@ -707,6 +708,7 @@ namespace FastMenu
                         }
                         var hud = rear.GetComponent<FirstPersonHideoutHUD>();
                         if (hud != null) hud.SetVisible(false);
+                        FirstPersonHideoutHUD.SetTargetArea(null);
                         if (_cachedHideoutOwner != null)
                         {
                             try { _cachedHideoutOwner.HideSkinsForGym(false); } catch { }
@@ -762,6 +764,11 @@ namespace FastMenu
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
                 ShowMainShell(ui?._menuOp);
+                if (openAreaType.HasValue && ui != null)
+                {
+                    ui.ToggleWorkspaceSection("УБЕЖИЩЕ");
+                    ui._customHideoutView?.SelectAreaByType(openAreaType.Value);
+                }
                 if (CustomDragState.EftSession != null)
                     _ = CustomDragState.EftSession.FlushOperationQueue();
                 CustomDragState.OnRefreshRequested?.Invoke();
@@ -2621,9 +2628,12 @@ namespace FastMenu
 
             if (_startRaidBtn != null)
             {
+                bool isCachedHideoutWorld = _cachedHideoutRear != null &&
+                    (!Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ||
+                     Comfort.Common.Singleton<EFT.GameWorld>.Instance?.MainPlayer is EFT.HideoutPlayer);
                 bool oldRaidExiting = !_raidLoadingActive &&
-                    (Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated ||
-                     Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ||
+                    ((!isCachedHideoutWorld && (Comfort.Common.Singleton<EFT.AbstractGame>.Instantiated ||
+                                                Comfort.Common.Singleton<EFT.GameWorld>.Instantiated)) ||
                      CustomDragState.IsActuallyInRaid ||
                      (RaidLoadingBlockerPatch.ActiveMatchmakerScreen != null && RaidLoadingBlockerPatch.ActiveMatchmakerScreen.gameObject.activeInHierarchy));
 
@@ -3531,7 +3541,7 @@ namespace FastMenu
                     _msgRewardTxt = CreateNavBadgeLabel(navBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
                 }
             }
-            var sellJunkBtn = CreateNavButton(leftRow.transform, Loc.T("ПРОДАТЬ МУСОР", "SELL JUNK"), 96f, BtnNormal, FastMenuWidgets.TextGold, SellMarkedJunkAsync);
+            var sellJunkBtn = CreateNavButton(leftRow.transform, Loc.T("ПРОДАТЬ МУСОР", "SELL JUNK"), 96f, BtnNormal, TextBeige, SellMarkedJunkAsync);
             _sellJunkNavBtn = sellJunkBtn;
             _sellJunkNavBtnImg = sellJunkBtn.GetComponent<Image>();
             _sellJunkCntTxt = CreateNavBadgeLabel(sellJunkBtn.transform, new Vector2(0.52f, 0.02f), new Vector2(0.95f, 0.42f), TextAlignmentOptions.BottomRight, FastMenuWidgets.TextGreen);
@@ -3599,7 +3609,7 @@ namespace FastMenu
             _sellJunkRagfairHover.CanvasRoot = transform;
             _sellJunkRagfairHover.Font = _tarkovFont;
             UpdateSellJunkRagfairHoverText();
-            var sortNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("СОРТ. СТОЛ"), 82f, BtnNormal, FastMenuWidgets.TextGold, () => ToggleWorkspaceSection("СОРТ. СТОЛ"));
+            var sortNavBtn = CreateNavButton(leftRow.transform, GetNavDisplayLabel("СОРТ. СТОЛ"), 82f, BtnNormal, TextBeige, () => ToggleWorkspaceSection("СОРТ. СТОЛ"));
             _navButtons["СОРТ. СТОЛ"] = sortNavBtn;
             _sortingTableNavBtnImg = sortNavBtn.GetComponent<Image>();
             _sortBlinkHover = sortNavBtn.gameObject.AddComponent<HideoutReqHover>();

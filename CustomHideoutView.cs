@@ -75,6 +75,130 @@ namespace FastMenu
         internal bool IsHideoutTabActive => gameObject.activeInHierarchy;
         internal int SelectedAreaType => _selectedAreaType;
 
+        public void SelectAreaByType(EAreaType areaType)
+        {
+            _selectedAreaType = (int)areaType;
+            Refresh();
+            RefreshCraftsGrid();
+        }
+
+        private EAreaType GetPreferred3DEntryArea()
+        {
+            var areas = _session?.GetHideoutAreasInfo();
+            if (_selectedAreaType >= 0 && areas != null)
+            {
+                var sel = areas.FirstOrDefault(a => a != null && a.Type == _selectedAreaType);
+                if (sel != null && sel.Level > 0)
+                    return (EAreaType)_selectedAreaType;
+            }
+            if (areas != null)
+            {
+                var sr = areas.FirstOrDefault(a => a != null && a.AreaType == EAreaType.ShootingRange && a.Level > 0);
+                if (sr != null) return EAreaType.ShootingRange;
+                var anyBuilt = areas.FirstOrDefault(a => a != null && a.Level > 0);
+                if (anyBuilt != null) return anyBuilt.AreaType;
+            }
+            return EAreaType.Security;
+        }
+
+        private static string GetLightPrefKey(string? profileId) =>
+            $"FastMenu_HideoutLightLevel_{profileId ?? "default"}";
+
+        internal static bool TryGetSavedLightingLevel(string? profileId, out EFT.Hideout.ELightingLevel level)
+        {
+            string key = GetLightPrefKey(profileId);
+            if (PlayerPrefs.HasKey(key))
+            {
+                int raw = PlayerPrefs.GetInt(key, -1);
+                if (Enum.IsDefined(typeof(EFT.Hideout.ELightingLevel), raw))
+                {
+                    level = (EFT.Hideout.ELightingLevel)raw;
+                    return true;
+                }
+            }
+            level = EFT.Hideout.ELightingLevel.Off;
+            return false;
+        }
+
+        internal static void ApplySavedLightingToHideoutController(string? profileId)
+        {
+            if (!TryGetSavedLightingLevel(profileId, out var saved)) return;
+            try
+            {
+                var hc = UnityEngine.Object.FindObjectOfType<EFT.Hideout.HideoutController>(true);
+                if (hc == null) return;
+                if (hc.AvailableLightingLevels != null && hc.AvailableLightingLevels.Contains(saved))
+                    hc.SetLightLevel(saved);
+            }
+            catch { }
+        }
+
+        private void BuildIlluminationLightButtons(EFT.AreaInfo area)
+        {
+            var options = new List<(EFT.Hideout.ELightingLevel Level, string Label)>
+            {
+                (EFT.Hideout.ELightingLevel.Off, Loc.T("ВЫКЛ", "OFF"))
+            };
+            if (area.Level >= 1)
+                options.Add((EFT.Hideout.ELightingLevel.Candles, Loc.T("СВЕЧИ", "CANDLES")));
+            if (area.Level >= 2)
+                options.Add((EFT.Hideout.ELightingLevel.LightBulbs, Loc.T("ЛАМПЫ", "BULBS")));
+            if (area.Level >= 3)
+                options.Add((EFT.Hideout.ELightingLevel.FluorescentLamps, Loc.T("ЛЮМИН.", "FLUOR.")));
+
+            var xmas = _session?.GetHideoutAreasInfo()?.FirstOrDefault(a => a != null && a.AreaType == EAreaType.ChristmasIllumination);
+            if (xmas != null && xmas.Level >= 1)
+                options.Add((EFT.Hideout.ELightingLevel.ChristmasLights, Loc.T("ГИРЛЯНДА", "XMAS")));
+
+            string profId = _session?.Profile?.Id ?? "default";
+            EFT.Hideout.ELightingLevel current;
+            if (!TryGetSavedLightingLevel(profId, out current) || !options.Any(o => o.Level == current))
+            {
+                try
+                {
+                    var hc = UnityEngine.Object.FindObjectOfType<EFT.Hideout.HideoutController>(true);
+                    if (hc != null && HarmonyLib.AccessTools.Field(typeof(EFT.Hideout.HideoutController), "_currentLightingLevel")?.GetValue(hc) is EFT.Hideout.ELightingLevel curHc &&
+                        options.Any(o => o.Level == curHc))
+                    {
+                        current = curHc;
+                    }
+                    else
+                    {
+                        current = options[options.Count - 1].Level;
+                    }
+                }
+                catch
+                {
+                    current = options[options.Count - 1].Level;
+                }
+            }
+
+            var bar = FastMenuWidgets.CreateRect("IllumLightButtons", _zoneControlsPanel.transform,
+                new Vector2(0.45f, 0.70f), new Vector2(0.985f, 0.96f), Color.clear);
+            var hlg = bar.AddComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 4f;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = true;
+            hlg.childForceExpandHeight = true;
+
+            foreach (var opt in options)
+            {
+                var capturedLevel = opt.Level;
+                bool active = capturedLevel == current;
+                FastMenuWidgets.CreateButton(bar.transform, _font, opt.Label, 10.5f,
+                    active ? FastMenuWidgets.BtnActive : FastMenuWidgets.BtnNormal,
+                    active ? FastMenuWidgets.TextGold : FastMenuWidgets.TextBeige,
+                    () =>
+                    {
+                        PlayerPrefs.SetInt(GetLightPrefKey(profId), (int)capturedLevel);
+                        PlayerPrefs.Save();
+                        ApplySavedLightingToHideoutController(profId);
+                        RefreshZoneControlsPanel(area);
+                    });
+            }
+        }
+
         internal string GetSelectedAreaTitle()
         {
             if (_selectedAreaType < 0) return "";
@@ -420,21 +544,29 @@ namespace FastMenu
 
             var topBar = FastMenuWidgets.CreateRect("HideoutTopActions", leftPanel.transform,
                 new Vector2(0.015f, 0.925f), new Vector2(0.985f, 0.988f), Color.clear);
-            var collectAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ЗАБРАТЬ ГОТОВОЕ", "COLLECT READY"), 12f,
+            var collectAllBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ЗАБРАТЬ ГОТОВОЕ", "COLLECT READY"), 11.5f,
                 FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, () => _ = CollectAllFinishedCraftsAsync());
             var cabrt = collectAllBtn.GetComponent<RectTransform>();
             cabrt.anchorMin = new Vector2(0f, 0.05f);
-            cabrt.anchorMax = new Vector2(0.49f, 0.95f);
+            cabrt.anchorMax = new Vector2(0.33f, 0.95f);
             cabrt.offsetMin = Vector2.zero;
             cabrt.offsetMax = Vector2.zero;
 
-            var repeatBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПОВТОРИТЬ КРАФТ", "REPEAT CRAFT"), 12f,
+            var repeatBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ПОВТОРИТЬ КРАФТ", "REPEAT CRAFT"), 11.5f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, OpenRepeatCraftPopup);
             var rbrt = repeatBtn.GetComponent<RectTransform>();
-            rbrt.anchorMin = new Vector2(0.51f, 0.05f);
-            rbrt.anchorMax = new Vector2(1f, 0.95f);
+            rbrt.anchorMin = new Vector2(0.34f, 0.05f);
+            rbrt.anchorMax = new Vector2(0.67f, 0.95f);
             rbrt.offsetMin = Vector2.zero;
             rbrt.offsetMax = Vector2.zero;
+
+            var walk3dBtn = FastMenuWidgets.CreateButton(topBar.transform, _font, Loc.T("ВОЙТИ (3D)", "WALK (3D)"), 11.5f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => FastMenuUI.EnterFirstPersonHideout(GetPreferred3DEntryArea()));
+            var w3rt = walk3dBtn.GetComponent<RectTransform>();
+            w3rt.anchorMin = new Vector2(0.68f, 0.05f);
+            w3rt.anchorMax = new Vector2(1f, 0.95f);
+            w3rt.offsetMin = Vector2.zero;
+            w3rt.offsetMax = Vector2.zero;
 
             var (scrollGo, content) = FastMenuWidgets.CreateVerticalScroll(leftPanel.transform, "HideoutScroll");
             var scrt = scrollGo.GetComponent<RectTransform>();
@@ -3543,15 +3675,21 @@ namespace FastMenu
             if (isBonusOnlyZone)
             {
                 bool isRestWithSlot = t == EAreaType.RestSpace && area.Level >= 3;
+                bool isIllum = t == EAreaType.Illumination;
                 string bonusSummary = BuildAreaBonusSummary(t, area.Level);
-                if (!isRestWithSlot && string.IsNullOrEmpty(bonusSummary))
+                if (!isRestWithSlot && !isIllum && string.IsNullOrEmpty(bonusSummary))
                     return false;
                 FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font,
                     Loc.T($"{GetAreaNameRu(t).ToUpper()} (УР. {area.Level}) — БОНУСЫ КОМНАТЫ", $"{GetAreaNameRu(t).ToUpper()} (LV. {area.Level}) — ZONE BONUSES"), 11.5f,
-                    new Vector2(0.02f, isRestWithSlot ? 0.78f : 0.68f), new Vector2(0.98f, 0.96f),
+                    new Vector2(0.02f, (isRestWithSlot || isIllum) ? 0.72f : 0.68f),
+                    new Vector2(isIllum ? 0.44f : 0.98f, 0.96f),
                     TextAlignmentOptions.MidlineLeft, FastMenuWidgets.TextGold);
+                if (isIllum)
+                {
+                    BuildIlluminationLightButtons(area);
+                }
                 FastMenuWidgets.CreateText(_zoneControlsPanel.transform, _font, bonusSummary, 12f,
-                    new Vector2(0.02f, isRestWithSlot ? 0.48f : 0.08f), new Vector2(0.98f, isRestWithSlot ? 0.76f : 0.64f),
+                    new Vector2(0.02f, isRestWithSlot ? 0.48f : 0.08f), new Vector2(0.98f, (isRestWithSlot || isIllum) ? 0.66f : 0.64f),
                     TextAlignmentOptions.TopLeft, FastMenuWidgets.TextGreen);
                 if (isRestWithSlot)
                 {

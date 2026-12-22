@@ -1269,13 +1269,24 @@ namespace FastMenu
                         var lockedAc = slot.Locked ? contained.GetItemComponent<ArmorComponent>() : null;
                         if (lockedAc != null)
                         {
+                            // Semi-transparent real icon of built-in armor insert (helmet TOP/NAPE/EARS, soft armor)
+                            var lIconGo = FastMenuWidgets.CreateRect("LockedIcon", tile.transform,
+                                new Vector2(0.08f, 0.16f), new Vector2(0.92f, 0.80f), new Color(1f, 1f, 1f, 0.48f));
+                            var lImg = lIconGo.GetComponent<Image>();
+                            lImg.preserveAspect = true;
+                            lImg.raycastTarget = false;
+                            CustomDragState.BindItemIcon(lImg, contained);
+
                             var lRep = contained.GetItemComponent<RepairableComponent>();
                             string clsTxt = lRep != null
-                                ? $"<size=18><color=#7CC850>{lockedAc.ArmorClass}</color></size>\n<size=12><color=#E0C060>{lRep.Durability:0}/{lRep.MaxDurability:0}</color></size>"
-                                : $"<size=18><color=#7CC850>{lockedAc.ArmorClass}</color></size>";
-                            FastMenuWidgets.CreateText(tile.transform, _font, clsTxt, 12f,
-                                new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.78f),
-                                TextAlignmentOptions.Center, FastMenuWidgets.TextBeige);
+                                ? $"<size=12><color=#C8CDD2>{lRep.Durability:0}/{lRep.MaxDurability:0}</color></size>"
+                                : $"<size=14><color=#D8DCE0>{lockedAc.ArmorClass}</color></size>";
+                            var lTxt = FastMenuWidgets.CreateText(tile.transform, _font, clsTxt, 12f,
+                                new Vector2(0.04f, 0.02f), new Vector2(0.96f, 0.30f),
+                                TextAlignmentOptions.BottomRight, FastMenuWidgets.TextBeige);
+                            FastMenuWidgets.ApplyItemTextShadow(lTxt, _font);
+                            lTxt.raycastTarget = false;
+                            FastMenuWidgets.AttachArmorClassBadge(tile.transform, contained, _font, 12f);
                         }
                         else if (slotUnknown && Container != null)
                         {
@@ -1348,9 +1359,20 @@ namespace FastMenu
                     }
                     else
                     {
-                        var emptyLbl = FastMenuWidgets.CreateText(tile.transform, _font, slotLabel, 12f,
-                            new Vector2(0.06f, 0.15f), new Vector2(0.94f, 0.85f),
-                            TextAlignmentOptions.Center, new Color(0.50f, 0.50f, 0.52f, 0.90f));
+                        var emptySprite = FastMenuWidgets.GetEmptySlotIconSprite(slot);
+                        if (emptySprite != null)
+                        {
+                            var eIconGo = FastMenuWidgets.CreateRect("EmptySlotIcon", tile.transform,
+                                new Vector2(0.14f, 0.16f), new Vector2(0.86f, 0.76f), new Color(0.80f, 0.82f, 0.85f, 0.42f));
+                            var eImg = eIconGo.GetComponent<Image>();
+                            eImg.sprite = emptySprite;
+                            eImg.preserveAspect = true;
+                            eImg.raycastTarget = false;
+                        }
+                        var emptyLbl = FastMenuWidgets.CreateText(tile.transform, _font, slotLabel, 11f,
+                            new Vector2(0.04f, emptySprite != null ? 0.70f : 0.15f),
+                            new Vector2(0.96f, emptySprite != null ? 0.98f : 0.85f),
+                            TextAlignmentOptions.Center, new Color(0.56f, 0.58f, 0.62f, 0.90f));
                         emptyLbl.enableWordWrapping = true;
                     }
 

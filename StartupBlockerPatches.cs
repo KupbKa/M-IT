@@ -315,6 +315,9 @@ namespace FastMenu
             return t == EAreaType.ShootingRange || t == EAreaType.Gym;
         }
 
+        internal static bool IsAreaBuilt(EFT.Hideout.HideoutArea? area) =>
+            area?.Data != null && area.Data.CurrentLevel > 0;
+
         [HarmonyPatch(typeof(EFT.Hideout.HideoutController), nameof(EFT.Hideout.HideoutController.HideoutAwake))]
         [HarmonyPrefix]
         private static void HideoutAwakePrefix()
@@ -390,6 +393,7 @@ namespace FastMenu
                 if (playerOwner?.Player != null)
                 {
                     FastMenuUI.Sync3DHideoutAreaStashes();
+                    CustomHideoutView.ApplySavedLightingToHideoutController(CustomDragState.EftSession?.Profile?.Id);
                     FastMenuUI.TeleportPlayerNearHideoutArea(playerOwner, FastMenuUI.TargetFirstPersonArea);
                 }
 
@@ -469,10 +473,18 @@ namespace FastMenu
         [HarmonyPrefix]
         private static bool HideoutAreaInteractionPrefix(EFT.Hideout.HideoutArea area, bool inSight)
         {
-            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout && inSight && !IsAllowedHideoutArea(area))
+            if (FastMenuPlugin.IsMenuActive && FastMenuUI.IsInFirstPersonHideout && inSight)
             {
-                FirstPersonHideoutHUD.SetTargetArea(null);
-                return false;
+                if (!IsAreaBuilt(area))
+                {
+                    FirstPersonHideoutHUD.SetTargetArea(null);
+                    return false;
+                }
+                if (!IsAllowedHideoutArea(area))
+                {
+                    FirstPersonHideoutHUD.SetTargetArea(area);
+                    return false;
+                }
             }
             return true;
         }
@@ -534,7 +546,7 @@ namespace FastMenu
                 if (hc != null && hc.HasSevereMusclePainEffect())
                     return;
             }
-            FirstPersonHideoutHUD.SetTargetArea(inSight && IsAllowedHideoutArea(area) ? area : null);
+            FirstPersonHideoutHUD.SetTargetArea(inSight && IsAreaBuilt(area) ? area : null);
         }
 
         [HarmonyPatch(typeof(EFT.HideoutPlayerOwner), nameof(EFT.HideoutPlayerOwner.SelectSpecialAreaAction))]
@@ -648,10 +660,10 @@ namespace FastMenu
 
         [HarmonyPatch(typeof(EFT.Hideout.HideoutAreaQTEOverlay), nameof(EFT.Hideout.HideoutAreaQTEOverlay.SpecialAreaActionSelected))]
         [HarmonyPrefix]
-        private static bool QteSpecialActionPrefix(EFT.Hideout.AreaData areaData)
+        private static bool QteSpecialActionPrefix(EFT.Hideout.AreaData data)
         {
             if (!FastMenuPlugin.IsMenuActive || !FastMenuUI.IsInFirstPersonHideout) return true;
-            if (areaData?.Template?.Type == EAreaType.Gym)
+            if (data?.Template?.Type == EAreaType.Gym)
             {
                 var hc = CustomDragState.HealthController as EFT.HealthSystem.OfflineHealthController;
                 if (hc != null && hc.HasSevereMusclePainEffect())
@@ -823,10 +835,21 @@ namespace FastMenu
             if (_hintTxt != null) _hintTxt.text = "[ESC] Выйти в меню";
 
             var area = _targetArea ?? _owner.HideoutArea;
-            if (area?.Data?.Template == null ||
-                (area.Data.Template.Type != EAreaType.ShootingRange && area.Data.Template.Type != EAreaType.Gym))
+            if (area?.Data?.Template == null || !FirstPersonHideoutRestrictionPatch.IsAreaBuilt(area))
             {
                 _panelRt.gameObject.SetActive(false);
+                return;
+            }
+
+            if (area.Data.Template.Type != EAreaType.ShootingRange && area.Data.Template.Type != EAreaType.Gym)
+            {
+                _panelRt.gameObject.SetActive(true);
+                if (_titleTxt != null) _titleTxt.text = CustomHideoutView.GetAreaNameRu(area.Data.Template.Type).ToUpperInvariant();
+                if (_actionsTxt != null) _actionsTxt.text = $"<color=#E0C060>[F] ▶ {Loc.T("Открыть комнату", "Open Zone")}</color>";
+                _panelRt.sizeDelta = new Vector2(360f, 78f);
+
+                if (Input.GetKeyDown(KeyCode.F))
+                    FastMenuUI.ExitFirstPersonHideoutAsync(area.Data.Template.Type);
                 return;
             }
 

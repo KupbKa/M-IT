@@ -1,5 +1,18 @@
 # Changelog — M&IT (Menu & Inventory Trofimov)
 
+## [2.1.1] — 2026-12-22
+
+### Hideout & 3D Walk-Around
+- **General 3D Entry (`WALK (3D)`):** Added a **`WALK (3D)`** button to the Hideout top bar so you can enter 1st-person 3D Hideout anytime, even before building Shooting Range or Gym.
+- **Open Built Zones from 3D (`[F]`):** Approaching any built Hideout zone (except Shooting Range and Gym, which keep their 3D interactions) now shows **`[F] Open Zone`** and opens the Hideout tab directly on that zone's craft/upgrade/buy panel. Unbuilt zones (`Level 0`) no longer show 3D interactions.
+- **Zone Lighting Controls (`Illumination`):** Added lighting mode buttons (`OFF / CANDLES / BULBS / FLUOR. / XMAS`) in the top-right corner of the **Illumination** zone panel (filtered by current level), saved per profile and applied automatically in 3D Hideout.
+- **3D Hideout Stability Fixes:** Fixed `FirstPersonHideoutRestrictionPatch` failing to apply on startup (`QteSpecialActionPrefix` parameter mismatch `areaData` → `data`) and fixed the top-right **`EXITING...`** button lock after returning from cached 3D Hideout.
+
+### UI, Icons & Controls
+- **2–3 Key Combinations in Controls:** Fixed keybind capture in Settings (`Controls`) so holding a modifier key (e.g., `Shift + R`) no longer finishes prematurely on `EKeyPress.None`.
+- **Native Slot & Context Menu Icons:** Added authentic EFT empty-slot background icons (`Equipment`, weapon/armor/mod slots) and context menu action icons (`Inspect`, `Modding`, `Discard`, `Wishlist`, etc.), plus cleaner submenu indicators.
+- **Character Top Bar Cleanup:** Reorganized top action rows (`OVERALL`, `GEAR PRESETS`, `QUEST GEAR`, `MAGAZINES/AMMO`, `MEDICINE`, `DUMP TO STASH`), separated `POCKETS` / `SPECIAL SLOTS` headers, and added dynamic ammo/grenades label.
+
 ## [2.1.0] — 2026-12-13
 
 ### New Features

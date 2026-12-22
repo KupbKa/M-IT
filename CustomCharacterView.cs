@@ -133,6 +133,7 @@ namespace FastMenu
         }
 
         private readonly Dictionary<EquipmentSlot, Transform> _slotHosts = new();
+        private readonly Dictionary<EquipmentSlot, Image> _slotBackIcons = new();
         private readonly Dictionary<EquipmentSlot, (string? ItemId, Item? ItemRef, InventoryController? InvCtrl, bool ReadOnly, bool Insured, string IconKey, string DurKey)> _renderedLeftSlotState = new();
         private readonly Dictionary<EquipmentSlot, Button> _swapBtns = new();
         private readonly Dictionary<EBodyPart, (Image Fill, TextMeshProUGUI Label)> _hpBars = new();
@@ -295,52 +296,59 @@ namespace FastMenu
                 new Vector2(0.005f, 0.958f), new Vector2(0.995f, 0.993f), Color.clear);
             _pmcActionButtons.Clear();
 
-            var sideBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, $"{Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant()} ▼", 12f,
-                FastMenuWidgets.BtnActive, FastMenuWidgets.TextGold, ShowSidePopup);
+            var topLeftRow = FastMenuWidgets.CreateRect("CharTopLeftRow", topActions.transform,
+                new Vector2(0f, 0.05f), new Vector2(0.60f, 0.95f), Color.clear);
+            topLeftRow.GetComponent<Image>().raycastTarget = false;
+            var tlHlg = topLeftRow.AddComponent<HorizontalLayoutGroup>();
+            tlHlg.spacing = 4f;
+            tlHlg.childControlWidth = true;
+            tlHlg.childControlHeight = true;
+            tlHlg.childForceExpandWidth = false;
+            tlHlg.childForceExpandHeight = true;
+            tlHlg.childAlignment = TextAnchor.MiddleLeft;
+
+            void FitNavWidth(Button btn, float pad = 18f)
+            {
+                var tmp = btn.GetComponentInChildren<TextMeshProUGUI>();
+                float w = tmp != null ? Mathf.Ceil(tmp.GetPreferredValues(tmp.text).x) + pad : 80f;
+                var le = btn.gameObject.GetComponent<LayoutElement>() ?? btn.gameObject.AddComponent<LayoutElement>();
+                le.preferredWidth = w;
+                le.minWidth = w;
+                le.flexibleWidth = 0f;
+            }
+
+            // Row 1 (left): PMC, OVERALL, GEAR PRESETS, QUEST GEAR, QUICK EQUIP, LAST RAID GEAR
+            var sideBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, $"{Loc.Eft("PMC", "ЧВК", "PMC").ToUpperInvariant()} ▼", 12f,
+                FastMenuWidgets.BtnActive, FastMenuWidgets.TextBeige, ShowSidePopup);
             _sideBtnTxt = sideBtn.GetComponentInChildren<TextMeshProUGUI>();
             var sbrt = sideBtn.GetComponent<RectTransform>();
             _sideBtnRt = sbrt;
-            sbrt.anchorMin = new Vector2(0f, 0.05f);
-            sbrt.anchorMax = new Vector2(0.068f, 0.95f);
-            sbrt.offsetMin = Vector2.zero;
-            sbrt.offsetMax = Vector2.zero;
+            FitNavWidth(sideBtn, 20f);
 
-            var equipBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("МАГАЗИНЫ/ПАТРОНЫ\nГРАНАТЫ", "MAGAZINES/AMMO\nGRENADES"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => OpenAmmoMagsMedWindow(false));
-            _equipBtn = equipBtn;
-            _pmcActionButtons.Add(equipBtn.gameObject);
-            var ebrt = equipBtn.GetComponent<RectTransform>();
-            ebrt.anchorMin = new Vector2(0.072f, 0.05f);
-            ebrt.anchorMax = new Vector2(0.222f, 0.95f);
-            ebrt.offsetMin = Vector2.zero;
-            ebrt.offsetMax = Vector2.zero;
+            var overviewBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, Loc.Eft("OVERALL"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => OpenCharacterSubTab("ОБЩЕЕ"));
+            _pmcActionButtons.Add(overviewBtn.gameObject);
+            FitNavWidth(overviewBtn, 18f);
 
-            var medBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.Eft("Arena/Presets/Tooltips/Medicine").ToUpperInvariant(), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => OpenAmmoMagsMedWindow(true));
-            _pmcActionButtons.Add(medBtn.gameObject);
-            var mbrt = medBtn.GetComponent<RectTransform>();
-            mbrt.anchorMin = new Vector2(0.225f, 0.05f);
-            mbrt.anchorMax = new Vector2(0.292f, 0.95f);
-            mbrt.offsetMin = Vector2.zero;
-            mbrt.offsetMax = Vector2.zero;
+            var presetsBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, Loc.T("ПРЕСЕТЫ СНАРЯЖЕНИЯ ▼", "GEAR PRESETS ▼"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ShowGearPresetsPopup);
+            _pmcActionButtons.Add(presetsBtn.gameObject);
+            FitNavWidth(presetsBtn, 20f);
 
-            var quickGearBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("БЫСТРЫЙ СБОР", "QUICK EQUIP"), 12f,
+            var questEquipBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, Loc.T("ОДЕТЬ ПО КВЕСТАМ", "QUEST GEAR"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, EquipForActiveQuestsAsync);
+            _pmcActionButtons.Add(questEquipBtn.gameObject);
+            FitNavWidth(questEquipBtn, 18f);
+
+            var quickGearBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, Loc.T("БЫСТРЫЙ СБОР", "QUICK EQUIP"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => _ = QuickAssembleBestLoadoutAsync());
             _pmcActionButtons.Add(quickGearBtn.gameObject);
-            var qgrt = quickGearBtn.GetComponent<RectTransform>();
-            qgrt.anchorMin = new Vector2(0.295f, 0.05f);
-            qgrt.anchorMax = new Vector2(0.388f, 0.95f);
-            qgrt.offsetMin = Vector2.zero;
-            qgrt.offsetMax = Vector2.zero;
+            FitNavWidth(quickGearBtn, 18f);
 
-            var lastLoadoutBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("КАК В ПРОШЛЫЙ РЕЙД", "LAST RAID GEAR"), 12f,
+            var lastLoadoutBtn = FastMenuWidgets.CreateButton(topLeftRow.transform, _font, Loc.T("КАК В ПРОШЛЫЙ РЕЙД", "LAST RAID GEAR"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, RestoreLastRaidLoadoutAsync);
             _pmcActionButtons.Add(lastLoadoutBtn.gameObject);
-            var lbrt = lastLoadoutBtn.GetComponent<RectTransform>();
-            lbrt.anchorMin = new Vector2(0.391f, 0.05f);
-            lbrt.anchorMax = new Vector2(0.510f, 0.95f);
-            lbrt.offsetMin = Vector2.zero;
-            lbrt.offsetMax = Vector2.zero;
+            FitNavWidth(lastLoadoutBtn, 18f);
 
             _healAllBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.Eft("healall"), 12f,
                 new Color(0.18f, 0.30f, 0.16f, 1f), FastMenuWidgets.TextGreen, HealAllWithTherapistAsync);
@@ -349,20 +357,20 @@ namespace FastMenu
             _healAllHover.CanvasRoot = _canvasRoot;
             _healAllHover.Font = _font;
             var hbrt = _healAllBtn.GetComponent<RectTransform>();
-            hbrt.anchorMin = new Vector2(0.509f, 0.05f);
-            hbrt.anchorMax = new Vector2(0.618f, 0.95f);
+            hbrt.anchorMin = new Vector2(0.588f, 0.05f);
+            hbrt.anchorMax = new Vector2(0.706f, 0.95f);
             hbrt.offsetMin = Vector2.zero;
             hbrt.offsetMax = Vector2.zero;
             _healAllBtn.gameObject.SetActive(false);
 
             var insurerBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, $"{Loc.Eft("54cb50c76803fa8b248b4571 Nickname")} ▼", 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowInsurerPopup);
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ShowInsurerPopup);
             _insurerBtnTxt = insurerBtn.GetComponentInChildren<TextMeshProUGUI>();
             _pmcActionButtons.Add(insurerBtn.gameObject);
             var ibrt = insurerBtn.GetComponent<RectTransform>();
             _insurerBtnRt = ibrt;
-            ibrt.anchorMin = new Vector2(0.622f, 0.05f);
-            ibrt.anchorMax = new Vector2(0.715f, 0.95f);
+            ibrt.anchorMin = new Vector2(0.710f, 0.05f);
+            ibrt.anchorMax = new Vector2(0.806f, 0.95f);
             ibrt.offsetMin = Vector2.zero;
             ibrt.offsetMax = Vector2.zero;
 
@@ -370,8 +378,8 @@ namespace FastMenu
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ToggleInsureMode);
             _pmcActionButtons.Add(_insureModeBtn.gameObject);
             var imrt = _insureModeBtn.GetComponent<RectTransform>();
-            imrt.anchorMin = new Vector2(0.719f, 0.05f);
-            imrt.anchorMax = new Vector2(0.802f, 0.95f);
+            imrt.anchorMin = new Vector2(0.810f, 0.05f);
+            imrt.anchorMax = new Vector2(0.896f, 0.95f);
             imrt.offsetMin = Vector2.zero;
             imrt.offsetMax = Vector2.zero;
 
@@ -382,19 +390,10 @@ namespace FastMenu
             _insureAllHover.Font = _font;
             _pmcActionButtons.Add(insureAllBtn.gameObject);
             var iart = insureAllBtn.GetComponent<RectTransform>();
-            iart.anchorMin = new Vector2(0.806f, 0.05f);
-            iart.anchorMax = new Vector2(0.905f, 0.95f);
+            iart.anchorMin = new Vector2(0.900f, 0.05f);
+            iart.anchorMax = new Vector2(1f, 0.95f);
             iart.offsetMin = Vector2.zero;
             iart.offsetMax = Vector2.zero;
-
-            var unloadBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("СБРОСИТЬ В СХРОН", "DUMP TO STASH"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => _ = UnloadContainersToStashAsync());
-            _pmcActionButtons.Add(unloadBtn.gameObject);
-            var ubrt = unloadBtn.GetComponent<RectTransform>();
-            ubrt.anchorMin = new Vector2(0.909f, 0.05f);
-            ubrt.anchorMax = new Vector2(1f, 0.95f);
-            ubrt.offsetMin = Vector2.zero;
-            ubrt.offsetMax = Vector2.zero;
 
             _scavDumpBtn = FastMenuWidgets.CreateButton(topActions.transform, _font, Loc.T("СБРОСИТЬ В СХРОН", "DUMP TO STASH"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, DumpScavToStashAsync);
@@ -414,26 +413,37 @@ namespace FastMenu
             ssrt.offsetMax = Vector2.zero;
             _scavSellFenceBtn.gameObject.SetActive(false);
 
-            // Second action row: Gear Presets, Quest Gear Auto-Equip, and ОБЩЕЕ at right edge (hidden when Scav)
+            // Second action row (left): MAGAZINES/AMMO GRENADES, MEDICINE, DUMP TO STASH (hidden when Scav)
             var topActions2 = FastMenuWidgets.CreateRect("CharTopActions2", parent,
                 new Vector2(0.005f, 0.920f), new Vector2(0.995f, 0.955f), Color.clear);
             _pmcActionButtons.Add(topActions2);
 
-            var presetsBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.T("ПРЕСЕТЫ СНАРЯЖЕНИЯ ▼", "GEAR PRESETS ▼"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowGearPresetsPopup);
-            var pbrt = presetsBtn.GetComponent<RectTransform>();
-            pbrt.anchorMin = new Vector2(0f, 0.05f);
-            pbrt.anchorMax = new Vector2(0.185f, 0.95f);
-            pbrt.offsetMin = Vector2.zero;
-            pbrt.offsetMax = Vector2.zero;
+            var topLeftRow2 = FastMenuWidgets.CreateRect("CharTopLeftRow2", topActions2.transform,
+                new Vector2(0f, 0.05f), new Vector2(0.60f, 0.95f), Color.clear);
+            topLeftRow2.GetComponent<Image>().raycastTarget = false;
+            var tlHlg2 = topLeftRow2.AddComponent<HorizontalLayoutGroup>();
+            tlHlg2.spacing = 4f;
+            tlHlg2.childControlWidth = true;
+            tlHlg2.childControlHeight = true;
+            tlHlg2.childForceExpandWidth = false;
+            tlHlg2.childForceExpandHeight = true;
+            tlHlg2.childAlignment = TextAnchor.MiddleLeft;
 
-            var questEquipBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.T("ОДЕТЬ ПО КВЕСТАМ", "QUEST GEAR"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, EquipForActiveQuestsAsync);
-            var qebrt = questEquipBtn.GetComponent<RectTransform>();
-            qebrt.anchorMin = new Vector2(0.190f, 0.05f);
-            qebrt.anchorMax = new Vector2(0.365f, 0.95f);
-            qebrt.offsetMin = Vector2.zero;
-            qebrt.offsetMax = Vector2.zero;
+            var equipBtn = FastMenuWidgets.CreateButton(topLeftRow2.transform, _font, Loc.T("МАГАЗИНЫ/ПАТРОНЫ\nГРАНАТЫ", "MAGAZINES/AMMO\nGRENADES"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => OpenAmmoMagsMedWindow(false));
+            _equipBtn = equipBtn;
+            _pmcActionButtons.Add(equipBtn.gameObject);
+            FitNavWidth(equipBtn, 18f);
+
+            var medBtn = FastMenuWidgets.CreateButton(topLeftRow2.transform, _font, Loc.Eft("Arena/Presets/Tooltips/Medicine").ToUpperInvariant(), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => OpenAmmoMagsMedWindow(true));
+            _pmcActionButtons.Add(medBtn.gameObject);
+            FitNavWidth(medBtn, 18f);
+
+            var unloadBtn = FastMenuWidgets.CreateButton(topLeftRow2.transform, _font, Loc.T("СБРОСИТЬ В СХРОН", "DUMP TO STASH"), 12f,
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, () => _ = UnloadContainersToStashAsync());
+            _pmcActionButtons.Add(unloadBtn.gameObject);
+            FitNavWidth(unloadBtn, 18f);
 
             LoadSavedRepairerSelection(_profile?.Id);
             var firstRepairer = CustomDragState.EftSession?.Repairers?.FirstOrDefault(t => t != null);
@@ -441,12 +451,12 @@ namespace FastMenu
                 CustomDragState.SelectedRepairerId = firstRepairer.Id;
 
             var repairerBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, "", 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, ShowRepairerPopup);
+                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ShowRepairerPopup);
             _repairerBtnTxt = repairerBtn.GetComponentInChildren<TextMeshProUGUI>();
             var repBtnRt = repairerBtn.GetComponent<RectTransform>();
             _repairerBtnRt = repBtnRt;
-            repBtnRt.anchorMin = new Vector2(0.595f, 0.05f);
-            repBtnRt.anchorMax = new Vector2(0.715f, 0.95f);
+            repBtnRt.anchorMin = new Vector2(0.710f, 0.05f);
+            repBtnRt.anchorMax = new Vector2(0.806f, 0.95f);
             repBtnRt.offsetMin = Vector2.zero;
             repBtnRt.offsetMax = Vector2.zero;
             UpdateRepairerButtonText();
@@ -454,8 +464,8 @@ namespace FastMenu
             _repairModeBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.Eft("REPAIR"), 12f,
                 FastMenuWidgets.BtnNormal, FastMenuWidgets.TextBeige, ToggleRepairMode);
             var rmrt = _repairModeBtn.GetComponent<RectTransform>();
-            rmrt.anchorMin = new Vector2(0.719f, 0.05f);
-            rmrt.anchorMax = new Vector2(0.802f, 0.95f);
+            rmrt.anchorMin = new Vector2(0.810f, 0.05f);
+            rmrt.anchorMax = new Vector2(0.896f, 0.95f);
             rmrt.offsetMin = Vector2.zero;
             rmrt.offsetMax = Vector2.zero;
 
@@ -465,18 +475,10 @@ namespace FastMenu
             _repairAllHover.CanvasRoot = _canvasRoot;
             _repairAllHover.Font = _font;
             var rart = repairAllBtn.GetComponent<RectTransform>();
-            rart.anchorMin = new Vector2(0.806f, 0.05f);
-            rart.anchorMax = new Vector2(0.905f, 0.95f);
+            rart.anchorMin = new Vector2(0.900f, 0.05f);
+            rart.anchorMax = new Vector2(1f, 0.95f);
             rart.offsetMin = Vector2.zero;
             rart.offsetMax = Vector2.zero;
-
-            var overviewBtn = FastMenuWidgets.CreateButton(topActions2.transform, _font, Loc.Eft("OVERALL"), 12f,
-                FastMenuWidgets.BtnNormal, FastMenuWidgets.TextGold, () => OpenCharacterSubTab("ОБЩЕЕ"));
-            var obrt = overviewBtn.GetComponent<RectTransform>();
-            obrt.anchorMin = new Vector2(0.909f, 0.05f);
-            obrt.anchorMax = new Vector2(1f, 0.95f);
-            obrt.offsetMin = Vector2.zero;
-            obrt.offsetMax = Vector2.zero;
 
             CustomDragState.OnShowCharacterNotice = msg =>
             {
@@ -697,6 +699,23 @@ namespace FastMenu
             brt.pivot = new Vector2(0f, 1f);
             brt.anchoredPosition = new Vector2(x, y);
             brt.sizeDelta = new Vector2(w, h);
+
+            var backGo = FastMenuWidgets.CreateRect("SlotBackIcon", box.transform,
+                new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.84f), new Color(1f, 1f, 1f, 0.36f));
+            var bImg = backGo.GetComponent<Image>();
+            bImg.preserveAspect = true;
+            bImg.raycastTarget = false;
+            var backSprite = FastMenuWidgets.GetEquipmentSlotBackSprite(slotType, _invController?.Inventory?.Equipment?.GetSlot(slotType)?.Name);
+            if (backSprite != null)
+            {
+                bImg.sprite = backSprite;
+                backGo.SetActive(true);
+            }
+            else
+            {
+                backGo.SetActive(false);
+            }
+            _slotBackIcons[slotType] = bImg;
 
             FastMenuWidgets.CreateText(box.transform, _font, title, 12f,
                 new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.98f),
@@ -6021,7 +6040,22 @@ namespace FastMenu
                 bool hasWeapon = activeEquip.GetSlot(EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem != null ||
                                  activeEquip.GetSlot(EquipmentSlot.SecondPrimaryWeapon)?.ContainedItem != null ||
                                  activeEquip.GetSlot(EquipmentSlot.Holster)?.ContainedItem != null;
-                _equipBtn.gameObject.SetActive(hasWeapon);
+                _equipBtn.gameObject.SetActive(true);
+                var eqTmp = _equipBtn.GetComponentInChildren<TextMeshProUGUI>();
+                if (eqTmp != null)
+                {
+                    string desiredText = hasWeapon
+                        ? Loc.T("МАГАЗИНЫ/ПАТРОНЫ\nГРАНАТЫ", "MAGAZINES/AMMO\nGRENADES")
+                        : Loc.T("ГРАНАТЫ", "GRENADES");
+                    if (eqTmp.text != desiredText)
+                    {
+                        eqTmp.text = desiredText;
+                        float nw = Mathf.Ceil(eqTmp.GetPreferredValues(desiredText).x) + 18f;
+                        var eqLe = _equipBtn.gameObject.GetComponent<LayoutElement>() ?? _equipBtn.gameObject.AddComponent<LayoutElement>();
+                        eqLe.preferredWidth = nw;
+                        eqLe.minWidth = nw;
+                    }
+                }
             }
             if (_sideBtnTxt != null)
             {
@@ -6039,6 +6073,12 @@ namespace FastMenu
                 var host = kv.Value;
                 var slot = activeEquip.GetSlot(kv.Key);
                 var item = slot?.ContainedItem;
+                if (_slotBackIcons.TryGetValue(kv.Key, out var backImg) && backImg != null)
+                {
+                    if (backImg.sprite == null && slot != null)
+                        backImg.sprite = FastMenuWidgets.GetEquipmentSlotBackSprite(kv.Key, slot.Name);
+                    backImg.gameObject.SetActive(item == null && backImg.sprite != null);
+                }
                 bool ro = scavReadOnly || kv.Key == EquipmentSlot.Dogtag;
                 bool insured = item != null && CustomDragState.TradingSession?.InsuranceCompany?.Insured(item.Id) == true;
                 string iconKey = item != null ? CustomDragState.GetIconCacheKey(item) : "";
@@ -6138,6 +6178,20 @@ namespace FastMenu
             sbrt.anchoredPosition = new Vector2(8f, -8f);
             sbrt.sizeDelta = new Vector2(boxSize, boxSize);
 
+            if (container == null)
+            {
+                var cSlot = activeEquip.GetSlot(slotType);
+                var backSprite = FastMenuWidgets.GetEquipmentSlotBackSprite(slotType, cSlot?.Name);
+                if (backSprite != null)
+                {
+                    var backGo = FastMenuWidgets.CreateRect("SlotBackIcon", slotBox.transform,
+                        new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.80f), new Color(1f, 1f, 1f, 0.36f));
+                    var bImg = backGo.GetComponent<Image>();
+                    bImg.sprite = backSprite;
+                    bImg.preserveAspect = true;
+                    bImg.raycastTarget = false;
+                }
+            }
             FastMenuWidgets.CreateText(slotBox.transform, _font, title, 12f,
                 new Vector2(0.04f, 0.78f), new Vector2(0.96f, 0.98f),
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
@@ -6369,12 +6423,13 @@ namespace FastMenu
             ple.preferredHeight = gridH + 28f;
             ple.minHeight = gridH + 28f;
 
-            var headerTxt = FastMenuWidgets.CreateText(row.transform, _font, Loc.T("КАРМАНЫ                            СПЕЦ СЛОТЫ", "POCKETS                            SPECIAL SLOTS"), 12f,
-                new Vector2(0.02f, 1f), new Vector2(0.98f, 1f),
+            var pocketsHdr = FastMenuWidgets.CreateText(row.transform, _font, Loc.T("КАРМАНЫ", "POCKETS"), 12f,
+                new Vector2(0f, 1f), new Vector2(0f, 1f),
                 TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
-            var hrt = headerTxt.GetComponent<RectTransform>();
-            hrt.offsetMin = new Vector2(0f, -20f);
-            hrt.offsetMax = new Vector2(0f, -2f);
+            var phrt = pocketsHdr.GetComponent<RectTransform>();
+            phrt.pivot = new Vector2(0f, 1f);
+            phrt.anchoredPosition = new Vector2(8f, -2f);
+            phrt.sizeDelta = new Vector2(180f, 18f);
 
             var host = FastMenuWidgets.CreateRect("Host", row.transform,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), Color.clear);
@@ -6404,6 +6459,17 @@ namespace FastMenu
             if (!isScav && pockets.Slots != null)
             {
                 x += 8f;
+                var specHdr = FastMenuWidgets.CreateText(row.transform, _font, Loc.T("СПЕЦ СЛОТЫ", "SPECIAL SLOTS"), 12f,
+                    new Vector2(0f, 1f), new Vector2(0f, 1f),
+                    TextAlignmentOptions.TopLeft, FastMenuWidgets.TextDim);
+                var shrt = specHdr.GetComponent<RectTransform>();
+                shrt.pivot = new Vector2(0f, 1f);
+                shrt.anchoredPosition = new Vector2(8f + x, -2f);
+                shrt.sizeDelta = new Vector2(200f, 18f);
+
+                Sprite? specSprite = null;
+                try { specSprite = EFT.Utilities.ResourcesCache.Pop<Sprite>("Slots/Equipment/SpecialSlot"); } catch { }
+
                 foreach (var specSlot in pockets.Slots)
                 {
                     var sGo = FastMenuWidgets.CreatePanel($"Spec_{specSlot.Name}", host.transform,
@@ -6412,6 +6478,16 @@ namespace FastMenu
                     srt.pivot = new Vector2(0f, 1f);
                     srt.anchoredPosition = new Vector2(x, 0f);
                     srt.sizeDelta = new Vector2(SubCell, SubCell);
+
+                    if (specSlot.ContainedItem == null && specSprite != null)
+                    {
+                        var spGo = FastMenuWidgets.CreateRect("SpecBackIcon", sGo.transform,
+                            new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.92f), new Color(1f, 1f, 1f, 0.36f));
+                        var spImg = spGo.GetComponent<Image>();
+                        spImg.sprite = specSprite;
+                        spImg.preserveAspect = true;
+                        spImg.raycastTarget = false;
+                    }
 
                     var captured = specSlot;
                     var sh = sGo.AddComponent<CustomSlotDragHighlight>();
